@@ -86,7 +86,7 @@
       ],
     },
     "apps/desktop": {
-      // Electron loads these bundles by filename rather than importing them.
+      // The desktop hosts load these entry points by filename.
       "entry": [
         "gnome-extension/extension.js!",
         "src/backend/DesktopBackendRecoveryWorker.ts!",
@@ -98,6 +98,7 @@
         "src/compileCache.ts!",
         "src/serverCompileCache.ts!",
         "src/main.ts!",
+        "src/rune/main.ts!",
         "src/preload.ts!",
         "src/preview-pick-preload.ts!",
         "src/preview-pip-preload.ts!",
