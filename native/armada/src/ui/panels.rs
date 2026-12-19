@@ -280,6 +280,21 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             ));
         }
     }
+    if s.project().is_some() {
+        for (key, title, mode) in [
+            ("palette-files", "Browse files", Mode::Browse),
+            ("palette-find", "Find file", Mode::Find),
+            ("palette-search", "Search in files", Mode::Search),
+            ("palette-create", "Create file", Mode::New),
+        ] {
+            if title.to_lowercase().contains(&query) {
+                list = list.child(
+                    line(t, key, title, false)
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.show_files(mode, tx)),
+                );
+            }
+        }
+    }
     if s.project().is_some() && !s.archived && "toggle terminal".contains(&query) {
         list = list.child(
             line(t, "palette-terminal", "Toggle terminal", false).on_press(State::toggle_terminal),
@@ -369,6 +384,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::RenameProject => ("Project settings", Some("Project name")),
         Panel::Workspace => ("Workspace", None),
         Panel::Actions => ("Thread actions", None),
+        Panel::Quit => ("Unsaved changes", None),
         Panel::Palette => ("Commands and threads", Some("Search commands and threads")),
         Panel::Closed => return el(),
     };
@@ -419,6 +435,35 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Workspace => workspace(s, t, list),
         Panel::Actions => actions(s, t, list),
         Panel::Palette => palette(s, t, list),
+        Panel::Quit => {
+            let saving = s.files.tabs.iter().any(|f| f.saving());
+            let mut list = list.child(label(
+                if saving {
+                    "Waiting for files to finish saving."
+                } else {
+                    "Quitting will discard your edits to these files."
+                },
+                13.,
+                450.,
+                t.muted,
+            ));
+            for f in s.files.tabs.iter().filter(|f| f.dirty() || f.saving()) {
+                list = list.child(label(&f.path, 13., 520., t.ink).truncate());
+            }
+            list.child(
+                row()
+                    .w_full()
+                    .pt(8.)
+                    .gap(6.)
+                    .child(spacer())
+                    .child(t.button("cancel-quit", "Keep working").on_press(close))
+                    .child(
+                        t.primary("discard-quit", "Discard and quit")
+                            .disabled(saving)
+                            .on_press(|_: &mut State, tx: &mut Tx| tx.quit()),
+                    ),
+            )
+        }
         Panel::Project => list
             .child(
                 t.button("choose-folder", "Browse folders")

@@ -1,10 +1,12 @@
 mod composer;
+mod files;
 mod messages;
 mod panels;
 mod requests;
 mod sidebar;
 mod terminal;
 
+use crate::files::{Mode, Tool};
 use crate::state::{Panel, State};
 use rune::{
     Color, Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text, text_input,
@@ -189,7 +191,7 @@ fn header(s: &State, t: Theme) -> El {
         .center_y()
         .child(
             t.tool("sidebar", "Toggle sidebar", &SIDE)
-                .on_press(|s: &mut State| s.sidebar = !s.sidebar),
+                .on_press(State::toggle_sidebar),
         )
         .child(
             label(
@@ -209,6 +211,17 @@ fn header(s: &State, t: Theme) -> El {
                 .shrink()
                 .window_drag(),
         );
+    if s.project().is_some() {
+        bar = bar.child(
+            t.tool("toggle-files", "Files", &ic::FOLDER)
+                .fill(if s.tools.active == Some(Tool::Files) {
+                    t.tint
+                } else {
+                    Color::TRANSPARENT
+                })
+                .on_press(State::toggle_files),
+        );
+    }
     if s.project().is_some() && !s.archived {
         bar = bar.child(
             t.tool("terminal-toggle", "Toggle terminal", &terminal::ICON)
@@ -235,18 +248,72 @@ fn header(s: &State, t: Theme) -> El {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = Theme::new(s.theme.unwrap_or_else(|| cx.system_dark()));
     let (width, height) = cx.window_size();
-    let mut root = row().w_full().h_full().fill(t.bg);
-    let side = if s.sidebar {
-        if width < 960. { 230. } else { 274. }
+    let mut root = row()
+        .w_full()
+        .h_full()
+        .fill(t.bg)
+        .on_layout(|s: &mut State, [_, _, w, _]| s.tools.compact = w < 1310.);
+    let with_tools = s.tools.active.is_some();
+    let full = with_tools && (s.tools.maximized || width < 950.);
+    let side = if s.sidebar && (!with_tools || (!full && width >= 1310.)) {
+        if width < 960. || (with_tools && width < 1460.) {
+            230.
+        } else {
+            274.
+        }
     } else {
         0.
     };
-    if s.sidebar {
+    if side > 0. {
         root = root
             .child(sidebar::view(s, t, side))
             .child(el().h_full().w(1.).fill(t.line));
     }
-    let available = width - side;
+    let area = width - side;
+    let tool_width = if full {
+        area
+    } else if with_tools {
+        s.tools
+            .width
+            .unwrap_or(area * 0.45)
+            .clamp(392., area - 516.)
+    } else {
+        0.
+    };
+    if !full {
+        root = root.child(workspace(s, t, area - tool_width, height));
+    }
+    if let Some(tool) = s.tools.active {
+        if !full {
+            root = root.child(
+                el().key("resize-tools")
+                    .w(4.)
+                    .h_full()
+                    .fill(t.line)
+                    .hover_fill(t.accent)
+                    .on_drag(move |s: &mut State, drag, _| {
+                        if drag.phase == rune::Phase::Down {
+                            drag.data = tool_width;
+                        }
+                        s.tools.width = Some((drag.data - drag.dx).clamp(392., area - 516.));
+                    }),
+            );
+        }
+        let view = match tool {
+            Tool::Files => files::view(s, t, height),
+        };
+        root = root.child(
+            view.w(if full { tool_width } else { tool_width - 4. })
+                .h_full(),
+        );
+    }
+    if s.panel != Panel::Closed {
+        root = root.child(panels::view(s, t, width, height).key("overlay"));
+    }
+    root
+}
+
+fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
     let pad = ((available - 810.) / 2.).max(if available > 640. { 28. } else { 14. });
     let mut body = col()
         .key("workspace-main")
@@ -290,9 +357,5 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(pane) = s.terminal.pane() {
         body = body.child(terminal::view(s, pane, t, height));
     }
-    root = root.child(body);
-    if s.panel != Panel::Closed {
-        root = root.child(panels::view(s, t, width, height).key("overlay"));
-    }
-    root
+    body
 }

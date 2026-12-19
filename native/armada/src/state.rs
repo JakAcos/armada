@@ -17,6 +17,7 @@ pub enum Panel {
     Workspace,
     Actions,
     Palette,
+    Quit,
 }
 
 #[derive(Clone, Default, Hash, PartialEq, Eq)]
@@ -102,6 +103,8 @@ impl Details {
 
 pub struct State {
     pub transport: Option<Transport>,
+    pub files: crate::files::Files,
+    pub tools: crate::files::Tools,
     pub terminal: crate::terminal::Terminal,
     pub connection: String,
     pub live: bool,
@@ -132,6 +135,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             transport: None,
+            files: Default::default(),
+            tools: Default::default(),
             terminal: Default::default(),
             connection: "starting".into(),
             live: false,
@@ -266,6 +271,7 @@ impl State {
                 draft
             });
             self.switch_terminal(tx);
+            self.switch_files();
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -379,6 +385,7 @@ impl State {
     ) {
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
+            self.files.failed(Some(id), &message);
             self.error = Some(message);
             return;
         }
@@ -428,6 +435,7 @@ impl State {
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
+            Event::Files(reply) => self.file_reply(reply, tx),
             Event::Terminal(frame) => self.terminal_output(frame, tx),
             Event::Connection { status, error } => {
                 if status != "connected" {
@@ -455,6 +463,7 @@ impl State {
                         self.target.project = p.id.clone();
                         tx.focus("composer", false);
                     }
+                    self.switch_files();
                 }
             }
             Event::Providers {
@@ -507,6 +516,7 @@ impl State {
             } => self.finish(id, thread_id, project_id, error, tx),
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
+                self.files.failed(None, &message);
                 self.error = Some(message);
                 self.connection = "offline".into();
                 self.live = false;
