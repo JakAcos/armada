@@ -161,16 +161,23 @@ impl State {
         self.release(id);
     }
 
+    // The diff view caches rows by its state's revision, which a new `DiffState` restarts,
+    // so the emptied state carries over and the next patch cannot reuse the last one's rows.
+    pub fn fresh_review(&mut self) -> Review {
+        let mut old = std::mem::take(&mut self.review);
+        old.diff.set_files(Vec::new());
+        std::mem::swap(&mut self.review.diff, &mut old.diff);
+        old
+    }
+
     pub fn switch_review(&mut self) {
         let visible = self.tools.active == Some(Tool::Review);
         if self.review.cwd != self.workspace_cwd().unwrap_or_default() {
             self.release_review();
             let cwd = self.workspace_cwd().unwrap_or_default().to_owned();
-            self.review = Review {
-                cwd,
-                pending: self.review.pending.take(),
-                ..Default::default()
-            };
+            let pending = self.fresh_review().pending;
+            self.review.cwd = cwd;
+            self.review.pending = pending;
         }
         if visible && self.review.subscription.is_none() && !self.review.cwd.is_empty() {
             self.review.subscription =

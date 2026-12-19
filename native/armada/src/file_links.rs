@@ -40,7 +40,7 @@ pub struct Pending {
     action: Open,
 }
 
-fn web(href: &str) -> Option<url::Url> {
+pub(crate) fn web(href: &str) -> Option<url::Url> {
     url::Url::parse(href).ok().filter(|url| {
         matches!(url.scheme(), "http" | "https")
             && url.has_host()

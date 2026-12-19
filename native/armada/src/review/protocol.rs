@@ -24,6 +24,8 @@ pub struct Status {
 
 #[derive(Deserialize, PartialEq, Eq)]
 pub struct PullRequest {
+    pub repository: Option<String>,
+    pub host: Option<String>,
     pub number: u64,
     pub title: String,
     pub url: String,

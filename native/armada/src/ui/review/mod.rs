@@ -57,7 +57,7 @@ fn toolbar(s: &State, t: Theme) -> El {
         )
 }
 
-static REFRESH: Icon = Icon {
+pub(super) static REFRESH: Icon = Icon {
     name: "refresh",
     view: 24.,
     body: r#"<path d="M4 10a8.2 8.2 0 0 1 14-4l2 3m0-6v6h-6M20 14a8.2 8.2 0 0 1-14 4l-2-3m0 6v-6h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#,
@@ -118,8 +118,31 @@ fn status(s: &State, t: Theme) -> El {
     if let Some(pr) = &status.pr
         && pr.state == "open"
     {
-        bar = bar
-            .child(link(t, "open-pr", &format!("#{}", pr.number), &pr.url).help(pr.title.clone()));
+        let label = format!("#{}", pr.number);
+        let open = if let (Some(host), Some(repository)) = (&pr.host, &pr.repository) {
+            let target = crate::forge::Reference::Pull {
+                project_id: s.target.project.clone(),
+                host: host.clone(),
+                repository: repository.clone(),
+                number: pr.number,
+            };
+            let url = pr.url.clone();
+            t.chip("open-pr", label, &forge::PULLS)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if tx.mods().primary() {
+                        if let Some(url) = crate::file_links::web(&url)
+                            && tx.open_url(url.as_str()).is_err()
+                        {
+                            s.review.error = Some("Could not open this pull request.".into());
+                        }
+                    } else {
+                        s.read_forge(target.clone(), tx);
+                    }
+                })
+        } else {
+            link(t, "open-pr", &label, &pr.url)
+        };
+        bar = bar.child(open.help(pr.title.clone()));
     }
     if let Some((additions, deletions)) = r.totals {
         bar = bar

@@ -13,6 +13,7 @@ mod diff;
 mod editors;
 mod files;
 mod find;
+mod forge;
 mod imports;
 mod linked;
 mod links;
@@ -417,6 +418,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             Tool::Browser => browser::view(s, t),
             Tool::Relations => relations::view(s, t),
             Tool::Files => files::view(s, t, height),
+            Tool::Forge => forge::view(s, t),
             Tool::Review => review::view(s, t),
             Tool::Checkpoints => checkpoints::view(s, t),
         };

@@ -17,6 +17,7 @@ mod devices;
 mod editors;
 mod file_links;
 mod files;
+mod forge;
 mod imports;
 mod library;
 mod links;
@@ -226,7 +227,17 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.browser_shortcut(key, tx) {
         return true;
     }
-    if key.mods.shift && key.is_command('b') && s.thread().is_some() {
+    if key.mods.alt && !key.mods.shift && key.is_command('r') {
+        s.show_forge(forge::Kind::Pulls, tx);
+    } else if key.mods.alt && !key.mods.shift && key.is_command('i') {
+        s.show_forge(forge::Kind::Issues, tx);
+    } else if s.panel == Panel::Closed
+        && s.tools.active == Some(Tool::Forge)
+        && (key.is_command('w')
+            || key.key == Key::Escape && !s.library.find.open && !s.search.focused)
+    {
+        s.forge_back(tx);
+    } else if key.mods.shift && key.is_command('b') && s.thread().is_some() {
         s.toggle_browser(tx);
     } else if key.mods.alt && !key.mods.shift && key.is_command('u') {
         s.show_capture();

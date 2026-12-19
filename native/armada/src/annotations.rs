@@ -196,7 +196,32 @@ impl State {
         }
     }
     pub fn comment_diff(&mut self, lines: LineRange, tx: &mut Tx) {
-        let target = if self.tools.active == Some(Tool::Checkpoints) {
+        let target = if self.tools.active == Some(Tool::Forge) {
+            let r = &self.forge.reader;
+            let Some(detail) = &r.detail else { return };
+            let Some(file) = r.patch.diff.files().get(lines.file) else {
+                return;
+            };
+            let path = if lines.start.side == Side::Old {
+                file.old_path.as_deref().unwrap_or(file.path())
+            } else {
+                file.path()
+            };
+            let sha = r
+                .patch
+                .commit
+                .as_ref()
+                .or(detail.head_sha.as_ref())
+                .map_or("HEAD", String::as_str);
+            let id = format!("review:{}:{sha}", detail.item.url);
+            let title = format!(
+                "{} {} · {}",
+                detail.item.scope,
+                detail.item.display_key,
+                sha.chars().take(9).collect::<String>()
+            );
+            Target::patch(file, lines, id, title, path.to_owned())
+        } else if self.tools.active == Some(Tool::Checkpoints) {
             let Some(file) = self.checkpoints.diff.files().get(lines.file) else {
                 return;
             };

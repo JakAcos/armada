@@ -344,6 +344,7 @@ pub enum Event {
         link_id: String,
     },
     Files(crate::files::Reply),
+    Forge(Box<crate::forge::Reply>),
     Review(crate::review::Reply),
     CheckpointDiff(crate::checkpoints::Reply),
     Rewind(Box<crate::rewind::Reply>),
