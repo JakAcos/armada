@@ -1,3 +1,4 @@
+import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
 import {
@@ -118,6 +119,8 @@ function rows(
         pinned: thread.pinnedAt != null,
         settled: thread.settledAt !== null,
         ...Moves.movement(shell),
+        changeProject: threadCanChangeProject(shell),
+        changeDirectory: thread.lineage.relationshipToParent !== "subagent",
         canSnooze: now !== undefined && canSnooze(shell, { now }),
         snoozedUntil:
           snoozed && thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
@@ -148,6 +151,13 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const writeSettings = clients.server.updateSettings.permissionAtom(environmentId);
   const writeFile = clients.writeFile.permissionAtom(environmentId);
   const groups = clients.server.threadGroupsEnabledAtom(environmentId);
+  const workspaceMoves = Atom.map(
+    clients.server.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.threadWorkspaceMoves === true,
+  );
+  const relocate = clients.projects.moveThreadWorkspace.permissionAtom(environmentId);
+  const promote = clients.projects.createFromThread.permissionAtom(environmentId);
+  const create = clients.projects.createNew.permissionAtom(environmentId);
   const move = clients.handoff.start.permissionAtom(environmentId);
   const cancelMove = clients.handoff.cancel.permissionAtom(environmentId);
   const adopt = clients.handoff.adopt.permissionAtom(environmentId);
@@ -252,6 +262,9 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       privateInputs: get(privateInputs),
       peerSupport: get(peerSupport),
       move: get(peerSupport) && get(move),
+      relocate: get(workspaceMoves) && get(relocate),
+      promote: get(promote),
+      create: get(create),
       cancelMove: get(cancelMove),
       adopt: get(adopt),
       peerAnswer: get(peerAnswer),

@@ -39,6 +39,7 @@ fn close(s: &mut State, tx: &mut Tx) {
         || s.export.pending.is_some()
         || s.peers.pending.is_some()
         || s.moves.pending.is_some()
+        || s.projects_form.pending.is_some()
         || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
         || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
@@ -408,6 +409,11 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_related(id.clone(), tx)),
         );
     }
+    if s.can_change_workspace() {
+        list = list.child(
+            line(t, "thread-project", "Change workspace", false).on_press(State::change_workspace),
+        );
+    }
     if s.move_closed() {
         return list;
     }
@@ -501,6 +507,21 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
 fn palette(s: &State, t: Theme, mut list: El) -> El {
     let query = s.field.text.to_lowercase();
     let here = !s.popped();
+    if s.project_destination(&crate::projects::Page::Create)
+        && "new project create project".contains(&query)
+    {
+        list = list.child(
+            line(t, "palette-create-project", "New project", false).on_press(State::new_project),
+        );
+    }
+    if s.can_change_workspace()
+        && "move thread to project change workspace folder scratch promote".contains(&query)
+    {
+        list = list.child(
+            line(t, "palette-project-move", "Change workspace", false)
+                .on_press(State::change_workspace),
+        );
+    }
     if "open link paste url armada".contains(&query) {
         list = list
             .child(line(t, "palette-link", "Open link", false).on_press(State::open_link_panel));
@@ -807,6 +828,11 @@ fn workspace(s: &State, t: Theme, mut list: El) -> El {
                 .selectable(true),
         );
     }
+    if s.can_change_workspace() {
+        list = list.child(
+            line(t, "workspace-move", "Change workspace", false).on_press(State::change_workspace),
+        );
+    }
     if s.target.thread.is_none() {
         for (name, on) in [
             (
@@ -940,6 +966,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Editors => ("Open in", None),
         Panel::OpenLink => ("Open link", None),
         Panel::Incoming => ("Review link", None),
+        Panel::Projects => (s.projects_form.page.title(), None),
         Panel::Move => (super::moves::title(s), None),
         Panel::Peers => (super::peers::title(s), None),
         Panel::Devices => ("Device access", None),
@@ -1002,6 +1029,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::SshLogin
             | Panel::Connections
             | Panel::Devices
+            | Panel::Projects
             | Panel::Move
             | Panel::Peers
             | Panel::Network
@@ -1052,6 +1080,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::OpenLink => super::links::enter(s, t, list),
         Panel::Incoming => super::links::view(s, t, list),
         Panel::SavePlan => super::plans::save(s, t, list),
+        Panel::Projects => super::projects::view(s, t, list),
         Panel::Move => super::moves::view(s, t, list),
         Panel::Peers => super::peers::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
@@ -1109,13 +1138,15 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 .w_full()
                 .wrap(),
             )
-            .child(t.primary("open", "Open project").on_press(submit)),
+            .child(t.primary("open", "Open project").on_press(submit))
+            .child(super::projects::create(s, t)),
         Panel::Project => list
             .child(
                 t.button("choose-folder", "Browse folders")
                     .on_press(State::pick_project),
             )
-            .child(t.primary("open", "Open project").on_press(submit)),
+            .child(t.primary("open", "Open project").on_press(submit))
+            .child(super::projects::create(s, t)),
         Panel::Attachment | Panel::SaveAttachment => super::media::view(s, t, list, height),
         Panel::Attach => list.child(t.primary("attach", "Attach").on_press(submit)),
         Panel::Rename => list.child(t.primary("save", "Save").on_press(submit)),
@@ -1161,6 +1192,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 s.provider_settings.scroll_key()
             } else if panel == Panel::Organize {
                 s.library.organizer.page.title()
+            } else if panel == Panel::Projects {
+                s.projects_form.page.title()
             } else if panel == Panel::Move {
                 super::moves::title(s)
             } else if panel == Panel::Peers {

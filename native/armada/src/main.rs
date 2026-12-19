@@ -20,6 +20,7 @@ mod peers;
 mod plans;
 mod private_input;
 mod profile;
+mod projects;
 mod protocol;
 mod providers;
 mod queue;
@@ -70,9 +71,18 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if matches!(
         s.panel,
-        Panel::Incoming | Panel::OpenLink | Panel::SavePlan | Panel::Peers | Panel::Move
+        Panel::Incoming
+            | Panel::OpenLink
+            | Panel::SavePlan
+            | Panel::Peers
+            | Panel::Move
+            | Panel::Projects
     ) {
-        if s.export.pending.is_some() || s.peers.pending.is_some() || s.moves.pending.is_some() {
+        if s.export.pending.is_some()
+            || s.peers.pending.is_some()
+            || s.moves.pending.is_some()
+            || s.projects_form.pending.is_some()
+        {
             return true;
         }
         if key.key == Key::Escape && !s.inbox.busy() && !s.connections.switching() {
@@ -115,6 +125,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             .any(|c| key.is_command(*c))
             || key.is_command('b') && (key.mods.shift || key.mods.alt)
             || key.is_command('f') && !key.mods.alt
+            || key.mods.alt && key.is_command('o')
             || key.mods.shift && ['r', 's', 'o', 'e'].iter().any(|c| key.is_command(*c)))
         && !(key.mods.alt && key.is_command('p'))
     {
@@ -131,7 +142,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             || key.mods.shift && key.is_command('u')
             || key.is_command(',')
             || key.is_command('b') && !key.mods.shift && !key.mods.alt
-            || key.is_command('o') && !key.mods.shift
+            || key.is_command('o') && !key.mods.shift && !key.mods.alt
+            || key.mods.alt && key.is_command('n')
             || (key.mods.alt && key.is_command('f'))
             || (key.is_command('l') && (key.mods.shift || key.mods.alt))
             || (key.mods.alt && key.is_command('p'))
@@ -158,6 +170,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if key.mods.shift && key.is_command('b') && s.thread().is_some() {
         s.toggle_browser(tx);
+    } else if key.mods.alt && key.is_command('n') {
+        s.new_project(tx);
+    } else if key.mods.alt && key.is_command('o') {
+        s.change_workspace(tx);
     } else if key.mods.alt && key.is_command('m') && s.can_move() {
         s.show_move();
     } else if key.mods.alt && key.is_command('p') {

@@ -239,23 +239,20 @@ impl State {
         let Some(target) = self.profile.resume.take() else {
             return;
         };
-        if !self
-            .workspace
-            .projects
-            .iter()
-            .any(|p| p.id == target.project && !p.archived)
-        {
-            return;
-        }
         if let Some(thread) = target.thread
             && self
                 .workspace
                 .threads
                 .iter()
-                .any(|t| t.id == thread && t.project_id == target.project && !t.archived)
+                .any(|t| t.id == thread && !t.archived)
         {
             self.select_thread(thread, tx);
-        } else {
+        } else if self
+            .workspace
+            .projects
+            .iter()
+            .any(|p| p.id == target.project && !p.archived)
+        {
             self.new_thread(target.project, tx);
         }
     }
@@ -267,6 +264,7 @@ impl State {
     pub(crate) fn revision(&self) -> u64 {
         let mut stamp = DefaultHasher::new();
         self.target.hash(&mut stamp);
+        self.target.project.hash(&mut stamp);
         self.sending().hash(&mut stamp);
         self.theme.hash(&mut stamp);
         self.zoom_level.hash(&mut stamp);

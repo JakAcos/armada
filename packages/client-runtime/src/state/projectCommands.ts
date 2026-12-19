@@ -103,6 +103,35 @@ export function createEnsureScratchCommand<R, E>(
   });
 }
 
+export function createProjectWorkspaceCommands<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  projectScheduler = createAtomCommandScheduler(),
+) {
+  return {
+    createNew: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:create-new",
+      tag: WS_METHODS.projectsCreateNew,
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+    moveThreadWorkspace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:threads:move-workspace",
+      tag: WS_METHODS.threadsMoveWorkspace,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
+    createFromThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:create-from-thread",
+      tag: WS_METHODS.projectsCreateFromThread,
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+  };
+}
+
 export function createProjectEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   options: {
@@ -239,27 +268,7 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
-    createNew: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:projects:create-new",
-      tag: WS_METHODS.projectsCreateNew,
-      scheduler: projectScheduler,
-      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
-    }),
-    moveThreadWorkspace: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:threads:move-workspace",
-      tag: WS_METHODS.threadsMoveWorkspace,
-      scheduler: projectScheduler,
-      concurrency: {
-        mode: "serial",
-        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
-      },
-    }),
-    createFromThread: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:projects:create-from-thread",
-      tag: WS_METHODS.projectsCreateFromThread,
-      scheduler: projectScheduler,
-      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
-    }),
+    ...createProjectWorkspaceCommands(runtime, projectScheduler),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,

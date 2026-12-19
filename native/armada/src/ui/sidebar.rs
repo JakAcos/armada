@@ -185,8 +185,14 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                 .center_y()
                 .child(icon(&LOGO, 24.).color(t.accent))
                 .child(label("Armada", 16., 670., t.ink).grow(1.).window_drag())
+                .child(if s.project_destination(&crate::projects::Page::Create) {
+                    t.tool("create-project", "New project", &ic::PLUS)
+                        .on_press(State::new_project)
+                } else {
+                    el()
+                })
                 .child(
-                    t.tool("add-project", "Open project", &ic::PLUS)
+                    t.tool("add-project", "Open project", &ic::FOLDER_OPEN)
                         .on_press(State::pick_project),
                 ),
         )

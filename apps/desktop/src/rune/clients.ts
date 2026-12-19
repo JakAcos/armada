@@ -1,3 +1,4 @@
+import { createProjectWorkspaceCommands } from "@t3tools/client-runtime/state/projects";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
@@ -95,6 +96,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     );
   return {
     runtime,
+    projects: createProjectWorkspaceCommands(runtime),
     peers: createPeerLinkEnvironmentAtoms(runtime),
     handoff: createThreadHandoffEnvironmentAtoms(runtime),
     auth,

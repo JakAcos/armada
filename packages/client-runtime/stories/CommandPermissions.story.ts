@@ -94,10 +94,17 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         // Per-environment isolation and referential memoization of permissionAtom.
         Commands.expectAllowed(target, WS_METHODS.scheduledTasksDelete, { memoized: true }),
         Commands.expectDenied(other, WS_METHODS.scheduledTasksDelete),
-        Commands.expectAllowed(target, WS_METHODS.projectsEnsureScratch),
-        Commands.expectDenied(other, WS_METHODS.projectsEnsureScratch, {
-          requiredPermission: AuthOrchestrationOperateScope,
-        }),
+        ...[
+          WS_METHODS.projectsEnsureScratch,
+          WS_METHODS.projectsCreateNew,
+          WS_METHODS.projectsCreateFromThread,
+          WS_METHODS.threadsMoveWorkspace,
+        ].flatMap((method) => [
+          Commands.expectAllowed(target, method),
+          Commands.expectDenied(other, method, {
+            requiredPermission: AuthOrchestrationOperateScope,
+          }),
+        ]),
         Commands.expectAllowed(target, WS_METHODS.shellOpenInEditor),
         Commands.expectDenied(other, WS_METHODS.shellOpenInEditor, {
           requiredPermission: AuthOrchestrationOperateScope,

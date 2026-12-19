@@ -51,7 +51,10 @@ pub fn fullscreen(key: &KeyEvent) -> bool {
 }
 
 fn command(menu: &str, title: &str, letter: char, shift: bool) -> MenuItem<State> {
-    let chord = if shift { "mod+shift" } else { "mod" };
+    shortcut(menu, title, letter, if shift { "mod+shift" } else { "mod" })
+}
+
+fn shortcut(menu: &str, title: &str, letter: char, chord: &str) -> MenuItem<State> {
     let shortcut = format!("{chord}+{letter}")
         .parse::<Shortcut>()
         .expect("desktop menu shortcut");
@@ -67,6 +70,8 @@ fn command(menu: &str, title: &str, letter: char, shift: bool) -> MenuItem<State
 pub fn menu(app: App<State>, detached: bool) -> App<State> {
     let mut items = vec![
         command("File", "New Thread", 'n', false),
+        shortcut("File", "New Project…", 'n', "mod+alt"),
+        shortcut("File", "Change Workspace…", 'o', "mod+alt"),
         command("File", "Open Project…", 'o', false),
         command("File", "Open Link…", 'u', true),
         command("File", "Find File…", 'p', false),

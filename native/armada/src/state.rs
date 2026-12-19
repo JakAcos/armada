@@ -32,6 +32,7 @@ pub enum Panel {
     Network,
     Private,
     Project,
+    Projects,
     Rename,
     RenameProject,
     Workspace,
@@ -41,12 +42,35 @@ pub enum Panel {
     Quit,
 }
 
-#[derive(Clone, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
     pub project: String,
     pub thread: Option<String>,
+}
+
+impl Target {
+    // A saved thread keeps its identity when it moves. New drafts belong to a project.
+    fn key(&self) -> (Option<&str>, bool, &str) {
+        (
+            self.environment.as_deref(),
+            self.thread.is_some(),
+            self.thread.as_deref().unwrap_or(&self.project),
+        )
+    }
+}
+
+impl PartialEq for Target {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl std::hash::Hash for Target {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
 }
 
 #[derive(Clone)]
@@ -196,6 +220,7 @@ pub struct State {
     pub connection: String,
     pub connections: crate::connections::Connections,
     pub browser: crate::browser::Browser,
+    pub projects_form: crate::projects::Form,
     pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
     pub devices: crate::devices::Devices,
@@ -262,6 +287,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             peers: Default::default(),
+            projects_form: Default::default(),
             moves: Default::default(),
             network: Default::default(),
             cli: Default::default(),
@@ -408,6 +434,7 @@ impl State {
             || self.private_input.pending.is_some()
             || self.peers.pending.is_some()
             || self.moves.pending.is_some()
+            || self.projects_form.pending.is_some()
             || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
             || self.cli.saving()
@@ -428,6 +455,7 @@ impl State {
                     | Panel::Devices
                     | Panel::Peers
                     | Panel::Move
+                    | Panel::Projects
                     | Panel::Network
                     | Panel::Cli
                     | Panel::Editors
@@ -495,6 +523,9 @@ impl State {
         }
         if self.panel == Panel::Network {
             self.close_network();
+        }
+        if self.panel == Panel::Projects {
+            self.projects_form = Default::default();
         }
         if self.panel == Panel::Move {
             let form = std::mem::take(&mut self.moves);
@@ -912,9 +943,15 @@ impl State {
                     let was_archived = self.thread().map(|t| t.archived);
                     let gained_access = !self.workspace.operate && data.operate;
                     self.workspace = data;
+                    if let Some(thread) = self.thread()
+                        && thread.project_id != self.target.project
+                    {
+                        self.target.project = thread.project_id.clone();
+                    }
                     self.validate_private(tx);
                     self.validate_peers();
                     self.validate_move();
+                    self.validate_project_form();
                     self.check_popout(tx);
                     if self.live {
                         if gained_access {
@@ -1023,8 +1060,18 @@ impl State {
                 ssh_hosts,
                 thread_id,
                 project_id,
+                commit_error,
                 error,
             } => {
+                if self.workspace_changed(
+                    id,
+                    project_id.as_deref(),
+                    commit_error.as_deref(),
+                    error.as_deref(),
+                    tx,
+                ) {
+                    return;
+                }
                 if self.link_result(
                     id,
                     project_id.as_deref(),
@@ -1071,12 +1118,14 @@ impl State {
                 self.private_input = Default::default();
                 self.peers = Default::default();
                 self.moves = Default::default();
+                self.projects_form = Default::default();
                 self.devices = Default::default();
                 if matches!(
                     self.panel,
                     Panel::Devices
                         | Panel::Peers
                         | Panel::Move
+                        | Panel::Projects
                         | Panel::Network
                         | Panel::Cli
                         | Panel::Editors
@@ -1279,6 +1328,37 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.draft.attachments.is_empty());
         assert!(!rt.state.can_send());
+    }
+
+    #[test]
+    fn project_changes_follow_the_thread_but_new_drafts_stay_with_their_project() {
+        let mut rt = runtime();
+        rt.update(|s,tx| {
+            let shell=|project:&str|serde_json::from_value::<Event>(json!({
+                "type":"shell","status":"live","data":{"operate":true,"projects":[
+                {"id":"project","title":"Source","workspaceRoot":"/work","pinned":false,"archived":false},
+                {"id":"second","title":"Other","workspaceRoot":"/other","pinned":false,"archived":false}],
+                "threads":[{"id":"one","title":"Review","projectId":project,
+                "modelSelection":{"instanceId":"test","model":"test"},"runtimeMode":"approval-required",
+                "interactionMode":"default","status":"completed","updatedAt":50,
+                "archived":false,"pinned":false,"settled":false,"attention":false}]}
+            })).unwrap();
+            s.draft.input.insert("start here");
+            s.receive(shell("project"),tx);
+            s.select_thread("one".into(),tx);
+            s.draft.input.insert("follow me");
+            s.receive(shell("second"),tx);
+            assert_eq!(s.target.project,"second");
+            assert_eq!(s.workspace_cwd(),Some("/other"));
+            assert_eq!(s.draft.input.text,"follow me");
+            s.new_thread("second".into(),tx);
+            assert!(s.draft.input.text.is_empty());
+            s.receive(shell("project"),tx);
+            s.select_thread("one".into(),tx);
+            assert_eq!(s.draft.input.text,"follow me");
+            s.new_thread("project".into(),tx);
+            assert_eq!(s.draft.input.text,"start here");
+        });
     }
 
     #[test]

@@ -384,6 +384,7 @@ impl State {
         if self.private_input.saving()
             || self.peers.pending.is_some()
             || self.moves.pending.is_some()
+            || self.projects_form.pending.is_some()
             || self.export.pending.is_some()
             || self.cli.saving()
             || self.pending_rewind.is_some()
