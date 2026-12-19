@@ -17,38 +17,33 @@ fn name(record: &Record) -> &str {
     }
 }
 
-pub(super) fn references(bubble: El, item: &Item, t: Theme) -> El {
-    let Some(context) = &item.context else {
-        return bubble;
-    };
-    let mut links = row()
+pub(super) fn prompt(item: &Item, t: Theme) -> El {
+    let mut block = label(&item.text, 14.5, 450., t.ink)
         .w_full()
-        .gap(6.)
-        .scroll_x()
-        .key(format!("references-{}", item.id));
-    let mut empty = true;
-    for record in &context.records {
-        if matches!(record.kind.as_str(), "image" | "file") {
-            continue;
+        .wrap()
+        .selectable(true);
+    let Some(context) = &item.context else {
+        return block;
+    };
+    let style = rune::PillStyle::new().bg(t.tint).fg(t.accent);
+    block = block.pills(
+        context
+            .spans
+            .iter()
+            .map(|span| (span.start..span.end, style)),
+    );
+    for span in &context.spans {
+        block = block.link(rune::Link::new(
+            span.start..span.end,
+            span.context_id.clone(),
+        ));
+    }
+    let records = context.records.clone();
+    block.on_link(move |s: &mut State, id, _| {
+        if let Some(record) = records.iter().find(|record| record.context_id == id) {
+            s.inspect_reference(record.clone());
         }
-        let record = record.clone();
-        empty = false;
-        links = links.child(
-            t.chip(
-                format!("context-{}-{}", item.id, record.context_id),
-                format!("{} · {}", name(&record), record.label),
-                &ic::FILE_TEXT,
-            )
-            .max_w(285.)
-            .fill(t.tint)
-            .on_press(move |s: &mut State| s.inspect_reference(record.clone())),
-        );
-    }
-    if empty {
-        bubble
-    } else {
-        bubble.child(links.child(spacer()))
-    }
+    })
 }
 
 pub(super) fn view(s: &State, t: Theme, list: El) -> El {
@@ -79,12 +74,18 @@ pub(super) fn view(s: &State, t: Theme, list: El) -> El {
             .as_str()
             .filter(|text| !text.is_empty() && *text != record.label)
         {
-            list = list.child(
-                label(value, 13.5, 440., t.ink)
-                    .w_full()
-                    .wrap()
-                    .selectable(true),
-            );
+            let mut detail = label(value, 13.5, 440., t.ink)
+                .w_full()
+                .wrap()
+                .selectable(true);
+            if record.kind == "terminal" || matches!(field, "diff" | "html") {
+                detail = detail
+                    .font(TextStyle::new(12.5, 430.).lh(19.).mono())
+                    .fill(t.side)
+                    .padding(10.)
+                    .radius(6.);
+            }
+            list = list.child(detail);
         }
     }
     if let Some(opening) = data["citation"]["text"].as_str() {

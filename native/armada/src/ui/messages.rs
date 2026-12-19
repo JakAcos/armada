@@ -124,12 +124,8 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                     s,
                     t,
                     item,
-                    label(&item.text, 14.5, 450., t.ink)
-                        .w_full()
-                        .wrap()
-                        .selectable(true),
+                    super::context::prompt(item, t),
                 ));
-            bubble = super::context::references(bubble, item, t);
             bubble = super::media::links(bubble, item, t);
             block = block.pt(8.).pb(2.).child(bubble);
             if let Some(message) = item

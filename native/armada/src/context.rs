@@ -19,7 +19,7 @@ pub struct Record {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Span {
-    context_id: String,
+    pub context_id: String,
     pub start: usize,
     pub end: usize,
 }
