@@ -143,7 +143,9 @@ vi.mock(import("../../onboarding/useProjectScans"), async (original) => {
         state.scan({ environmentId });
         return {
           environmentId,
-          data: (state.scanPending ? null : { candidates, truncated: false }) as never,
+          data: (state.scanPending
+            ? null
+            : { candidates, scannedAt: new Date(NOW).toISOString(), truncated: false }) as never,
           isPending: state.scanPending,
           error: state.scanError,
           refresh: state.refreshScan,
@@ -241,7 +243,7 @@ function setGrant(environmentId: EnvironmentId, allowed: boolean) {
   );
 }
 
-// Default selection only picks recently active projects, so pin "now".
+// Use the scanning machine’s clock for recency, even if the client is two months ahead.
 const NOW = Date.parse("2026-01-01T00:00:00.000Z");
 
 function candidate(
@@ -332,7 +334,7 @@ async function mountWelcome({ findProjects = true } = {}) {
 // The mocked modules read `state`, so every test starts by replacing all of it.
 // Returns the clock spy so each test can `using` it; the spy would otherwise outlive the test.
 function setup() {
-  const now = vi.spyOn(Date, "now").mockReturnValue(NOW);
+  const now = vi.spyOn(Date, "now").mockReturnValue(NOW + 60 * 86_400_000);
   state.sessions.clear();
   for (const id of [primaryId]) {
     state.sessions.set(

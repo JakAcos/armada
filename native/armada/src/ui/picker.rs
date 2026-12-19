@@ -17,6 +17,8 @@ fn cursor(s: &mut State) -> &mut Option<String> {
 fn scroll(s: &State) -> &'static str {
     if task(s) {
         Page::Model.title()
+    } else if s.panel == Panel::Imports {
+        "imports-scroll"
     } else if s.panel == Panel::Preferences {
         "preferences-scroll"
     } else {
@@ -36,12 +38,15 @@ pub(super) fn highlighted(s: &State, index: usize, key: &str) -> bool {
 }
 
 pub(super) fn changed(s: &mut State, tx: &mut Tx) {
+    if s.panel == Panel::Imports {
+        s.imports.shown = crate::imports::PAGE;
+    }
     if s.panel == Panel::Preferences {
         s.preferences.warning = None;
     }
     if matches!(
         s.panel,
-        Panel::Palette | Panel::Models | Panel::Commands | Panel::Preferences
+        Panel::Palette | Panel::Models | Panel::Commands | Panel::Preferences | Panel::Imports
     ) || task(s)
     {
         *cursor(s) = None;
@@ -50,6 +55,11 @@ pub(super) fn changed(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn navigate(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.panel == Panel::Imports
+        && (key.key == Key::Escape || (key.mods.primary() && key.key == Key::Enter))
+    {
+        return crate::shortcuts(s, key, tx);
+    }
     if !matches!(key.key, Key::Up | Key::Down)
         || key.mods.primary()
         || key.mods.alt
@@ -61,6 +71,7 @@ pub(super) fn navigate(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         Panel::Palette => palette::keys(s),
         Panel::Commands => catalog::keys(s),
         Panel::Models => models::keys(s),
+        Panel::Imports => imports::keys(s),
         Panel::Preferences => preferences::keys(s),
         _ if task(s) => models::keys(s),
         _ => return false,

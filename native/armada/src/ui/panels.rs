@@ -36,6 +36,7 @@ pub(super) fn line(
 pub(super) fn close(s: &mut State, tx: &mut Tx) {
     if s.cli.saving()
         || s.export.pending.is_some()
+        || s.imports.busy()
         || s.report.pending.is_some()
         || s.peers.pending.is_some()
         || s.tasks.pending.is_some()
@@ -63,6 +64,7 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
         Panel::Palette => return palette::submit(s, tx),
         Panel::Models => return models::submit(s, tx),
         Panel::Commands => return catalog::submit(s, tx),
+        Panel::Imports => return super::imports::submit(s, tx),
         Panel::Preferences => return super::preferences::submit(s, tx),
         _ => {}
     }
@@ -138,6 +140,10 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
     list = list
         .child(
             line(t, "settings-server", "Server settings", false).on_press(State::show_preferences),
+        )
+        .child(
+            line(t, "settings-import", "Import projects and threads", false)
+                .on_press(State::show_imports),
         )
         .child(line(t, "settings-providers", "Providers", false).on_press(State::show_providers))
         .child(line(t, "settings-tasks", "Scheduled tasks", false).on_press(State::show_tasks))
@@ -570,6 +576,10 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
         Panel::Report => ("Feedback report", None),
+        Panel::Imports => (
+            "Import projects and threads",
+            Some("Find projects or agents…"),
+        ),
         Panel::Preferences => ("Server settings", Some("Search settings…")),
         Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
@@ -629,7 +639,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             538f32
         } else if matches!(
             panel,
-            Panel::Providers | Panel::Tasks | Panel::Preferences | Panel::Report
+            Panel::Providers | Panel::Tasks | Panel::Preferences | Panel::Imports | Panel::Report
         ) {
             632f32
         } else if panel == Panel::Capture && s.capture.preview.is_some() {
@@ -666,6 +676,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Move
             | Panel::Peers
             | Panel::Tasks
+            | Panel::Imports
             | Panel::Preferences
             | Panel::Report
             | Panel::Network
@@ -695,6 +706,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 .color(t.ink)
                 .placeholder(placeholder, t.muted)
                 .px(12.)
+                .py(10.)
                 .radius(8.)
                 .border(1., t.line)
                 .fill(t.bg)
@@ -714,6 +726,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Access => access(s, t, list),
         Panel::Settings => settings(s, t, list),
         Panel::Report => super::reports::view(s, t, list),
+        Panel::Imports => super::imports::view(s, t, list),
         Panel::Preferences => super::preferences::view(s, t, list),
         Panel::Providers => super::providers::view(s, t, list),
         Panel::Network => super::network::view(s, t, list),
@@ -844,6 +857,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 super::moves::title(s)
             } else if panel == Panel::Report {
                 "report-scroll"
+            } else if panel == Panel::Imports {
+                "imports-scroll"
             } else if panel == Panel::Preferences {
                 "preferences-scroll"
             } else if panel == Panel::Tasks {
@@ -859,12 +874,15 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             })
             .w_full()
             .shrink()
-            .max_h((height * 0.78 - 131.).max(120.))
+            .max_h((height * 0.78 - if panel == Panel::Imports { 212. } else { 131. }).max(120.))
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
             .child(list),
     );
+    if panel == Panel::Imports {
+        content = content.child(super::imports::footer(s, t));
+    }
     if panel == Panel::Tasks
         && (s.tasks.page != crate::tasks::Page::List
             || s.tasks.message.is_some()

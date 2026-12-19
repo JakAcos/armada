@@ -17,6 +17,7 @@ mod devices;
 mod editors;
 mod file_links;
 mod files;
+mod imports;
 mod library;
 mod links;
 mod media;
@@ -113,6 +114,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.panel,
         Panel::Incoming
             | Panel::OpenLink
+            | Panel::Imports
             | Panel::Preferences
             | Panel::Report
             | Panel::SavePlan
@@ -123,6 +125,16 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             | Panel::Projects
             | Panel::Capture
     ) {
+        if s.imports.busy() {
+            if key.key == Key::Escape {
+                s.imports.queue.clear();
+            }
+            return true;
+        }
+        if s.panel == Panel::Imports && key.mods.primary() && key.key == Key::Enter {
+            s.start_imports(tx);
+            return true;
+        }
         if s.export.pending.is_some()
             || s.report.pending.is_some()
             || s.peers.pending.is_some()

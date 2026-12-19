@@ -145,6 +145,7 @@
       "types": "./src/projectFaviconCache.ts",
       "default": "./src/projectFaviconCache.ts"
     },
+    "./project-import": "./src/projectImport.ts",
     "./project-content-search": {
       "types": "./src/projectContentSearch.ts",
       "default": "./src/projectContentSearch.ts"

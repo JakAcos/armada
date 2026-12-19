@@ -169,6 +169,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
     clients.server.configValueAtom(environmentId),
     offersLinkedEnvironments,
   );
+  const canImport = clients.agentSessions.agentSessionImport.permissionAtom(environmentId);
   const answerReport = clients.server.answerFeedbackRequest.permissionAtom(environmentId);
   const answer = clients.server.answerSecretRequest.permissionAtom(environmentId);
   const store = clients.server.storePastedSecret.permissionAtom(environmentId);
@@ -273,6 +274,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       adopt: get(adopt),
       peerAnswer: get(peerAnswer),
       answerReport: get(answerReport),
+      canImport: get(canImport),
       configure: get(writeSettings),
       writable: get(writeFile),
       terminalAccess: get(clients.terminalAccess),

@@ -120,6 +120,8 @@ pub struct Group {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Workspace {
+    #[serde(rename = "canImport")]
+    pub can_import: bool,
     #[serde(rename = "peerSupport")]
     pub peer_support: bool,
     #[serde(rename = "peerAnswer")]
@@ -297,6 +299,7 @@ pub enum Event {
         primary: bool,
     },
     Peers(Box<crate::peers::Reply>),
+    Imports(crate::imports::Reply),
     Preferences(crate::preferences::Reply),
     Tasks(Box<crate::tasks::Reply>),
     Workflows(Box<crate::workflows::Reply>),

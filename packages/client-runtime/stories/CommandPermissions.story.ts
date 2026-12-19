@@ -100,6 +100,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         Commands.expectAllowed(target, WS_METHODS.scheduledTasksDelete, { memoized: true }),
         Commands.expectDenied(other, WS_METHODS.scheduledTasksDelete),
         ...[
+          WS_METHODS.agentSessionsImport,
           WS_METHODS.projectsEnsureScratch,
           WS_METHODS.projectsCreateNew,
           WS_METHODS.projectsCreateFromThread,

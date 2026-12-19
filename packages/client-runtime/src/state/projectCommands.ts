@@ -103,6 +103,23 @@ export function createEnsureScratchCommand<R, E>(
   });
 }
 
+export function createAgentSessionAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return {
+    agentSessionScan: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:agent-sessions:scan",
+      tag: WS_METHODS.agentSessionsScan,
+      staleTimeMs: 30_000,
+      idleTtlMs: 5 * 60_000,
+    }),
+    agentSessionImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:agent-sessions:import",
+      tag: WS_METHODS.agentSessionsImport,
+    }),
+  };
+}
+
 export function createProjectWorkspaceCommands<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   projectScheduler = createAtomCommandScheduler(),

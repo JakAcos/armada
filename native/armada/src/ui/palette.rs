@@ -175,6 +175,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         Run(State::open_search),
     );
     add(
+        "palette-import",
+        "Import projects and threads",
+        "agent history codex claude pi sessions conversations onboarding",
+        Run(State::show_imports),
+    );
+    add(
         "palette-preferences",
         "Server settings",
         "preferences access updates worktrees devices sleep compaction",
