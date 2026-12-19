@@ -102,6 +102,7 @@ dependencies = [
  "alacritty_terminal",
  "base64",
  "qrcodegen",
+ "regex-syntax",
  "rune",
  "rune-dbus",
  "rune-image",

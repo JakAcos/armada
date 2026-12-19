@@ -354,6 +354,7 @@ fn spec() -> AppSpec<State> {
             | s.devices.expire(now)
             | s.alerts.expire(now)
             | s.browser.tick(now, tx)
+            | s.terminal.search_tick(now, tx)
     });
     spec
 }

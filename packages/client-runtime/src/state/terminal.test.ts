@@ -1,5 +1,6 @@
 import { it as effectIt } from "@effect/vitest";
 import {
+  AuthTerminalOperateScope,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
   ProviderInstanceId,
@@ -34,6 +35,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as RpcHttp from "../rpc/http.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   createTerminalEnvironmentAtoms,
@@ -470,7 +472,16 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     target: TERMINAL_TEST_TARGET,
     state: supervisorState,
     session: supervisorSession,
-    prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+    prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+      Option.some({
+        environmentId,
+        label: TERMINAL_TEST_TARGET.label,
+        httpBaseUrl: TERMINAL_TEST_TARGET.httpBaseUrl,
+        socketUrl: TERMINAL_TEST_TARGET.wsBaseUrl + "/ws",
+        httpAuthorization: { _tag: "Bearer", token: "test" },
+        target: TERMINAL_TEST_TARGET,
+      }),
+    ),
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
@@ -496,7 +507,21 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     stateChanges: () => SubscriptionRef.changes(supervisorState),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
-    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+    Layer.mergeAll(
+      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+      RpcHttp.layerRemoteHttpClient(async () =>
+        Response.json({
+          authenticated: true,
+          auth: {
+            policy: "remote-reachable",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "t3_session",
+          },
+          scopes: [AuthTerminalOperateScope],
+        }),
+      ),
+    ),
   );
   return {
     atoms: createTerminalEnvironmentAtoms(runtime),

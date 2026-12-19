@@ -1,7 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  createTerminalEnvironmentAtoms,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
   type TerminalBufferState,
@@ -19,9 +18,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AtomRegistry } from "effect/reactivity";
 import type { Clients } from "./clients.ts";
+import * as Links from "./terminalLinks.ts";
 
 const encodeTarget = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const Request = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("link"), input: Links.Input }),
   Schema.Struct({ type: Schema.Literal("attach"), input: TerminalAttachInput }),
   Schema.Struct({ type: Schema.Literal("resize"), input: TerminalResizeInput }),
   Schema.Struct({ type: Schema.Literals(["clear", "close"]), input: TerminalClearInput }),
@@ -54,37 +55,68 @@ export function projectOutput() {
   };
 }
 
-export function make({ runtime, registry, environmentId, watch }: Clients) {
-  const atoms = createTerminalEnvironmentAtoms(runtime);
-  const metadata = AtomRegistry.toStreamResult(
-    registry,
-    atoms.metadata({ environmentId, input: null }),
-  ).pipe(
-    Stream.map((terminals) => ({
-      type: "terminals",
-      terminals: terminals.map(({ terminalId, threadId, label, status, hasRunningSubprocess }) => ({
-        terminalId,
-        threadId,
-        label,
-        status,
-        hasRunningSubprocess,
-      })),
-    })),
-    Stream.catch(() => Stream.make({ type: "error", message: "Could not list terminals." })),
+export function make({
+  registry,
+  environmentId,
+  watch,
+  server,
+  terminal: atoms,
+  terminalAccess,
+}: Clients) {
+  const access = AtomRegistry.toStream(registry, terminalAccess).pipe(Stream.changes);
+  const metadata = access.pipe(
+    Stream.switchMap((mode): Stream.Stream<object> => {
+      if (mode === "waiting" || mode === "denied")
+        return Stream.make({ type: "terminals", terminals: [] });
+      return AtomRegistry.toStreamResult(
+        registry,
+        atoms.metadata({ environmentId, input: null }),
+      ).pipe(
+        Stream.map((terminals) => ({
+          type: "terminals",
+          terminals: terminals.map(
+            ({ terminalId, threadId, label, status, hasRunningSubprocess }) => ({
+              terminalId,
+              threadId,
+              label,
+              status,
+              hasRunningSubprocess,
+            }),
+          ),
+        })),
+        Stream.catch(() => Stream.make({ type: "error", message: "Could not list terminals." })),
+      );
+    }),
   );
   const frames = (id: number, input: TerminalAttachInput) => {
-    const project = projectOutput();
-    return AtomRegistry.toStreamResult(registry, atoms.attach({ environmentId, input })).pipe(
-      Stream.filter((state) => state.version > 0),
-      Stream.map((state) => ({ type: "terminal", id, ...project(state) })),
-      Stream.catch((cause) =>
-        Stream.make({
-          type: "terminal",
-          id,
-          status: "error",
-          error: thrownErrorMessage(cause) ?? "Could not open the terminal.",
-        }),
-      ),
+    let observed = false;
+    return access.pipe(
+      Stream.switchMap((mode) => {
+        if (mode === "waiting" || mode === "denied") return Stream.empty;
+        const project = projectOutput();
+        const { threadId, terminalId } = input;
+        // A viewer gaining operate permission must not restart a stopped shell.
+        const source =
+          mode === "read"
+            ? atoms.observe({ environmentId, input: { threadId, terminalId } })
+            : atoms.attach({
+                environmentId,
+                input: observed ? { ...input, restartIfNotRunning: false, resume: true } : input,
+              });
+        observed ||= mode === "read";
+        return AtomRegistry.toStreamResult(registry, source).pipe(
+          Stream.filter((state) => state.version > 0),
+          Stream.map((state) => ({ type: "terminal", id, ...project(state) })),
+          Stream.catch((cause) =>
+            Stream.make({
+              type: "terminal",
+              id,
+              status: "error",
+              error: thrownErrorMessage(cause) ?? "Could not open the terminal.",
+            }),
+          ),
+        );
+      }),
     );
   };
 
@@ -116,6 +148,11 @@ export function make({ runtime, registry, environmentId, watch }: Clients) {
     request: typeof Request.Type,
   ) {
     switch (request.type) {
+      case "link": {
+        const config = registry.get(server.configValueAtom(environmentId));
+        const target = Links.resolve(environmentId, id, request.input, config ?? {});
+        return yield* watch(id, Stream.fromEffect(target));
+      }
       case "attach":
         return yield* watch(id, frames(id, request.input));
       case "resize":

@@ -134,6 +134,8 @@ pub struct Workspace {
     pub adopt: bool,
     pub authorizing: bool,
     pub operate: bool,
+    #[serde(rename = "terminalAccess")]
+    pub terminal_access: crate::terminal::Access,
     #[serde(rename = "privateInputs")]
     pub private_inputs: crate::private_input::Permissions,
     pub configure: bool,
@@ -335,6 +337,7 @@ pub enum Event {
         terminals: Vec<crate::terminal::Tab>,
     },
     Terminal(crate::terminal::Frame),
+    TerminalLink(crate::terminal::links::Reply),
     Connection {
         status: String,
         error: Option<String>,

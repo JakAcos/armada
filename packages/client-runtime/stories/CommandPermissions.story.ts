@@ -77,6 +77,11 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         { method: WS_METHODS.providerInstallRemove, scope: AuthProvidersManageScope },
         { method: WS_METHODS.providerAuthLogout, scope: AuthProvidersManageScope },
         { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.terminalOpen, scope: AuthTerminalOperateScope },
+        { method: WS_METHODS.terminalWrite, scope: AuthTerminalOperateScope },
+        { method: WS_METHODS.terminalResize, scope: AuthTerminalOperateScope },
+        { method: WS_METHODS.terminalClear, scope: AuthTerminalOperateScope },
+        { method: WS_METHODS.terminalClose, scope: AuthTerminalOperateScope },
         { method: WS_METHODS.workflowsSaveDefinition, scope: AuthTerminalOperateScope },
         { method: WS_METHODS.peerLinksAnswerRequest, scope: AuthAccessWriteScope },
       ] as const;
