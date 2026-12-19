@@ -4,7 +4,6 @@ import {
 } from "@t3tools/client-runtime/handoff-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { createEnvironmentCatalogAtoms } from "@t3tools/client-runtime/state/connections";
-import { createEnvironmentShellAtoms } from "@t3tools/client-runtime/state/shell";
 import {
   threadAwaitsAdoption,
   threadCanMoveNow,
@@ -83,8 +82,7 @@ export function card(
   };
 }
 
-export function make({ runtime, registry, environmentId, handoff }: Clients) {
-  const shells = createEnvironmentShellAtoms(runtime);
+export function make({ runtime, registry, environmentId, handoff, shells }: Clients) {
   const catalog = createEnvironmentCatalogAtoms(runtime);
   const options = (threadId: ThreadId) => {
     const targets = handoff.options({ environmentId, input: { threadId } });

@@ -1,7 +1,10 @@
 import { createProjectWorkspaceCommands } from "@t3tools/client-runtime/state/projects";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import {
+  createEnvironmentShellAtoms,
+  EnvironmentShells,
+} from "@t3tools/client-runtime/state/shell";
 import {
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
@@ -96,6 +99,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     );
   return {
     runtime,
+    shells: createEnvironmentShellAtoms(runtime),
     projects: createProjectWorkspaceCommands(runtime),
     peers: createPeerLinkEnvironmentAtoms(runtime),
     handoff: createThreadHandoffEnvironmentAtoms(runtime),
