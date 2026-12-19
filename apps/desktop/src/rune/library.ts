@@ -48,7 +48,6 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { Clients } from "./clients.ts";
 import * as Links from "./links.ts";
-import { promptLinkDeepLink } from "@t3tools/shared/promptLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import * as Moves from "./moves.ts";
 import * as PrivateInput from "./privateInput.ts";
@@ -331,10 +330,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   ) {
     switch (request.type) {
       case "copyLink": {
-        const url = promptLinkDeepLink(
-          "/" + encodeURIComponent(environmentId) + "/" + encodeURIComponent(request.threadId),
-          "armada",
-        );
+        const url = Links.threadUrl(environmentId, request.threadId);
         return yield* clients.watch(id, Stream.make({ type: "copyLink", id, url }));
       }
       case "inspectLink": {

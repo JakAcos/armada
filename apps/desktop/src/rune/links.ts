@@ -13,6 +13,7 @@ import {
 import {
   parseThreadLinkPrompt,
   promptLinkAppPath,
+  promptLinkDeepLink,
   type NewThreadLink,
 } from "@t3tools/shared/promptLinks";
 import { isWorkspaceBrowserPreviewPath } from "@t3tools/shared/filePreview";
@@ -77,6 +78,13 @@ function readThread(path: string) {
   return prompt.ok
     ? { kind: "thread" as const, environmentId, threadId, prompt: prompt.value }
     : null;
+}
+
+export function threadUrl(environmentId: string, threadId: string) {
+  return promptLinkDeepLink(
+    "/" + encodeURIComponent(environmentId) + "/" + encodeURIComponent(threadId),
+    "armada",
+  );
 }
 
 export function inspect(
