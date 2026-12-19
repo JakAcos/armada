@@ -4,7 +4,7 @@ use alacritty_terminal::{
     grid::{Dimensions, Scroll},
     index::{Column, Line, Point, Side},
     selection::{Selection, SelectionType},
-    term::{Config, Osc52, TermMode, color::Colors},
+    term::{Config, Osc52, TermMode, cell::Flags, color::Colors},
     vte::ansi::{Color, NamedColor, Processor, Rgb},
 };
 use serde::{Deserialize, Serialize};
@@ -189,6 +189,33 @@ impl Screen {
 
     pub fn selected_output(&self) -> Option<(usize, usize, String)> {
         let selected = self.term.selection.as_ref()?.to_range(&self.term)?;
+        // Alacritty copies cells hidden by SGR 8, including concealed output in scrollback.
+        let grid = self.term.grid();
+        for row in selected.start.line.0..=selected.end.line.0 {
+            let line = Line(row);
+            let start = if selected.is_block || line == selected.start.line {
+                selected.start.column.0
+            } else {
+                0
+            };
+            let end = if selected.is_block || line == selected.end.line {
+                selected.end.column.0
+            } else {
+                self.size.cols - 1
+            };
+            let start = if grid[line][Column(start)]
+                .flags
+                .contains(Flags::WIDE_CHAR_SPACER)
+            {
+                start.saturating_sub(1)
+            } else {
+                start
+            };
+            if (start..=end).any(|column| grid[line][Column(column)].flags.contains(Flags::HIDDEN))
+            {
+                return None;
+            }
+        }
         let row = |line: Line| {
             self.term
                 .history_size()
@@ -198,7 +225,7 @@ impl Screen {
         let text = self
             .term
             .selection_to_string()
-            .filter(|text| !text.trim().is_empty())?;
+            .filter(|text| !text.is_empty())?;
         Some((row(selected.start.line), row(selected.end.line), text))
     }
 
@@ -299,6 +326,11 @@ mod tests {
         assert_eq!(selected(&mut screen, 1), "second");
         assert_eq!(screen.selected_output(), Some((2, 2, "second".to_owned())));
         assert_eq!(screen.size, Grid::new(16, 5));
+
+        screen.update(None, "\x1b[2J\x1b[Hok\x1b[8mhide\x1b[0m", true);
+        screen.viewport = None;
+        assert_eq!(selected(&mut screen, 0), "okhide");
+        assert!(screen.selected_output().is_none());
     }
 
     #[test]

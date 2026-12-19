@@ -159,7 +159,7 @@ impl State {
             return;
         };
         let Some((start, end, text)) = pane.screen.selected_output() else {
-            self.error = Some("Select terminal output first.".into());
+            self.error = Some("Select visible terminal output without hidden characters.".into());
             return;
         };
         if text.encode_utf16().take(64_001).count() > 64_000 {
@@ -597,13 +597,19 @@ impl State {
         }
         if key.is_command('c')
             && (key.mods.shift || key.mods.logo || pane.screen.term.selection.is_some())
-            && let Some(text) = pane
+            && pane
                 .screen
                 .term
-                .selection_to_string()
-                .filter(|s| !s.is_empty())
+                .selection
+                .as_ref()
+                .is_some_and(|selection| !selection.is_empty())
         {
-            tx.copy(text);
+            if let Some((_, _, text)) = pane.screen.selected_output() {
+                tx.copy(text);
+            } else {
+                self.error =
+                    Some("Select visible terminal output without hidden characters.".into());
+            }
             pane.screen.term.selection = None;
         } else if key.is_command('v') || (key.key == Key::Insert && key.mods.shift) {
             if self.workspace.terminal_access != Access::Operate {
