@@ -592,7 +592,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
-        Panel::Attachment => ("Attachment", None),
+        Panel::Attachment => ("File preview", None),
         Panel::Rewind => ("Edit from here?", None),
         Panel::SaveAttachment => ("Save attachment", Some("Absolute path for a new file")),
         Panel::SavePlan => (

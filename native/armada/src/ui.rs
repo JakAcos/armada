@@ -473,6 +473,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.panel != Panel::Closed || s.connections.login.is_some() {
         root = root.child(panels::view(s, t, width, height).key("overlay"));
     }
+    if let Some(popup) = s.popup.as_ref().filter(|popup| popup.is_open()) {
+        let mut layer = vec![];
+        let _ = rune_kit::Menu::from_popup_menu(
+            "context-menu",
+            popup,
+            |s: &mut State, picked, tx: &mut Tx| {
+                s.popup = None;
+                tx.resolve_popup_menu(picked);
+            },
+        )
+        .build(&rune_kit::Kit::neutral(t.dark), &mut layer);
+        for item in layer {
+            root = root.child(item);
+        }
+    }
     root
 }
 

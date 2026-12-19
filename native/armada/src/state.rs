@@ -126,6 +126,8 @@ struct PendingSend {
 #[derive(Default)]
 pub struct Details {
     pub items: Vec<Item>,
+    pub follow: Option<crate::file_links::Pending>,
+    pub pictures: crate::pictures::Pictures,
     pub approvals: Vec<Approval>,
     pub questions: Vec<Questionnaire>,
     pub queue: Vec<crate::queue::QueuedRun>,
@@ -219,6 +221,7 @@ pub struct Tools {
 pub struct State {
     pub windows: crate::windows::Windows,
     pub alerts: crate::alerts::Alerts,
+    pub popup: Option<rune::PopupMenuRequest>,
     pub preview: Option<crate::media::Preview>,
     pub export: crate::plans::Export,
     pub downloads: HashSet<u64>,
@@ -295,6 +298,7 @@ impl Default for State {
         Self {
             windows: Default::default(),
             alerts: Default::default(),
+            popup: None,
             preview: None,
             export: Default::default(),
             downloads: HashSet::new(),
@@ -658,6 +662,9 @@ impl State {
             return;
         }
         if changed {
+            self.release_pictures();
+            let follow = self.details.follow.take();
+            self.release(follow.map(|p| p.id));
             self.cancel_reference();
             for id in std::mem::take(&mut self.checking_paths).into_keys() {
                 self.release(Some(id));
@@ -1025,6 +1032,7 @@ impl State {
             Event::Files(reply) => self.file_reply(reply, tx),
             Event::Terminal(frame) => self.terminal_output(frame, tx),
             Event::TerminalLink(link) => self.terminal_link(link, tx),
+            Event::FileLink(link) => self.file_link(link, tx),
             Event::Connection { status, error } => {
                 if status != "connected" {
                     self.live = false;

@@ -2,29 +2,140 @@ use super::*;
 use crate::{attachments::Attachment, media::Content, protocol::Item};
 use rune::SurfaceFit;
 
-pub(super) fn links(mut block: El, item: &Item, t: Theme) -> El {
-    for file in &item.attachments {
-        let glyph = if file.mime_type.starts_with("image/") {
-            &ic::FILE_IMAGE
+fn visible(
+    row: El,
+    s: &State,
+    key: String,
+    request: impl Fn(&State) -> serde_json::Value + 'static,
+) -> El {
+    let target = s.target.clone();
+    let watch = key.clone();
+    let mounted = target.clone();
+    row.key(key.clone())
+        .on_visible(move |s: &mut State, on, _| {
+            if s.target == target {
+                let input = on.then(|| request(s));
+                s.picture_visibility(&watch, input);
+            }
+        })
+        .on_unmount(move |s: &mut State, _| {
+            if s.target == mounted {
+                s.picture_visibility(&key, None);
+            }
+        })
+}
+
+fn image_key(item: &Item, href: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    href.hash(&mut hash);
+    format!("embed-{}-{:x}", item.id, hash.finish())
+}
+
+pub(super) fn images(s: &State, item: &Item, md: rune_kit::Markdown) -> rune_kit::Markdown {
+    if item.pictures.is_empty() {
+        return md;
+    }
+    let loaded = item
+        .pictures
+        .iter()
+        .filter_map(|href| {
+            let image = s.details.pictures.image(&image_key(item, href))?;
+            Some((href.clone(), image.clone()))
+        })
+        .collect::<Vec<_>>();
+    md.missing_image(rune_kit::markdown::MissingImage::AltText)
+        .images(move |src| {
+            loaded
+                .iter()
+                .find(|(href, _)| href == src)
+                .map(|(_, image)| image.clone())
+        })
+        .image_frame(|el, frame| {
+            let src = frame.src.to_owned();
+            el.on_press(move |s: &mut State, tx: &mut Tx| s.message_link(&src, tx))
+        })
+}
+
+pub(super) fn links(s: &State, mut block: El, item: &Item, t: Theme) -> El {
+    for href in &item.pictures {
+        let key = image_key(item, href);
+        let url = href.clone();
+        let external = href.starts_with("https://") || href.starts_with("http://");
+        let title = if external {
+            "Open linked image"
         } else {
-            &ic::FILE
+            href.rsplit(['/', '\\']).next().unwrap_or("Open image")
         };
+        let link = t
+            .chip(format!("open-{key}"), title, &ic::FILE_IMAGE)
+            .help(href.chars().take(512).collect::<String>())
+            .border(1., t.line)
+            .shrink()
+            .on_press(move |s: &mut State, tx: &mut Tx| s.message_link(&url, tx));
+        let line = row().w_full().child(link).child(spacer());
+        let href = href.clone();
+        let link = if external || s.target.thread.is_none() {
+            line
+        } else {
+            visible(line, s, key, move |s| {
+                json!({
+                    "action": "inlineImage",
+                    "threadId": s.target.thread,
+                    "input": {"cwd": s.workspace_cwd(), "href": href, "literal": false}
+                })
+            })
+        };
+        block = block.child(link);
+    }
+    for file in &item.attachments {
+        let image = file.mime_type.starts_with("image/");
+        let key = format!("attachment-{}-{}", item.id, file.id);
+        let mut button = col()
+            .gap(5.)
+            .focusable(true)
+            .role("button")
+            .label(file.name.clone())
+            .radius(7.)
+            .border(1., t.line)
+            .hover_fill(t.hover)
+            .shrink()
+            .padding(6.);
+        if image
+            && let Some(preview) = s.details.pictures.image(&key)
+            && let Some([w, h]) = preview.size()
+        {
+            let scale = (340. / w.max(1) as f32).min(182. / h.max(1) as f32).min(1.);
+            button = button.child(
+                el().w(w as f32 * scale)
+                    .max_w_full()
+                    .h(h as f32 * scale)
+                    .radius(4.)
+                    .pixels_fit(preview.pixels(), SurfaceFit::Fit),
+            );
+        }
+        let glyph = if image { &ic::FILE_IMAGE } else { &ic::FILE };
+        let stored = file.clone();
+        button = button
+            .child(
+                row()
+                    .center_y()
+                    .gap(6.)
+                    .child(icon(glyph, 14.).color(t.muted))
+                    .child(
+                        label(file.description(), 12.5, 480., t.muted)
+                            .shrink()
+                            .truncate(),
+                    ),
+            )
+            .on_press(move |s: &mut State| s.show_attachment(stored.clone()));
         let file = file.clone();
-        block = block.child(
-            row()
-                .w_full()
-                .child(
-                    t.chip(
-                        format!("attachment-{}-{}", item.id, file.id),
-                        file.description(),
-                        glyph,
-                    )
-                    .border(1., t.line)
-                    .shrink()
-                    .on_press(move |s: &mut State| s.show_attachment(file.clone())),
-                )
-                .child(spacer()),
-        );
+        let line = row().w_full().child(button).child(spacer());
+        block = block.child(if image && file.size_bytes <= 10 * 1024 * 1024 {
+            visible(line, s, key, move |_| file.request())
+        } else {
+            line.key(key)
+        });
     }
     block
 }
@@ -57,11 +168,9 @@ pub(super) fn view(s: &State, t: Theme, mut list: El, height: f32) -> El {
     let Some(p) = &s.preview else {
         return list;
     };
-    list = list.gap(10.).child(
-        label(p.file.description(), 13., 550., t.ink)
-            .w_full()
-            .truncate(),
-    );
+    list = list
+        .gap(10.)
+        .child(label(&p.description, 13., 550., t.ink).w_full().truncate());
     if let Some(notice) = p.notice {
         list = list.child(
             label(notice, 13., 500., t.muted)
@@ -82,7 +191,9 @@ pub(super) fn view(s: &State, t: Theme, mut list: El, height: f32) -> El {
     {
         actions = actions.child(t.chip("copy-attachment", "Copy", &ic::COPY).on_press(copy));
     }
-    list = list.child(actions.child(spacer()).child(if p.saving.is_some() {
+    list = list.child(actions.child(spacer()).child(if !p.downloadable {
+        spacer()
+    } else if p.saving.is_some() {
         label("Saving…", 13., 500., t.muted)
     } else {
         t.primary("save-attachment", "Save as…")

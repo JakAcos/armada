@@ -136,5 +136,8 @@ pub fn menu(app: App<State>, detached: bool) -> App<State> {
         MenuItem::new("Maximize or Restore", |_, tx| tx.toggle_maximized()).menu("Window"),
         command("Window", "Connections…", 'l', true),
     ]);
-    items.into_iter().fold(app, App::menu_item)
+    items
+        .into_iter()
+        .fold(app, App::menu_item)
+        .on_popup_menu(|s, request, _| s.popup = Some(request))
 }

@@ -126,7 +126,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                     item,
                     super::context::prompt(item, t),
                 ));
-            bubble = super::media::links(bubble, item, t);
+            bubble = super::media::links(s, bubble, item, t);
             block = block.pt(8.).pb(2.).child(bubble);
             if let Some(message) = item
                 .message_id
@@ -146,18 +146,20 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
             if item.kind == "proposed_plan" {
                 block = block.child(super::plans::header(s, item, t));
             }
-            let rendered = super::find::markdown(s, item)
+            let links = item.inline_files.clone();
+            let rendered = super::media::images(s, item, super::find::markdown(s, item))
+                .code_link(t.accent, move |code| {
+                    links
+                        .iter()
+                        .find(|(span, _)| span == code)
+                        .map(|(_, file)| file.clone())
+                })
+                .link_help(|href| Some(href.chars().take(512).collect()))
+                .on_link_secondary(State::link_menu)
                 .key(format!("content-{id}"))
                 .selectable(true)
                 .wrap_anywhere(true)
-                .on_link_tx(|s: &mut State, url, tx| {
-                    if (url.starts_with("https://") || url.starts_with("http://"))
-                        && tx.open_url(url).is_ok()
-                    {
-                        return;
-                    }
-                    s.error = Some("Could not open this link.".into());
-                })
+                .on_link_tx(State::message_link)
                 .render(&MarkdownStyle::neutral(t.dark));
             let copy = id.clone();
             let mut tools = row().center_y().gap(4.).child(
@@ -200,7 +202,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                     format!("turn-patch-{id}"),
                 ));
             }
-            block = super::media::links(block.pt(5.).child(rendered), item, t).child(tools);
+            block = super::media::links(s, block.pt(5.).child(rendered), item, t).child(tools);
         }
         "handoff_request" => return super::moves::card(s, t, item, block),
         "link_request" => return super::peers::card(s, t, item, block),
@@ -355,6 +357,15 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                             .wrap()
                             .selectable(true),
                     );
+                }
+                if kind == "file_change" {
+                    let path = item.text.clone();
+                    let open = t
+                        .chip(format!("open-changed-{id}"), "Open file", &ic::FILE_CODE)
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            s.follow(&path, true, crate::file_links::Open::Default, tx)
+                        });
+                    info = info.child(crate::file_links::workspace_file(open, s, &item.text));
                 }
                 if let Some(thread) = &item.child_thread_id {
                     let thread = thread.clone();

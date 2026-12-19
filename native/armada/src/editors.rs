@@ -36,6 +36,7 @@ struct Target {
 #[derive(Default)]
 pub struct Picker {
     target: Option<Target>,
+    linked: bool,
     pub watch: Option<u64>,
     pub opening: Option<u64>,
     pub reply: Reply,
@@ -88,6 +89,42 @@ impl State {
         Ok(Target { cwd, file })
     }
 
+    fn link_valid(&self, target: &Target) -> bool {
+        let Some(file) = target.file.as_ref() else {
+            return false;
+        };
+        self.workspace_cwd() == Some(target.cwd.as_str())
+            && !self.files.tabs.iter().any(|tab| {
+                tab.cwd == target.cwd && tab.path == file.path && (tab.saving() || tab.dirty())
+            })
+    }
+
+    pub fn linked_editor(&mut self, path: &str, position: Option<crate::files::Location>) {
+        let Some(cwd) = self.workspace_cwd() else {
+            return;
+        };
+        let point = position.unwrap_or(crate::files::Location {
+            line: 1,
+            column: None,
+        });
+        let target = Target {
+            cwd: cwd.to_owned(),
+            file: Some(File {
+                path: path.into(),
+                line: point.line,
+                column: point.column.unwrap_or(1),
+            }),
+        };
+        if !self.link_valid(&target) {
+            self.error = Some("Save the open file before opening it in another editor.".into());
+            return;
+        }
+        self.close_panel();
+        self.panel = Panel::Editors;
+        self.editors.linked = true;
+        self.request_editors(target);
+    }
+
     pub fn show_editors(&mut self, file: bool) {
         self.close_panel();
         self.panel = Panel::Editors;
@@ -98,6 +135,11 @@ impl State {
                 return;
             }
         };
+        self.editors.linked = false;
+        self.request_editors(target);
+    }
+
+    fn request_editors(&mut self, target: Target) {
         self.editors.watch = self.command(json!({"action":"editors","request":target}));
         if self.editors.watch.is_none() {
             self.editors.error = self.error.take();
@@ -112,7 +154,12 @@ impl State {
         if self.panel != Panel::Editors || self.editors.opening.is_some() {
             return;
         }
-        if self.editor_target(target.file.is_some()).as_ref() != Ok(target) {
+        let current = if self.editors.linked {
+            self.link_valid(target)
+        } else {
+            self.editor_target(target.file.is_some()).as_ref() == Ok(target)
+        };
+        if !current {
             self.editors.error =
                 Some("The file or workspace changed. Reopen the editor picker.".into());
             return;
