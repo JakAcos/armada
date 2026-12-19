@@ -1,0 +1,605 @@
+use crate::protocol::*;
+use crate::transport::Transport;
+use rune::{TextEdit, Tx};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Panel {
+    #[default]
+    Closed,
+    Models,
+    Access,
+    Settings,
+    Project,
+    Rename,
+    RenameProject,
+    Workspace,
+    Actions,
+    Palette,
+}
+
+#[derive(Clone, Default, Hash, PartialEq, Eq)]
+pub struct Target {
+    pub project: String,
+    pub thread: Option<String>,
+}
+
+pub struct Draft {
+    pub input: TextEdit,
+    pub model: Option<Model>,
+    pub access: String,
+    pub interaction: String,
+    pub worktree: bool,
+    pub branch: TextEdit,
+    pub base: TextEdit,
+}
+
+impl Default for Draft {
+    fn default() -> Self {
+        Self {
+            input: TextEdit::new(""),
+            model: None,
+            access: String::new(),
+            interaction: "default".into(),
+            worktree: false,
+            branch: TextEdit::new(""),
+            base: TextEdit::new(""),
+        }
+    }
+}
+
+struct PendingSend {
+    id: u64,
+    target: Target,
+    text: String,
+}
+
+#[derive(Default)]
+pub struct Details {
+    pub items: Vec<Item>,
+    pub approvals: Vec<Approval>,
+    pub questions: Vec<Questionnaire>,
+    pub queue: Vec<QueuedRun>,
+    pub loading: bool,
+    pub has_more: bool,
+    pub expanded: HashSet<String>,
+    pub answers: HashMap<String, Vec<String>>,
+    pub question: usize,
+}
+
+impl Details {
+    fn apply(&mut self, patch: Patch) -> bool {
+        if patch.reset {
+            self.items.clear();
+        }
+        let Some(end) = patch.start.checked_add(patch.remove) else {
+            return false;
+        };
+        if end > self.items.len() {
+            return false;
+        }
+        self.items.splice(patch.start..end, patch.insert);
+        if self.questions.first().map(|q| &q.request_id)
+            != patch.user_inputs.first().map(|q| &q.request_id)
+        {
+            self.question = 0;
+            self.answers.clear();
+            for q in patch.user_inputs.iter().flat_map(|q| &q.questions) {
+                if let Some(value) = &q.initial_answer {
+                    self.answers.insert(q.id.clone(), vec![value.clone()]);
+                }
+            }
+        }
+        self.approvals = patch.approvals;
+        self.questions = patch.user_inputs;
+        self.queue = patch.queued;
+        true
+    }
+}
+
+pub struct State {
+    pub transport: Option<Transport>,
+    pub connection: String,
+    pub live: bool,
+    pub error: Option<String>,
+    pub workspace: Workspace,
+    pub providers: Vec<Provider>,
+    pub target: Target,
+    pub details: Details,
+    pub draft: Draft,
+    pub search: TextEdit,
+    pub field: TextEdit,
+    pub feedback: TextEdit,
+    pub answer: TextEdit,
+    pub panel: Panel,
+    pub sidebar: bool,
+    pub archived: bool,
+    pub collapsed: HashSet<String>,
+    pub theme: Option<bool>,
+    pub dispatch: String,
+    pub default_model: Option<Model>,
+    pub default_access: String,
+    drafts: HashMap<Target, Draft>,
+    pending: Option<PendingSend>,
+    next_id: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            transport: None,
+            connection: "starting".into(),
+            live: false,
+            error: None,
+            workspace: Workspace::default(),
+            providers: Vec::new(),
+            target: Target::default(),
+            details: Details::default(),
+            draft: Draft::default(),
+            search: TextEdit::new(""),
+            field: TextEdit::new(""),
+            feedback: TextEdit::new(""),
+            answer: TextEdit::new(""),
+            panel: Panel::Closed,
+            sidebar: true,
+            archived: false,
+            collapsed: HashSet::new(),
+            theme: None,
+            dispatch: "auto".into(),
+            default_model: None,
+            default_access: "approval-required".into(),
+            drafts: HashMap::new(),
+            pending: None,
+            next_id: 0,
+        }
+    }
+}
+
+impl State {
+    pub fn project(&self) -> Option<&Project> {
+        self.workspace
+            .projects
+            .iter()
+            .find(|p| p.id == self.target.project)
+    }
+    pub fn thread(&self) -> Option<&Thread> {
+        let id = self.target.thread.as_ref()?;
+        self.workspace.threads.iter().find(|t| t.id == *id)
+    }
+    pub fn model(&self) -> Option<Model> {
+        self.draft
+            .model
+            .as_ref()
+            .or_else(|| self.thread().map(|t| &t.model_selection))
+            .or_else(|| {
+                self.project()
+                    .and_then(|p| p.default_model_selection.as_ref())
+            })
+            .or(self.default_model.as_ref())
+            .cloned()
+            .or_else(|| {
+                let p = self
+                    .providers
+                    .iter()
+                    .find(|p| p.enabled && p.status == "ready" && !p.models.is_empty())?;
+                let m = p
+                    .models
+                    .iter()
+                    .find(|m| m.is_default)
+                    .or_else(|| p.models.first())?;
+                Some(Model {
+                    instance_id: p.id.clone(),
+                    model: m.slug.clone(),
+                    options: None,
+                })
+            })
+    }
+    pub fn access(&self) -> &str {
+        if !self.draft.access.is_empty() {
+            return &self.draft.access;
+        }
+        self.thread()
+            .map_or(&self.default_access, |t| &t.runtime_mode)
+    }
+    pub fn busy(&self) -> bool {
+        self.thread().is_some_and(|t| t.active_run_id.is_some())
+    }
+    pub fn sending(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub fn toggle(&mut self, panel: Panel) {
+        self.panel = if self.panel == panel {
+            Panel::Closed
+        } else {
+            panel
+        };
+        self.field.clear();
+    }
+    pub fn command(&mut self, command: Value) -> Option<u64> {
+        self.next_id += 1;
+        let request = Request {
+            id: self.next_id,
+            command,
+        };
+        let result = self
+            .transport
+            .as_ref()
+            .ok_or("The server is still starting.")
+            .and_then(|t| t.send(request));
+        if let Err(message) = result {
+            self.error = Some(message.into());
+            return None;
+        }
+        Some(self.next_id)
+    }
+    pub fn thread_action(&mut self, action: &str) {
+        if let Some(id) = &self.target.thread {
+            self.command(json!({"action":action,"threadId":id}));
+        }
+        self.panel = Panel::Closed;
+    }
+    pub fn switch(&mut self, target: Target, tx: &mut Tx) {
+        self.panel = Panel::Closed;
+        self.error = None;
+        if self.target != target {
+            let old = std::mem::take(&mut self.draft);
+            if !self.target.project.is_empty() {
+                self.drafts.insert(self.target.clone(), old);
+            }
+            self.target = target;
+            self.draft = self.drafts.remove(&self.target).unwrap_or_else(|| {
+                let mut draft = Draft::default();
+                if let Some(thread) = self.thread() {
+                    draft.interaction.clone_from(&thread.interaction_mode);
+                }
+                draft
+            });
+            self.details = Details {
+                loading: self.target.thread.is_some(),
+                ..Details::default()
+            };
+            self.feedback.clear();
+            self.answer.clear();
+            self.dispatch = "auto".into();
+            self.command(json!({"action":"select","threadId":self.target.thread}));
+            if self.target.thread.is_some() && !self.archived {
+                self.thread_action("visit");
+            }
+        }
+        tx.focus("composer", false);
+        tx.scroll_to_bottom("conversation");
+    }
+    pub fn select_thread(&mut self, id: String, tx: &mut Tx) {
+        let Some(thread) = self.workspace.threads.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let target = Target {
+            project: thread.project_id.clone(),
+            thread: Some(id),
+        };
+        self.archived = thread.archived;
+        self.switch(target, tx);
+    }
+    pub fn new_thread(&mut self, project: String, tx: &mut Tx) {
+        self.archived = false;
+        self.switch(
+            Target {
+                project,
+                thread: None,
+            },
+            tx,
+        );
+    }
+    pub fn submit_project(&mut self, _tx: &mut Tx) {
+        let path = self.field.text.trim();
+        if !path.is_empty() {
+            self.command(json!({"action":"addProject","path":path}));
+        }
+    }
+    pub fn pick_project(&mut self, tx: &mut Tx) {
+        tx.open_folder(
+            rune::FileDialogOptions {
+                title: "Open project".into(),
+                ..Default::default()
+            },
+            |s: &mut Self, answer, tx| match answer {
+                Ok(Some(folder)) => {
+                    s.field = TextEdit::new(folder.to_string_lossy());
+                    s.submit_project(tx);
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    s.toggle(Panel::Project);
+                    tx.focus("panel-field", false);
+                }
+            },
+        );
+    }
+    pub fn send(&mut self, _tx: &mut Tx) {
+        if self.sending()
+            || !self.live
+            || self.draft.input.text.trim().is_empty()
+            || self.target.project.is_empty()
+        {
+            return;
+        }
+        let Some(model) = self.model() else {
+            self.error = Some("Choose a model before sending.".into());
+            self.panel = Panel::Models;
+            return;
+        };
+        let text = self.draft.input.text.clone();
+        let mut request = json!({"action":"send","projectId":self.target.project, "threadId": self.target.thread,
+            "text":text,"modelSelection":model,"runtimeMode":self.access(),
+            "interactionMode":self.draft.interaction,"dispatch":self.dispatch});
+        if self.target.thread.is_none()
+            && self.draft.worktree
+            && let Some(project) = self.project()
+        {
+            let mut workspace = json!({"projectCwd":project.workspace_root});
+            for (field, value) in [
+                ("baseBranch", &self.draft.base.text),
+                ("branch", &self.draft.branch.text),
+            ] {
+                if !value.trim().is_empty() {
+                    workspace[field] = json!(value.trim());
+                }
+            }
+            request["worktree"] = workspace;
+        }
+        if let Some(id) = self.command(request) {
+            self.pending = Some(PendingSend {
+                id,
+                target: self.target.clone(),
+                text,
+            });
+            self.panel = Panel::Closed;
+            self.error = None;
+        }
+    }
+    fn finish(
+        &mut self,
+        id: u64,
+        thread_id: Option<String>,
+        project_id: Option<String>,
+        error: Option<String>,
+        tx: &mut Tx,
+    ) {
+        let pending = self.pending.take_if(|p| p.id == id);
+        if let Some(message) = error {
+            self.error = Some(message);
+            return;
+        }
+        if let Some(pending) = pending {
+            let active = pending.target == self.target;
+            let draft = if active {
+                Some(&mut self.draft)
+            } else {
+                self.drafts.get_mut(&pending.target)
+            };
+            if let Some(draft) = draft
+                && draft.input.text == pending.text
+            {
+                draft.input.clear();
+            }
+            if !active {
+                return;
+            }
+            self.dispatch = "auto".into();
+            tx.scroll_to_bottom("conversation");
+        }
+        if let Some(id) = project_id {
+            self.new_thread(id, tx);
+        }
+        if let Some(id) = thread_id
+            && self.target.thread.as_deref() != Some(&id)
+        {
+            let project = self
+                .workspace
+                .threads
+                .iter()
+                .find(|t| t.id == id)
+                .map_or_else(|| self.target.project.clone(), |t| t.project_id.clone());
+            self.switch(
+                Target {
+                    project,
+                    thread: Some(id),
+                },
+                tx,
+            );
+        }
+    }
+
+    pub fn receive(&mut self, event: Event, tx: &mut Tx) {
+        match event {
+            Event::Connection { status, error } => {
+                if status != "connected" {
+                    self.live = false;
+                }
+                self.connection = status;
+                if error.is_some() {
+                    self.error = error;
+                }
+            }
+            Event::Shell {
+                status,
+                data,
+                error,
+            } => {
+                self.live = status == "live";
+                if error.is_some() {
+                    self.error = error;
+                }
+                if let Some(data) = data {
+                    self.workspace = data;
+                    if self.target.project.is_empty()
+                        && let Some(p) = self.workspace.projects.iter().find(|p| !p.archived)
+                    {
+                        self.target.project = p.id.clone();
+                        tx.focus("composer", false);
+                    }
+                }
+            }
+            Event::Providers {
+                providers,
+                default_model_selection,
+                default_runtime_mode,
+            } => {
+                self.providers = providers;
+                self.default_model = default_model_selection;
+                if let Some(mode) = default_runtime_mode {
+                    self.default_access = mode;
+                }
+            }
+            Event::Thread {
+                thread_id,
+                status,
+                has_more,
+                loading,
+                patch,
+                error,
+            } => {
+                if self.target.thread.as_ref() != Some(&thread_id) {
+                    return;
+                }
+                if status == "deleted" {
+                    self.new_thread(self.target.project.clone(), tx);
+                    return;
+                }
+                if error.is_some() {
+                    self.error = error;
+                }
+                self.details.has_more = has_more;
+                self.details.loading = loading || (patch.is_none() && status != "live");
+                if let Some(patch) = patch {
+                    let first = patch.reset;
+                    if !self.details.apply(patch) {
+                        self.command(json!({"action":"select","threadId":thread_id}));
+                        return;
+                    }
+                    if first {
+                        tx.scroll_to_bottom("conversation");
+                    }
+                }
+            }
+            Event::Result {
+                id,
+                thread_id,
+                project_id,
+                error,
+            } => self.finish(id, thread_id, project_id, error, tx),
+            Event::Error { message } => self.error = Some(message),
+            Event::Fatal { message } => {
+                self.error = Some(message);
+                self.connection = "offline".into();
+                self.live = false;
+                self.pending = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn runtime() -> Runtime<State> {
+        let mut state = State::default();
+        state.target.project = "project".into();
+        state.live = true;
+        state.workspace = serde_json::from_value(json!({"projects":[{
+            "id":"project","title":"Armada","workspaceRoot":"/work","pinned":false,"archived":false
+        }],"threads":[]}))
+        .unwrap();
+        Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
+    }
+
+    #[test]
+    fn an_acknowledgement_after_a_switch_leaves_the_active_draft_alone() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.draft.input.insert("first");
+            s.pending = Some(PendingSend {
+                id: 7,
+                target: s.target.clone(),
+                text: "first".into(),
+            });
+            s.new_thread("second".into(), tx);
+            s.draft.input.insert("still typing");
+            s.finish(7, Some("thread".into()), None, None, tx);
+            assert_eq!(s.target.project, "second");
+            assert_eq!(s.draft.input.text, "still typing");
+            s.new_thread("project".into(), tx);
+            assert!(s.draft.input.text.is_empty());
+        });
+    }
+
+    #[test]
+    fn typing_during_a_send_and_a_failed_send_both_preserve_edits() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            for error in [None, Some("denied".to_owned())] {
+                s.draft.input = TextEdit::new("text");
+                s.pending = Some(PendingSend {
+                    id: 2,
+                    target: s.target.clone(),
+                    text: "text".into(),
+                });
+                if error.is_none() {
+                    s.draft.input.insert(" and more");
+                }
+                let expected = s.draft.input.text.clone();
+                s.finish(2, None, None, error, tx);
+                assert_eq!(s.draft.input.text, expected);
+                assert!(!s.sending());
+            }
+        });
+    }
+
+    #[test]
+    fn late_history_from_another_thread_cannot_replace_the_current_timeline() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.target.thread = Some("wanted".into());
+            let event = |id: &str| {
+                serde_json::from_value(json!({"type":"thread","threadId":id,"status":"live",
+                "loading":false,"hasMore":true,"patch":{"start":0,"remove":0,"reset":true,
+                    "insert":[{"id":"a","kind":"assistant_message","status":"completed","text":id}],
+                    "approvals":[],"userInputs":[],"queued":[]}}))
+                .unwrap()
+            };
+            s.receive(event("wanted"), tx);
+            s.receive(event("stale"), tx);
+            assert_eq!(s.details.items[0].text, "wanted");
+            assert!(!s.details.apply(Patch {
+                start: usize::MAX,
+                remove: 1,
+                ..Default::default()
+            }));
+            assert_eq!(s.details.items.len(), 1);
+        });
+    }
+
+    #[test]
+    fn picking_a_model_routes_the_next_turn_to_that_provider_instance() {
+        let mut rt = runtime();
+        rt.update(|s,tx|s.receive(serde_json::from_value(json!({
+            "type":"providers","providers":[{"id":"my-instance","name":"Local","enabled":true,"installed":true,
+                "status":"ready","models":[{"slug":"first","name":"First"},{"slug":"other","name":"Other"}]}]
+        })).unwrap(),tx));
+        for key in ["models", "model-my-instance-other"] {
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.);
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+        }
+        let model = rt.state.model().unwrap();
+        assert_eq!(model.instance_id, "my-instance");
+        assert_eq!(model.model, "other");
+    }
+}

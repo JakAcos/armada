@@ -1,0 +1,140 @@
+use super::*;
+
+pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
+    if s.project().is_none() {
+        return el();
+    }
+    if s.thread().is_some_and(|thread| thread.archived) {
+        return row().center().w_full().padding(22.).child(
+            t.primary("unarchive", "Restore thread")
+                .on_press(|s: &mut State| s.thread_action("unarchive")),
+        );
+    }
+    let model = s.model();
+    let name = model.as_ref().map(|m| {
+        s.providers
+            .iter()
+            .find(|p| p.id == m.instance_id)
+            .and_then(|p| p.models.iter().find(|info| info.slug == m.model))
+            .map_or(&m.model, |info| &info.name)
+    });
+    let busy = s.busy();
+    let enabled = s.live && !s.sending() && !s.draft.input.text.trim().is_empty();
+    let input = text_input(&s.draft.input, TextStyle::new(14.5, 420.).lh(22.))
+        .key("composer")
+        .label("Message")
+        .placeholder(
+            if busy {
+                "Send a follow-up"
+            } else {
+                "Ask anything, or describe a change"
+            },
+            t.muted,
+        )
+        .color(t.ink)
+        .w_full()
+        .h((s.draft.input.text.lines().count() as f32 * 22. + 18.).clamp(62., 158.))
+        .px(7.)
+        .pt(6.)
+        .wrap()
+        .on_edit(|s: &mut State| &mut s.draft.input)
+        .on_submit(State::send);
+    let mut controls = row().w_full().gap(4.).center_y().child(
+        t.chip(
+            "models",
+            name.map_or("Choose model", String::as_str),
+            &ic::SPARKLE,
+        )
+        .shrink()
+        .max_w(225.)
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.toggle(Panel::Models);
+            tx.focus("panel-field", false);
+        }),
+    );
+    let plan = s.draft.interaction == "plan";
+    controls=controls.child(t.chip("plan",if plan{"Planning"}else{"Plan"},&ic::FILE_TEXT).fill(if plan{t.tint}else{Color::TRANSPARENT})
+        .on_press(|s:&mut State|{
+            s.draft.interaction=if s.draft.interaction=="plan"{"default"}else{"plan"}.into();
+            if let Some(id)=&s.target.thread {s.command(json!({"action":"setInteraction","threadId":id,"interactionMode":s.draft.interaction}));}
+        })).child(spacer());
+    if busy {
+        controls = controls
+            .child(t.button("dispatch", &s.dispatch).on_press(|s: &mut State| {
+                s.dispatch = match s.dispatch.as_str() {
+                    "auto" => "queue",
+                    "queue" => "steer",
+                    "steer" => "restart",
+                    _ => "auto",
+                }
+                .into();
+            }))
+            .child(
+                t.button("stop", "Stop")
+                    .on_press(|s: &mut State| s.thread_action("stop")),
+            );
+    }
+    controls = controls.child(
+        el().key("send")
+            .role("button")
+            .label("Send message")
+            .focusable(true)
+            .size(32., 32.)
+            .center()
+            .radius(10.)
+            .disabled(!enabled)
+            .fill(if enabled { t.accent } else { t.hover })
+            .child(icon(&SEND, 18.).color(if enabled { t.accent_ink } else { t.muted }))
+            .on_press(State::send),
+    );
+    let branch = s
+        .thread()
+        .and_then(|thread| thread.branch.as_deref())
+        .unwrap_or(if s.draft.worktree {
+            "New worktree"
+        } else {
+            "Local checkout"
+        });
+    let permission = match s.access() {
+        "full-access" => "Full access",
+        "auto" => "Auto",
+        "auto-accept-edits" => "Accept edits",
+        _ => "Ask for approval",
+    };
+    let mut footer = row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .child(
+            t.chip("workspace", branch, &BRANCH)
+                .shrink()
+                .max_w(280.)
+                .on_press(|s: &mut State| s.toggle(Panel::Workspace)),
+        )
+        .child(
+            t.chip("permission", permission, &ic::LOCK)
+                .on_press(|s: &mut State| s.toggle(Panel::Access)),
+        )
+        .child(spacer());
+    if available > 660. {
+        footer = footer.child(label("Shift + Enter for a new line", 11.5, 400., t.muted));
+    }
+    col()
+        .w_full()
+        .px(pad)
+        .pt(8.)
+        .pb(12.)
+        .gap(6.)
+        .child(
+            col()
+                .w_full()
+                .gap(8.)
+                .padding(10.)
+                .radius(16.)
+                .fill(t.surface)
+                .border(1., t.line)
+                .child(input)
+                .child(controls),
+        )
+        .child(footer)
+}

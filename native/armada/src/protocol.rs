@@ -1,0 +1,213 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub instance_id: String,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub installed: bool,
+    pub status: String,
+    pub message: Option<String>,
+    pub models: Vec<ModelInfo>,
+    pub runtime_modes: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub name: String,
+    pub slug: String,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub title: String,
+    pub workspace_root: String,
+    pub default_model_selection: Option<Model>,
+    pub pinned: bool,
+    pub archived: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Thread {
+    pub id: String,
+    pub title: String,
+    pub project_id: String,
+    pub model_selection: Model,
+    pub runtime_mode: String,
+    pub interaction_mode: String,
+    pub status: String,
+    pub branch: Option<String>,
+    pub worktree_path: Option<String>,
+    pub active_run_id: Option<String>,
+    pub updated_at: i64,
+    pub archived: bool,
+    pub pinned: bool,
+    pub settled: bool,
+    pub snoozed_until: Option<i64>,
+    pub attention: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Workspace {
+    pub projects: Vec<Project>,
+    pub threads: Vec<Thread>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    pub run_id: Option<String>,
+    pub kind: String,
+    pub status: String,
+    pub text: String,
+    pub detail: Option<String>,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub exit_code: Option<i32>,
+    pub child_thread_id: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<String>,
+    #[serde(default)]
+    pub steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+pub struct Step {
+    pub text: String,
+    pub status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Approval {
+    pub request_id: String,
+    pub request_kind: String,
+    pub response_capability: String,
+    pub detail: Option<String>,
+    pub reason: Option<String>,
+    pub options: Option<Vec<Decision>>,
+    #[serde(default)]
+    pub supports_feedback: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Decision {
+    pub decision: String,
+    pub label: String,
+    pub warning: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Questionnaire {
+    pub request_id: String,
+    pub response_capability: String,
+    pub questions: Vec<Question>,
+    pub dismissible: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub id: String,
+    pub header: String,
+    pub question: String,
+    pub multi_select: bool,
+    pub min_selections: Option<usize>,
+    pub allow_custom_answer: Option<bool>,
+    pub initial_answer: Option<String>,
+    pub required: Option<bool>,
+    pub options: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+pub struct Choice {
+    pub label: String,
+    pub description: String,
+    pub value: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct QueuedRun {
+    pub id: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Patch {
+    pub reset: bool,
+    pub start: usize,
+    pub remove: usize,
+    pub insert: Vec<Item>,
+    pub approvals: Vec<Approval>,
+    pub user_inputs: Vec<Questionnaire>,
+    pub queued: Vec<QueuedRun>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Event {
+    Connection {
+        status: String,
+        error: Option<String>,
+    },
+    Shell {
+        status: String,
+        data: Option<Workspace>,
+        error: Option<String>,
+    },
+    Providers {
+        providers: Vec<Provider>,
+        default_model_selection: Option<Model>,
+        default_runtime_mode: Option<String>,
+    },
+    Thread {
+        thread_id: String,
+        status: String,
+        has_more: bool,
+        loading: bool,
+        patch: Option<Patch>,
+        error: Option<String>,
+    },
+    Result {
+        id: u64,
+        thread_id: Option<String>,
+        project_id: Option<String>,
+        error: Option<String>,
+    },
+    Error {
+        message: String,
+    },
+    Fatal {
+        message: String,
+    },
+}
+
+#[derive(Serialize)]
+pub struct Request {
+    pub id: u64,
+    pub command: Value,
+}

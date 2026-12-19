@@ -1,0 +1,480 @@
+use super::*;
+use crate::protocol::Model;
+
+fn line(t: Theme, key: impl rune::IntoMemoKey, title: impl Into<String>, checked: bool) -> El {
+    let title = title.into();
+    row()
+        .key(key)
+        .role("button")
+        .focusable(true)
+        .label(title.clone())
+        .w_full()
+        .h(36.)
+        .gap(8.)
+        .px(10.)
+        .center_y()
+        .radius(7.)
+        .fill(if checked { t.tint } else { Color::TRANSPARENT })
+        .hover_fill(t.hover)
+        .child(
+            label(title, 13.5, 480., if checked { t.accent } else { t.ink })
+                .grow(1.)
+                .shrink()
+                .truncate(),
+        )
+        .child(if checked {
+            icon(&ic::CHECK, 16.).color(t.accent)
+        } else {
+            el()
+        })
+}
+
+fn close(s: &mut State, tx: &mut Tx) {
+    s.panel = Panel::Closed;
+    tx.focus("composer", false);
+}
+fn submit(s: &mut State, tx: &mut Tx) {
+    let title = s.field.text.trim();
+    if title.is_empty() {
+        return;
+    }
+    match s.panel {
+        Panel::Rename => {
+            s.command(json!({"action":"rename","threadId":s.target.thread,"title":title}));
+        }
+        Panel::RenameProject => {
+            s.command(json!({"action":"project","projectId":s.target.project,"title":title}));
+        }
+        Panel::Project => s.submit_project(tx),
+        Panel::Models | Panel::Palette => {
+            if let Some(thread) = s
+                .workspace
+                .threads
+                .iter()
+                .find(|t| t.title.to_lowercase().contains(&title.to_lowercase()))
+                && s.panel == Panel::Palette
+            {
+                s.select_thread(thread.id.clone(), tx);
+            } else {
+                return;
+            }
+        }
+        _ => return,
+    }
+    close(s, tx);
+}
+
+fn models(s: &State, t: Theme, mut list: El) -> El {
+    let selected = s.model();
+    let query = s.field.text.to_lowercase();
+    for provider in &s.providers {
+        if !provider.enabled {
+            continue;
+        }
+        let models = provider
+            .models
+            .iter()
+            .filter(|m| {
+                format!("{} {} {}", provider.name, m.slug, m.name)
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .collect::<Vec<_>>();
+        if !query.is_empty() && models.is_empty() {
+            continue;
+        }
+        list = list.child(
+            row()
+                .w_full()
+                .gap(8.)
+                .center_y()
+                .h(30.)
+                .px(9.)
+                .child(dot(if provider.status == "ready" {
+                    t.ok
+                } else {
+                    t.warning
+                }))
+                .child(label(&provider.name, 12.5, 620., t.muted)),
+        );
+        if models.is_empty() {
+            list = list.child(
+                label(
+                    provider.message.as_deref().unwrap_or("No models available"),
+                    12.,
+                    440.,
+                    t.muted,
+                )
+                .w_full()
+                .wrap()
+                .px(9.),
+            );
+        }
+        for model in models {
+            let pick = Model {
+                instance_id: provider.id.clone(),
+                model: model.slug.clone(),
+                options: None,
+            };
+            let active = selected
+                .as_ref()
+                .is_some_and(|m| m.instance_id == pick.instance_id && m.model == pick.model);
+            list = list.child(
+                line(
+                    t,
+                    format!("model-{}-{}", pick.instance_id, pick.model),
+                    &model.name,
+                    active,
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.draft.model = Some(pick.clone());
+                    close(s, tx);
+                }),
+            );
+        }
+    }
+    list
+}
+
+fn access(s: &State, t: Theme, mut list: El) -> El {
+    let model = s.model();
+    let supported = model
+        .as_ref()
+        .and_then(|m| s.providers.iter().find(|p| p.id == m.instance_id))
+        .and_then(|p| p.runtime_modes.as_ref());
+    for (id, name) in [
+        ("approval-required", "Ask for approval"),
+        ("auto-accept-edits", "Accept edits automatically"),
+        ("auto", "Auto"),
+        ("full-access", "Full access"),
+    ] {
+        if supported.is_some_and(|modes| !modes.iter().any(|mode| mode == id)) {
+            continue;
+        }
+        list = list.child(
+            line(t, format!("access-{id}"), name, s.access() == id).on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    if let Some(thread) = &s.target.thread {
+                        s.command(json!({"action":"setMode","threadId":thread,"runtimeMode":id}));
+                    } else {
+                        s.draft.access = id.into();
+                    }
+                    close(s, tx);
+                },
+            ),
+        );
+    }
+    list.child(
+        label(
+            "Full access allows the agent to run commands without asking first.",
+            12.5,
+            470.,
+            t.warning,
+        )
+        .w_full()
+        .wrap()
+        .padding(9.),
+    )
+}
+
+fn settings(s: &State, t: Theme, mut list: El) -> El {
+    list = list.child(label("Appearance", 13., 620., t.muted).padding(9.));
+    for (mode, name) in [
+        (None, "System"),
+        (Some(false), "Light"),
+        (Some(true), "Dark"),
+    ] {
+        list = list.child(
+            line(t, format!("theme-{name}"), name, s.theme == mode)
+                .on_press(move |s: &mut State| s.theme = mode),
+        );
+    }
+    list = list
+        .child(t.separator())
+        .child(label("Providers", 13., 620., t.muted).padding(9.));
+    for p in &s.providers {
+        list = list.child(
+            row()
+                .w_full()
+                .center_y()
+                .px(9.)
+                .h(30.)
+                .gap(8.)
+                .child(dot(match p.status.as_str() {
+                    "ready" => t.ok,
+                    "disabled" => t.muted,
+                    _ => t.warning,
+                }))
+                .child(label(&p.name, 13., 510., t.ink))
+                .child(spacer())
+                .child(label(
+                    if !p.enabled {
+                        "Disabled"
+                    } else if !p.installed {
+                        "Not installed"
+                    } else {
+                        &p.status
+                    },
+                    12.,
+                    460.,
+                    t.muted,
+                )),
+        );
+    }
+    list
+}
+
+fn actions(s: &State, t: Theme, mut list: El) -> El {
+    let Some(thread) = s.thread() else {
+        return list;
+    };
+    list = list.child(line(t, "rename", "Rename thread", false).on_press(
+        |s: &mut State, tx: &mut Tx| {
+            s.panel = Panel::Rename;
+            s.field = rune::TextEdit::new(s.thread().map_or("", |t| t.title.as_str()));
+            tx.focus("panel-field", false);
+        },
+    ));
+    for (action, title) in [
+        if thread.pinned {
+            ("unpin", "Unpin")
+        } else {
+            ("pin", "Pin thread")
+        },
+        ("unread", "Mark unread"),
+        if thread.settled {
+            ("unsettle", "Mark active")
+        } else {
+            ("settle", "Mark settled")
+        },
+        ("sideChat", "Create side chat"),
+        ("resume", "Resume queue"),
+        if thread.archived {
+            ("unarchive", "Restore thread")
+        } else {
+            ("archive", "Archive thread")
+        },
+    ] {
+        list = list.child(
+            line(t, action, title, false).on_press(move |s: &mut State| s.thread_action(action)),
+        );
+    }
+    list
+}
+
+fn palette(s: &State, t: Theme, mut list: El) -> El {
+    let query = s.field.text.to_lowercase();
+    for (key, title, panel) in [
+        ("palette-models", "Choose model", Panel::Models),
+        ("palette-permission", "Change permissions", Panel::Access),
+        ("palette-settings", "Settings", Panel::Settings),
+        ("palette-project", "Open project by path", Panel::Project),
+        ("palette-workspace", "Workspace", Panel::Workspace),
+    ] {
+        if title.to_lowercase().contains(&query) {
+            list = list.child(line(t, key, title, false).on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.toggle(panel);
+                    tx.focus("panel-field", false);
+                },
+            ));
+        }
+    }
+    if query.is_empty() {
+        list = list.child(t.separator());
+    }
+    for thread in s
+        .workspace
+        .threads
+        .iter()
+        .filter(|thread| thread.title.to_lowercase().contains(&query))
+    {
+        let id = thread.id.clone();
+        list = list.child(
+            line(t, format!("jump-{id}"), &thread.title, false)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.select_thread(id.clone(), tx)),
+        );
+    }
+    list
+}
+
+fn workspace(s: &State, t: Theme, mut list: El) -> El {
+    if let Some(path) = s
+        .thread()
+        .and_then(|th| th.worktree_path.as_ref())
+        .or_else(|| s.project().map(|p| &p.workspace_root))
+    {
+        list = list.child(
+            label(path, 12.5, 450., t.muted)
+                .w_full()
+                .wrap()
+                .padding(9.)
+                .selectable(true),
+        );
+    }
+    if s.target.thread.is_none() {
+        for (name, on) in [("Local checkout", false), ("New worktree", true)] {
+            list = list.child(
+                line(t, format!("worktree-{on}"), name, s.draft.worktree == on)
+                    .on_press(move |s: &mut State| s.draft.worktree = on),
+            );
+        }
+        if s.draft.worktree {
+            list = list
+                .child(
+                    text_input(&s.draft.base, TextStyle::new(13., 430.))
+                        .key("base")
+                        .label("Base branch")
+                        .w_full()
+                        .color(t.ink)
+                        .placeholder("Base branch (optional)", t.muted)
+                        .h(36.)
+                        .padding(8.)
+                        .single_line()
+                        .radius(8.)
+                        .border(1., t.line)
+                        .on_edit(|s: &mut State| &mut s.draft.base),
+                )
+                .child(
+                    text_input(&s.draft.branch, TextStyle::new(13., 430.))
+                        .key("branch")
+                        .label("New branch")
+                        .w_full()
+                        .color(t.ink)
+                        .placeholder("New branch (optional)", t.muted)
+                        .h(36.)
+                        .padding(8.)
+                        .single_line()
+                        .radius(8.)
+                        .border(1., t.line)
+                        .on_edit(|s: &mut State| &mut s.draft.branch),
+                );
+        }
+    }
+    list.child(t.primary("done", "Done").on_press(close))
+}
+
+pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
+    let (title, placeholder) = match s.panel {
+        Panel::Models => ("Choose a model", Some("Search providers and models")),
+        Panel::Access => ("Permissions", None),
+        Panel::Settings => ("Settings", None),
+        Panel::Project => ("Open project", Some("Absolute path to a folder")),
+        Panel::Rename => ("Rename thread", Some("Thread title")),
+        Panel::RenameProject => ("Project settings", Some("Project name")),
+        Panel::Workspace => ("Workspace", None),
+        Panel::Actions => ("Thread actions", None),
+        Panel::Palette => ("Commands and threads", Some("Search commands and threads")),
+        Panel::Closed => return el(),
+    };
+    let mut content = col()
+        .key("panel")
+        .role("dialog")
+        .a11y_modal()
+        .label(title)
+        .w(480f32.min(width - 36.))
+        .max_h(height * 0.78)
+        .padding(14.)
+        .radius(15.)
+        .fill(t.surface)
+        .border(1., t.line)
+        .gap(9.)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .pl(7.)
+                .child(label(title, 15., 620., t.ink))
+                .child(spacer())
+                .child(t.tool("close-panel", "Close", &ic::CLOSE).on_press(close)),
+        );
+    if let Some(placeholder) = placeholder {
+        content = content.child(
+            text_input(&s.field, TextStyle::new(14., 450.))
+                .key("panel-field")
+                .label(placeholder)
+                .single_line()
+                .h(40.)
+                .w_full()
+                .color(t.ink)
+                .placeholder(placeholder, t.muted)
+                .px(12.)
+                .radius(8.)
+                .border(1., t.line)
+                .fill(t.bg)
+                .on_edit(|s: &mut State| &mut s.field)
+                .on_submit(submit),
+        );
+    }
+    let list = col().w_full().gap(3.);
+    let list = match s.panel {
+        Panel::Models => models(s, t, list),
+        Panel::Access => access(s, t, list),
+        Panel::Settings => settings(s, t, list),
+        Panel::Workspace => workspace(s, t, list),
+        Panel::Actions => actions(s, t, list),
+        Panel::Palette => palette(s, t, list),
+        Panel::Project => list
+            .child(
+                t.button("choose-folder", "Browse folders")
+                    .on_press(State::pick_project),
+            )
+            .child(t.primary("open", "Open project").on_press(submit)),
+        Panel::Rename => list.child(t.primary("save", "Save").on_press(submit)),
+        Panel::RenameProject => {
+            let Some(p) = s.project() else {
+                return el();
+            };
+            let mut list = list.child(t.primary("save", "Rename project").on_press(submit));
+            for (key, name, update) in [
+                (
+                    "project-pin",
+                    if p.pinned {
+                        "Unpin project"
+                    } else {
+                        "Pin project"
+                    },
+                    json!({"action":"project","projectId":p.id,"pinned":!p.pinned}),
+                ),
+                (
+                    "project-archive",
+                    if p.archived {
+                        "Restore project"
+                    } else {
+                        "Archive project"
+                    },
+                    json!({"action":"project","projectId":p.id,"archived":!p.archived}),
+                ),
+            ] {
+                list = list.child(line(t, key, name, false).on_press(
+                    move |s: &mut State, tx: &mut Tx| {
+                        s.command(update.clone());
+                        close(s, tx);
+                    },
+                ));
+            }
+            list
+        }
+        Panel::Closed => return el(),
+    };
+    content = content.child(
+        col()
+            .key("panel-scroll")
+            .w_full()
+            .shrink()
+            .max_h((height * 0.78 - 131.).max(120.))
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(list),
+    );
+    el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .center()
+        .child(
+            el().key("scrim")
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .fill(Color::BLACK.alpha(0.33))
+                .on_press(close),
+        )
+        .child(content)
+}
