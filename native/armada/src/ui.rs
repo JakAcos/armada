@@ -10,6 +10,7 @@ mod diff;
 mod editors;
 mod files;
 mod find;
+mod linked;
 mod links;
 mod media;
 mod messages;

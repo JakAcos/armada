@@ -109,10 +109,15 @@ fn prompt(mut list: El, t: Theme, prompt: Option<&Prompt>) -> El {
 
 fn change_host(s: &State, t: Theme, list: El, id: &str) -> El {
     let Some(host) = s.connections.find(id).filter(|e| e.enabled) else {
-        return list.child(warning(
-            t,
-            "Connect to the environment named by this link, then try again.",
-        ));
+        return list
+            .child(warning(
+                t,
+                "Connect to this machine to open the conversation.",
+            ))
+            .child(
+                t.button("connect-linked", "Manage connections")
+                    .on_press(State::show_connections),
+            );
     };
     let id = id.to_owned();
     list.child(
@@ -213,6 +218,7 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
         Link::Thread {
             environment_id,
             thread_id,
+            linked_machine,
             prompt: body,
         } => {
             list = prompt(list, t, body.as_ref());
@@ -221,6 +227,31 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
                 .find(environment_id)
                 .is_some_and(|host| s.selected_environment(host))
             {
+                if let Some(machine) = linked_machine
+                    && !s
+                        .connections
+                        .find(environment_id)
+                        .is_some_and(|e| e.enabled)
+                {
+                    let where_from = if s.local() {
+                        "this computer"
+                    } else {
+                        s.environment_name()
+                    };
+                    let description = format!(
+                        "Read the conversation on {machine} through the link from {where_from}. Your current draft stays here."
+                    );
+                    return list
+                        .child(note(t, description))
+                        .child(
+                            t.primary("read-linked", "Read conversation")
+                                .on_press(State::preview_incoming_thread),
+                        )
+                        .child(
+                            t.button("connect-linked", "Manage connections")
+                                .on_press(State::show_connections),
+                        );
+                }
                 return change_host(s, t, list, environment_id);
             }
             thread(s, t, list, thread_id, body.is_some())

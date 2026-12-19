@@ -28,7 +28,13 @@ fn header(s: &State, t: Theme) -> El {
         .center_y()
         .window_drag();
     let mut name = "Related conversations";
-    if links.current.is_some() {
+    if let Some(read) = &links.peer {
+        name = read
+            .display
+            .as_ref()
+            .and_then(|d| d.title.as_deref())
+            .unwrap_or("Linked conversation");
+    } else if links.current.is_some() {
         bar = bar.child(
             t.tool(
                 "relations-back",
@@ -197,9 +203,15 @@ fn actions(s: &State, t: Theme, link: &Relation) -> El {
         .child(controls.key("relation-buttons"))
 }
 
-fn preview(s: &State, t: Theme, link: &Relation) -> El {
+fn preview(s: &State, t: Theme, link: Option<&Relation>) -> El {
     let d = &s.library.links.details;
     let mut content = col().w_full().padding(15.).gap(14.);
+    let peer = s.library.links.peer.as_ref();
+    if let Some(read) = peer
+        && let Some(button) = super::linked::history(t, read)
+    {
+        content = content.child(button);
+    }
     let mut shown = false;
     for item in &d.items {
         let (heading, shade) = match item.kind.as_str() {
@@ -208,7 +220,13 @@ fn preview(s: &State, t: Theme, link: &Relation) -> El {
             "proposed_plan" => ("Proposed plan", t.accent),
             "error" => ("Error", t.error),
             "notification" => ("Update", t.muted),
-            _ => continue,
+            _ => {
+                if let Some(read) = peer {
+                    content = content.child(super::linked::work(t, read, item));
+                    shown = true;
+                }
+                continue;
+            }
         };
         shown = true;
         let mut block = col()
@@ -245,7 +263,11 @@ fn preview(s: &State, t: Theme, link: &Relation) -> El {
             if d.loading {
                 "Loading messages…"
             } else {
-                "No recent messages. Open this conversation to see its full history."
+                if peer.is_some() {
+                    "This linked conversation has no messages to show."
+                } else {
+                    "No recent messages. Open this conversation to see its full history."
+                }
             },
         ));
     }
@@ -253,7 +275,13 @@ fn preview(s: &State, t: Theme, link: &Relation) -> El {
         .w_full()
         .grow(1.)
         .shrink()
-        .child(actions(s, t, link))
+        .child(if let Some(read) = peer {
+            super::linked::actions(s, t, read)
+        } else if let Some(row) = link {
+            actions(s, t, row)
+        } else {
+            el()
+        })
         .child(t.separator())
         .child(
             col()
@@ -284,8 +312,8 @@ pub(super) fn view(s: &State, t: Theme) -> El {
                 .wrap(),
         );
     }
-    body.child(if let Some(link) = pane.link() {
-        preview(s, t, link).key("relation-preview")
+    body.child(if pane.peer.is_some() || pane.link().is_some() {
+        preview(s, t, pane.link()).key("relation-preview")
     } else {
         listing(s, t).key("relation-list-pane")
     })

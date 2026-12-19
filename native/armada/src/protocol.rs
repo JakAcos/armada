@@ -296,6 +296,9 @@ pub enum Event {
     Archives(crate::library::Archives),
     Relations(crate::library::Links),
     RelatedPreview(Box<crate::library::Preview>),
+    Linked(Box<crate::library::linked::Update>),
+    LinkedDetail(crate::library::linked::Body),
+    LinkedPair(crate::library::linked::Connection),
     Family {
         id: u64,
         failed: bool,

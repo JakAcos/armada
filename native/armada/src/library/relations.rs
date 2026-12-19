@@ -48,6 +48,7 @@ pub enum RelAction {
 #[derive(Default)]
 pub struct Related {
     reader: Option<u64>,
+    pub peer: Option<super::linked::Reading>,
     preview: Option<u64>,
     pub current: Option<String>,
     pub rows: Vec<Relation>,
@@ -85,6 +86,9 @@ impl State {
         let old = std::mem::take(&mut self.library.links);
         self.release(old.reader);
         self.release(old.preview);
+        if let Some(peer) = old.peer {
+            peer.release(self);
+        }
     }
 
     pub fn switch_relations(&mut self) {

@@ -438,6 +438,12 @@ impl State {
             || self.peers.pending.is_some()
             || self.moves.pending.is_some()
             || self.projects_form.pending.is_some()
+            || self
+                .library
+                .links
+                .peer
+                .as_ref()
+                .is_some_and(|p| p.pair.is_some())
             || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
             || self.cli.saving()
@@ -889,6 +895,9 @@ impl State {
             }
             Event::Relations(reply) => self.relations_reply(reply, tx),
             Event::RelatedPreview(reply) => self.related_preview(*reply, tx),
+            Event::Linked(reply) => self.linked_update(*reply, tx),
+            Event::LinkedDetail(reply) => self.linked_body(reply),
+            Event::LinkedPair(reply) => self.linked_connection(reply, tx),
             Event::Move(reply) => self.move_reply(*reply, tx),
             Event::Peers(reply) => self.peer_reply(*reply, tx),
             Event::Devices(reply) => self.device_reply(*reply, tx),

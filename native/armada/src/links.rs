@@ -46,6 +46,7 @@ pub enum Link {
     Thread {
         environment_id: String,
         thread_id: String,
+        linked_machine: Option<String>,
         prompt: Option<Prompt>,
     },
     Draft {
@@ -199,6 +200,49 @@ impl State {
         }
     }
 
+    pub fn preview_incoming_thread(&mut self, tx: &mut Tx) {
+        let Some(Link::Thread {
+            environment_id,
+            thread_id,
+            ..
+        }) = &self.inbox.current
+        else {
+            return;
+        };
+        let Some(Source::Url { url }) = self.inbox.queued.front() else {
+            return;
+        };
+        let target = crate::library::linked::Remote {
+            environment_id: environment_id.clone(),
+            thread_id: thread_id.clone(),
+        };
+        self.read_through(target, Some(url.clone()), tx);
+    }
+
+    pub fn open_directly(&mut self) {
+        let Some(read) = &self.library.links.peer else {
+            return;
+        };
+        if self.windows.detached()
+            || self.connections.request.is_some()
+            || !self.inbox.queued.is_empty()
+        {
+            return;
+        }
+        let Some(url) = read.source.clone() else {
+            self.follow_move();
+            return;
+        };
+        self.connection_command(
+            json!({"type":"switch","environmentId":read.target.environment_id}),
+        );
+        if self.connections.switching() {
+            self.inbox.push(Source::Url { url });
+        } else {
+            self.error = self.connections.error.take();
+        }
+    }
+
     pub fn follow_move(&mut self) {
         let Some(m) = self.thread().and_then(|t| t.movement.as_ref()) else {
             return;
@@ -248,6 +292,7 @@ impl State {
             self.inbox.current = Some(Link::Thread {
                 environment_id: environment.clone(),
                 thread_id: thread.clone(),
+                linked_machine: None,
                 prompt: None,
             });
             if self
