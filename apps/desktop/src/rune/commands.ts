@@ -1,3 +1,4 @@
+import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
 import * as Checkpoints from "./checkpoints.ts";
@@ -82,6 +83,7 @@ const Send = Schema.Struct({
 );
 const Command = Schema.Union([
   Connections.Command,
+  Devices.Command,
   Terminal.Command,
   Media.Command,
   Files.Command,

@@ -1,19 +1,18 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+import {
+  AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS,
+  READ_ONLY_CLIENT_SCOPES,
+} from "@t3tools/shared/authScopeOptions";
 import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import {
   AuthAccessWriteScope,
-  AuthDiagnosticsReadScope,
-  AuthOrchestrationReadScope,
-  AuthFilesystemReadScope,
   AuthRelayConfigureScope,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
-  AuthTerminalReadScope,
   type AuthClientMetadata,
   type AuthEnvironmentScope,
   type AuthGrantScope,
@@ -800,12 +799,9 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                     disabled={isCreatingPairingLink}
                     onClick={() =>
                       setPairingScopes(
-                        [
-                          AuthOrchestrationReadScope,
-                          AuthFilesystemReadScope,
-                          AuthDiagnosticsReadScope,
-                          AuthTerminalReadScope,
-                        ].filter((scope) => delegatableScopes.includes(scope)),
+                        READ_ONLY_CLIENT_SCOPES.filter((scope) =>
+                          delegatableScopes.includes(scope),
+                        ),
                       )
                     }
                   >

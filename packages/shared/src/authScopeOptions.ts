@@ -21,6 +21,13 @@ import {
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+export const READ_ONLY_CLIENT_SCOPES: readonly AuthGrantScope[] = [
+  AuthOrchestrationReadScope,
+  AuthFilesystemReadScope,
+  AuthDiagnosticsReadScope,
+  AuthTerminalReadScope,
+];
+
 export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
   readonly scope: AuthGrantScope;
   readonly title: string;

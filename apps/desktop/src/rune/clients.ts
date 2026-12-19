@@ -1,8 +1,11 @@
+import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import {
   EnvironmentRegistry,
   EnvironmentSupervisor,
   ConnectionBlockedError,
 } from "@t3tools/client-runtime/connection";
+import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import {
   createServerEnvironmentAtoms,
@@ -42,6 +45,8 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
   const cache = yield* Persistence.EnvironmentCacheStore;
   const statuses = yield* VcsStatuses.VcsStatuses;
   const servers = yield* EnvironmentServers.EnvironmentServers;
+  const authorization = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
   const http = yield* HttpClient.HttpClient;
   const runtime = Atom.runtime(
@@ -50,10 +55,13 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       Layer.succeed(Persistence.EnvironmentCacheStore, cache),
       Layer.succeed(VcsStatuses.VcsStatuses, statuses),
       Layer.succeed(EnvironmentServers.EnvironmentServers, servers),
+      Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, authorization),
+      Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, signer),
       Layer.succeed(EnvironmentSessions.EnvironmentSessions, sessions),
       Layer.succeed(HttpClient.HttpClient, http),
     ),
   );
+  const auth = createAuthEnvironmentAtoms(runtime);
   const server = createServerEnvironmentAtoms(runtime, {
     initialConfigValueAtom: () => Atom.make(null),
   });
@@ -69,7 +77,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       FiberMap.run(active, id),
       Effect.asVoid,
     );
-  return { runtime, server, registry, environmentId, httpBaseUrl, watch, release };
+  return { runtime, auth, server, registry, environmentId, httpBaseUrl, watch, release };
 });
 
 export type Clients = Effect.Success<ReturnType<typeof makeClients>>;

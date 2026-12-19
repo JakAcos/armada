@@ -2,10 +2,10 @@ import {
   EnvironmentRegistry,
   type PrimaryConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
+import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
 import * as Checkpoints from "./checkpoints.ts";
@@ -143,7 +143,17 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const next = yield* Deferred.make<{ environmentId: EnvironmentId; id: number }>();
   const clients = yield* makeClients(environmentId, output);
-  const auth = createAuthEnvironmentAtoms(clients.runtime);
+  const { auth } = clients;
+  const devices = Devices.make(
+    clients,
+    SubscriptionRef.get(registry.entries).pipe(
+      Effect.map((entries) => {
+        if (environmentId === primary) return webOrigin;
+        const profile = Option.getOrNull(entries.get(environmentId)?.profile ?? Option.none());
+        return profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : undefined;
+      }),
+    ),
+  );
   const terminal = Terminal.make(clients);
   const review = Review.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
@@ -217,6 +227,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       )
         yield* action.pipe(Effect.forkScoped);
       else yield* action;
+      return;
+    }
+    if (command.action === "devices") {
+      yield* clients.watch(id, devices(id, command.request));
       return;
     }
     if (command.action === "openClient") {
