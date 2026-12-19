@@ -371,7 +371,17 @@ fn manage(s: &State, t: Theme, mut list: El, host: &Environment) -> El {
             .child(command(s,t,"forget-confirm","Forget connection",json!({"type":"forget","environmentId":host.id})));
     }
     if active {
-        list = list.child(label("Current environment", 13., 510., t.accent));
+        list = list.child(
+            row()
+                .center_y()
+                .w_full()
+                .child(label("Current environment", 13., 510., t.accent))
+                .child(spacer())
+                .child(
+                    t.button("connection-devices", "Device access")
+                        .on_press(State::show_devices),
+                ),
+        );
     } else if host.enabled {
         let id = host.id.clone();
         list = list.child(

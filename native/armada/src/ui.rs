@@ -2,6 +2,7 @@ mod catalog;
 mod checkpoints;
 mod composer;
 mod connections;
+mod devices;
 mod diff;
 mod files;
 mod media;

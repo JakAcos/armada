@@ -200,6 +200,7 @@ pub enum Event {
         environment_id: String,
         primary: bool,
     },
+    Devices(Box<crate::devices::Reply>),
     Notification(crate::alerts::Alert),
     Attachment {
         id: u64,

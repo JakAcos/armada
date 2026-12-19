@@ -20,6 +20,7 @@ pub enum Panel {
     Settings,
     Connections,
     SshLogin,
+    Devices,
     Project,
     Rename,
     RenameProject,
@@ -175,6 +176,7 @@ pub struct State {
     pub terminal: crate::terminal::Terminal,
     pub connection: String,
     pub connections: crate::connections::Connections,
+    pub devices: crate::devices::Devices,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -224,6 +226,7 @@ impl Default for State {
             terminal: Default::default(),
             connection: "starting".into(),
             connections: Default::default(),
+            devices: Default::default(),
             live: false,
             error: None,
             workspace: Workspace::default(),
@@ -340,7 +343,10 @@ impl State {
             || self.editing().is_some_and(crate::queue::Edit::saving)
     }
     pub fn toggle(&mut self, panel: Panel) {
-        if self.preview.is_some() || self.rewind.is_some() || self.panel == Panel::Connections {
+        if self.preview.is_some()
+            || self.rewind.is_some()
+            || matches!(self.panel, Panel::Connections | Panel::Devices)
+        {
             self.close_panel();
         }
         self.panel = if self.panel == panel {
@@ -373,6 +379,9 @@ impl State {
     }
     pub fn close_panel(&mut self) {
         self.cancel_rewind();
+        if self.panel == Panel::Devices {
+            self.hide_devices();
+        }
         if self.panel == Panel::Connections {
             self.connections.clear_form();
         }
@@ -660,6 +669,7 @@ impl State {
                     self.enter_environment((!primary).then_some(environment_id), tx);
                 }
             }
+            Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::Notification(alert) => self.notify(alert, tx),
             Event::Attachment { id, result } => self.attachment_reply(id, result),
             Event::OpenClient { url, link_id } => {
