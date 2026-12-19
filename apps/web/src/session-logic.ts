@@ -33,7 +33,10 @@ import {
   contextCompactionLabel,
   workEntryIndicatesToolFailure,
 } from "@t3tools/client-runtime/work-log/presentation";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import {
+  rewindTargetResolver,
+  type ThreadCheckpointSummary,
+} from "@t3tools/client-runtime/state/thread-checkpoints";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import type {
   ThreadPendingApproval,
@@ -1194,7 +1197,6 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   };
 }
 
-// Run ordinals keep increasing after a rewind; only visible local runs define predecessors.
 export function deriveRevertTurnCountByUserMessageId(input: {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
@@ -1210,11 +1212,13 @@ export function deriveRevertTurnCountByUserMessageId(input: {
         .filter(isRewindableCheckpoint)
         .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
     );
-  const targetByRunId = new Map<RunId, number | undefined>();
+  const resolve = rewindTargetResolver({
+    historyGaps: input.historyGaps,
+    threadStartCheckpointAvailable:
+      input.threadStartCheckpointAvailable && (input.availableRevertTurnCounts?.has(null) ?? true),
+    turnCountByRunId,
+  });
   const byUserMessageId = new Map<ChatMessage["id"], number>();
-  const historyGaps = input.historyGaps ?? [];
-  let nextGap = 0;
-  let previousRunId: RunId | null = null;
   for (const entry of input.timelineEntries) {
     // Inherited history belongs to the source thread, not our checkpoint scope.
     if (entry.kind !== "message" && entry.kind !== "work") continue;
@@ -1222,40 +1226,17 @@ export function deriveRevertTurnCountByUserMessageId(input: {
       entry.kind === "message" ? entry.projectedItem : entry.entry.projectedItem;
     if (projectedItem?.visibility === "inherited") continue;
     const ordinal = projectedItem?.item.ordinal;
-    if (
-      ordinal !== undefined &&
-      nextGap < historyGaps.length &&
-      ordinal >= historyGaps[nextGap]!.ordinal
-    ) {
-      while (nextGap < historyGaps.length && ordinal >= historyGaps[nextGap]!.ordinal) nextGap += 1;
-      previousRunId = null;
-      targetByRunId.clear();
-    }
     const runId =
       entry.kind === "message"
         ? entry.message.runId
         : entry.entry.itemType === "notification"
           ? entry.entry.runId
           : null;
-    if (runId == null) continue;
-    if (!targetByRunId.has(runId)) {
-      targetByRunId.set(
-        runId,
-        previousRunId === null
-          ? nextGap === 0 &&
-            input.threadStartCheckpointAvailable &&
-            (input.availableRevertTurnCounts?.has(null) ?? true)
-            ? 0
-            : undefined
-          : turnCountByRunId.get(previousRunId),
-      );
-      previousRunId = runId;
-    }
+    const target = resolve(runId, ordinal);
     if (entry.kind !== "message") continue;
     const { message } = entry;
     if (message.role !== "user" || message.runId === input.unsettledRunId) continue;
     if (message.inputIntent !== "turn_start" && message.inputIntent !== "queued_turn") continue;
-    const target = targetByRunId.get(runId);
     if (target !== undefined) byUserMessageId.set(message.id, target);
   }
   return byUserMessageId;
