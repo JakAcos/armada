@@ -138,6 +138,7 @@ impl Details {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    Checkpoints,
     Files,
     Review,
 }
@@ -148,6 +149,7 @@ pub struct Tools {
     pub maximized: bool,
     pub width: Option<f32>,
     pub compact: bool,
+    pub covers_chat: bool,
 }
 
 pub struct State {
@@ -155,6 +157,7 @@ pub struct State {
     pub preview: Option<crate::media::Preview>,
     pub downloads: HashSet<u64>,
     pub transport: Option<Transport>,
+    pub checkpoints: crate::checkpoints::Checkpoints,
     pub review: crate::review::Review,
     pub files: crate::files::Files,
     pub tools: Tools,
@@ -200,6 +203,7 @@ impl Default for State {
             preview: None,
             downloads: HashSet::new(),
             transport: None,
+            checkpoints: Default::default(),
             review: Default::default(),
             files: Default::default(),
             tools: Default::default(),
@@ -259,6 +263,7 @@ impl State {
     pub fn hide_tools(&mut self, tx: &mut Tx) {
         self.release_files();
         self.release_review();
+        self.release_checkpoints();
         self.tools.active = None;
         self.tools.maximized = false;
         tx.focus("composer", false);
@@ -402,6 +407,7 @@ impl State {
             self.switch_terminal(tx);
             self.switch_files();
             self.switch_review();
+            self.switch_checkpoints();
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -528,6 +534,10 @@ impl State {
         if let Some(message) = error {
             self.files.failed(Some(id), &message);
             self.review.failed(Some(id), &message);
+            if self.checkpoints.read == Some(id) {
+                self.checkpoints.read = None;
+                self.checkpoints.error = Some(message.clone());
+            }
             self.error = Some(message);
             return;
         }
@@ -595,6 +605,7 @@ impl State {
             }
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
             Event::Review(reply) => self.review_reply(reply),
+            Event::CheckpointDiff(reply) => self.checkpoint_reply(reply),
             Event::Catalog(catalog) => self.receive_catalog(catalog),
             Event::Completion(reply) => self.complete(reply, tx),
             Event::Files(reply) => self.file_reply(reply, tx),
@@ -667,8 +678,11 @@ impl State {
                 }
                 self.details.has_more = has_more;
                 self.details.loading = loading || (patch.is_none() && status != "live");
-                if let Some(patch) = patch {
+                if let Some(mut patch) = patch {
                     let first = patch.reset;
+                    if let Some(turns) = patch.turns.take() {
+                        self.update_checkpoints(turns);
+                    }
                     if !self.details.apply(patch) {
                         self.command(json!({"action":"select","threadId":thread_id}));
                         return;
@@ -689,6 +703,9 @@ impl State {
                 self.queue_failed();
                 self.files.failed(None, &message);
                 self.review.failed(None, &message);
+                if self.checkpoints.read.take().is_some() {
+                    self.checkpoints.error = Some(message.clone());
+                }
                 self.error = Some(message);
                 self.opening_client = None;
                 self.suggestion = Default::default();

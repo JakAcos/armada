@@ -416,6 +416,17 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         }
     }
     if s.project().is_some() {
+        if s.thread().is_some() && "thread changes and checkpoints".contains(&query) {
+            list = list.child(
+                line(
+                    t,
+                    "palette-checkpoints",
+                    "Thread changes and checkpoints",
+                    false,
+                )
+                .on_press(|s: &mut State| s.show_checkpoints(crate::checkpoints::Page::All)),
+            );
+        }
         for (key, title, page) in [
             (
                 "palette-diff",

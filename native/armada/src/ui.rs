@@ -1,5 +1,7 @@
 mod catalog;
+mod checkpoints;
 mod composer;
+mod diff;
 mod files;
 mod media;
 mod messages;
@@ -216,6 +218,17 @@ fn header(s: &State, t: Theme) -> El {
                 .shrink()
                 .window_drag(),
         );
+    if s.thread().is_some() {
+        bar = bar.child(
+            t.tool("thread-changes", "Thread changes", &ic::CLOCK)
+                .fill(if s.tools.active == Some(Tool::Checkpoints) {
+                    t.tint
+                } else {
+                    Color::TRANSPARENT
+                })
+                .on_press(State::toggle_checkpoints),
+        );
+    }
     if s.project().is_some() {
         bar = bar
             .child(
@@ -267,7 +280,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(t.bg)
-        .on_layout(|s: &mut State, [_, _, w, _]| s.tools.compact = w < 1310.);
+        .on_layout(|s: &mut State, [_, _, w, _]| {
+            s.tools.compact = w < 1310.;
+            s.tools.covers_chat = w < 950.;
+        });
     let with_tools = s.tools.active.is_some();
     let full = with_tools && (s.tools.maximized || width < 950.);
     let side = if s.sidebar && (!with_tools || (!full && width >= 1310.)) {
@@ -317,6 +333,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let view = match tool {
             Tool::Files => files::view(s, t, height),
             Tool::Review => review::view(s, t),
+            Tool::Checkpoints => checkpoints::view(s, t),
         };
         root = root.child(
             view.w(if full { tool_width } else { tool_width - 4. })

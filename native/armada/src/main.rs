@@ -3,6 +3,7 @@
 mod alerts;
 mod attachments;
 mod catalog;
+mod checkpoints;
 mod completion;
 mod files;
 mod media;
@@ -31,6 +32,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_terminal(tx);
     } else if s.project().is_some() && key.mods.shift && key.is_command('g') {
         s.show_review(review::Page::Branches, tx);
+    } else if s.thread().is_some() && key.mods.shift && key.is_command('d') {
+        s.toggle_checkpoints(tx);
+    } else if s.tools.active == Some(Tool::Checkpoints) && key.is_command('w') {
+        s.hide_tools(tx);
     } else if s.project().is_some() && !key.mods.shift && key.is_command('d') {
         s.toggle_review(tx);
     } else if s.project().is_some() && key.is_command('p') {

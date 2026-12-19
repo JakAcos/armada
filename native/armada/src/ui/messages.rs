@@ -140,6 +140,18 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                     },
                 ));
             }
+            if let Some(turn) = item
+                .run_id
+                .as_deref()
+                .and_then(|run| s.checkpoints.for_run(run))
+                && turn.count > 0
+            {
+                tools = tools.child(super::checkpoints::link(
+                    turn,
+                    t,
+                    format!("turn-patch-{id}"),
+                ));
+            }
             block = super::media::links(block.pt(5.).child(rendered), item, t).child(tools);
         }
         "todo_list" => {
@@ -209,6 +221,14 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
             };
             let expanded = s.details.expanded.contains(&item.id);
             let toggle = id.clone();
+            let checkpoint = if kind == "checkpoint" {
+                item.run_id
+                    .as_deref()
+                    .and_then(|run| s.checkpoints.for_run(run))
+                    .map(|turn| turn.turn)
+            } else {
+                None
+            };
             let tint = if item.status == "failed" || item.exit_code.is_some_and(|c| c != 0) {
                 t.error
             } else if item.status == "running" {
@@ -252,7 +272,9 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                     .truncate(),
                 )
                 .on_press(move |s: &mut State| {
-                    if !s.details.expanded.remove(&toggle) {
+                    if let Some(number) = checkpoint {
+                        s.show_checkpoints(crate::checkpoints::Page::Turn(number));
+                    } else if !s.details.expanded.remove(&toggle) {
                         s.details.expanded.insert(toggle.clone());
                     }
                 });

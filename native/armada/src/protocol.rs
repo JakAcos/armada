@@ -166,6 +166,7 @@ pub struct Patch {
     pub insert: Vec<Item>,
     pub approvals: Vec<Approval>,
     pub user_inputs: Vec<Questionnaire>,
+    pub turns: Option<Vec<crate::checkpoints::Turn>>,
     pub queued: Option<Vec<crate::queue::QueuedRun>>,
     #[serde(default)]
     pub pending_fork_runs: Vec<String>,
@@ -189,6 +190,7 @@ pub enum Event {
     },
     Files(crate::files::Reply),
     Review(crate::review::Reply),
+    CheckpointDiff(crate::checkpoints::Reply),
     Catalog(crate::catalog::Catalog),
     Completion(crate::completion::Reply),
     Terminals {
