@@ -5,7 +5,10 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   EnvironmentThreads,
   shouldShowLoadEarlierControl,
+  threadsThatWentIdle,
 } from "@t3tools/client-runtime/state/threads";
+import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
+import { isListedThreadLineage } from "@t3tools/contracts";
 import type {
   ThreadId,
   EnvironmentId,
@@ -133,7 +136,40 @@ export const session = Effect.fn("Armada.session")(function* (
       onSuccess: (result) => send({ type: "result", id, ...result }),
     });
   });
+  const sessionScope = yield* Effect.scope;
+  let seen: ReturnType<typeof threadsThatWentIdle>["seen"] = new Map();
+  const scoped = new WeakMap<
+    OrchestrationV2ShellSnapshot["threads"][number],
+    ReturnType<typeof scopeThreadShell>
+  >();
+  const idlePages = Effect.fn("Armada.session.idlePages")(function* (
+    snapshot: OrchestrationV2ShellSnapshot,
+  ) {
+    const listed = snapshot.threads
+      .filter((thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage))
+      .map((thread) => {
+        const retained = scoped.get(thread);
+        if (retained) return retained;
+        const row = scopeThreadShell(environmentId, thread);
+        scoped.set(thread, row);
+        return row;
+      });
+    const now = yield* DateTime.now;
+    const update = threadsThatWentIdle(seen, listed, DateTime.formatIso(now));
+    seen = update.seen;
+    if (update.idle.length) {
+      yield* Effect.forEach(update.idle, (ref) => threads.saveLatestPage(ref), {
+        concurrency: 2,
+        discard: true,
+      }).pipe(Effect.forkIn(sessionScope));
+    }
+  });
   const projectEvents = shells.changes(environmentId).pipe(
+    Stream.tap((state) =>
+      state.status === "live" && Option.isSome(state.snapshot)
+        ? idlePages(state.snapshot.value)
+        : Effect.void,
+    ),
     Stream.runForEach((state) =>
       send({
         type: "shell",

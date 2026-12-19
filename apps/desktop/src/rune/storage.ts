@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import { makeThreadCache } from "./threadCache.ts";
 
 // The local server owns the durable database. Never put its access token or thread copies on disk.
 export const layer = Layer.unwrap(
@@ -128,13 +129,7 @@ export const layer = Layer.unwrap(
           () => Effect.succeedNone,
         ),
         saveShell: Effect.fn("Persistence.EnvironmentCacheStore.saveShell")(() => Effect.void),
-        loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
-          () => Effect.succeedNone,
-        ),
-        saveThread: Effect.fn("Persistence.EnvironmentCacheStore.saveThread")(() => Effect.void),
-        removeThread: Effect.fn("Persistence.EnvironmentCacheStore.removeThread")(
-          () => Effect.void,
-        ),
+        ...makeThreadCache(),
         loadServerConfig: Effect.fn("Persistence.EnvironmentCacheStore.loadServerConfig")(
           () => Effect.succeedNone,
         ),
@@ -151,7 +146,6 @@ export const layer = Layer.unwrap(
         clearVcsRefs: Effect.fn("Persistence.EnvironmentCacheStore.clearVcsRefs")(
           () => Effect.void,
         ),
-        clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(() => Effect.void),
       }),
     );
   }),
