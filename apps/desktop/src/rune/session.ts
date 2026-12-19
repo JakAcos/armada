@@ -18,6 +18,7 @@ import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
 import * as Tasks from "./tasks.ts";
 import * as Workflows from "./workflows.ts";
+import * as Preferences from "./preferences.ts";
 import * as Linked from "./linked.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
@@ -163,6 +164,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const peers = Peers.make(clients);
   const tasks = Tasks.make(clients);
   const workflows = Workflows.make(clients);
+  const preferences = Preferences.make(clients);
   const providerSettings = Providers.make(clients, primary);
   const browser = Browser.make(clients, primary);
   const terminal = Terminal.make(clients);
@@ -273,6 +275,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }
     if (command.action === "linked") {
       yield* clients.watch(id, Linked.handle(clients, id, command.request, popout));
+      return;
+    }
+    if (command.action === "preferences") {
+      yield* clients.watch(id, preferences(id, command.request));
       return;
     }
     if (command.action === "workflows") {

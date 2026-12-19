@@ -25,12 +25,14 @@ mod network;
 mod peers;
 mod pictures;
 mod plans;
+mod preferences;
 mod private_input;
 mod profile;
 mod projects;
 mod protocol;
 mod providers;
 mod queue;
+mod reports;
 mod review;
 mod rewind;
 mod shell;
@@ -111,6 +113,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.panel,
         Panel::Incoming
             | Panel::OpenLink
+            | Panel::Preferences
+            | Panel::Report
             | Panel::SavePlan
             | Panel::Comment
             | Panel::Markup
@@ -120,6 +124,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             | Panel::Capture
     ) {
         if s.export.pending.is_some()
+            || s.report.pending.is_some()
             || s.peers.pending.is_some()
             || s.moves.pending.is_some()
             || s.projects_form.pending.is_some()

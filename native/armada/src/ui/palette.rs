@@ -175,6 +175,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         Run(State::open_search),
     );
     add(
+        "palette-preferences",
+        "Server settings",
+        "preferences access updates worktrees devices sleep compaction",
+        Run(State::show_preferences),
+    );
+    add(
         "palette-workflows",
         "Workflows",
         "runs inbox questions definitions",

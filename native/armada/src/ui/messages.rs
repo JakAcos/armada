@@ -207,6 +207,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
         "handoff_request" => return super::moves::card(s, t, item, block),
         "link_request" => return super::peers::card(s, t, item, block),
         "secret_request" => return super::private_input::card(s, t, item, block),
+        "feedback_request" => return super::reports::card(t, item, block),
         "todo_list" => {
             block = block.padding(12.).radius(10.).border(1., t.line);
             if !item.text.is_empty() {

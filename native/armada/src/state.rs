@@ -19,6 +19,8 @@ pub enum Panel {
     SavePlan,
     Rewind,
     Settings,
+    Preferences,
+    Report,
     Cli,
     Editors,
     OpenLink,
@@ -239,6 +241,8 @@ pub struct State {
     pub projects_form: crate::projects::Form,
     pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
+    pub preferences: crate::preferences::Preferences,
+    pub report: crate::reports::Preview,
     pub tasks: crate::tasks::Tasks,
     pub workflows: crate::workflows::Workflows,
     pub devices: crate::devices::Devices,
@@ -314,6 +318,8 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             peers: Default::default(),
+            preferences: Default::default(),
+            report: Default::default(),
             tasks: Default::default(),
             workflows: Default::default(),
             capture: Default::default(),
@@ -471,6 +477,8 @@ impl State {
             || self.review.busy()
             || self.private_input.pending.is_some()
             || self.peers.pending.is_some()
+            || self.report.pending.is_some()
+            || self.preferences.pending.is_some()
             || self.tasks.pending.is_some()
             || self.workflows.busy()
             || self.moves.pending.is_some()
@@ -501,6 +509,8 @@ impl State {
                 Panel::Connections
                     | Panel::Devices
                     | Panel::Peers
+                    | Panel::Report
+                    | Panel::Preferences
                     | Panel::Tasks
                     | Panel::Workflows
                     | Panel::Move
@@ -595,6 +605,14 @@ impl State {
             let flows = std::mem::take(&mut self.workflows);
             self.release(flows.watch);
             self.release(flows.read);
+        }
+        if self.panel == Panel::Report {
+            self.report = Default::default();
+        }
+        if self.panel == Panel::Preferences {
+            let old = std::mem::take(&mut self.preferences);
+            self.preferences.pending = old.pending;
+            self.release(old.watch);
         }
         if self.panel == Panel::Tasks {
             let tasks = std::mem::take(&mut self.tasks);
@@ -993,6 +1011,7 @@ impl State {
             Event::Peers(reply) => self.peer_reply(*reply, tx),
             Event::Workflows(reply) => self.workflow_reply(*reply, tx),
             Event::Tasks(reply) => self.task_reply(*reply, tx),
+            Event::Preferences(reply) => self.preferences_reply(reply),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
@@ -1200,6 +1219,16 @@ impl State {
                 ) {
                     return;
                 }
+                if self.report.pending == Some(id) {
+                    self.report.pending = None;
+                    if error.is_some() {
+                        self.report.error = error;
+                    } else {
+                        self.close_panel();
+                        tx.focus("composer", false);
+                    }
+                    return;
+                }
                 if self.private_input.pending == Some(id) {
                     self.private_input.pending = None;
                     if self.panel == Panel::Private {
@@ -1237,6 +1266,8 @@ impl State {
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
                 self.peers = Default::default();
+                self.report = Default::default();
+                self.preferences = Default::default();
                 self.tasks = Default::default();
                 if self.panel == Panel::Workflows {
                     self.workflows.pending = None;
@@ -1252,6 +1283,8 @@ impl State {
                     self.panel,
                     Panel::Devices
                         | Panel::Peers
+                        | Panel::Report
+                        | Panel::Preferences
                         | Panel::Tasks
                         | Panel::Move
                         | Panel::Projects
@@ -1308,6 +1341,43 @@ mod tests {
         )
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
+    }
+
+    #[test]
+    fn a_server_permission_change_cancels_a_pending_settings_confirmation() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        rt.update(State::show_preferences);
+        let watch = receive().unwrap()["id"].as_u64().unwrap();
+        let update = |id: u64, writable: bool| {
+            serde_json::from_value(json!({
+                "type":"preferences","id":id, "rows":[{"key":"enablePreviewTunnel","group":"Access",
+                "title":"Preview", "writable":writable, "enabled":false, "confirm":"Allow?"}]
+            }))
+            .unwrap()
+        };
+        rt.update(|s, tx| {
+            s.receive(update(watch, true), tx);
+            s.toggle_preference("enablePreviewTunnel", false, false);
+            assert!(s.preferences.warning.is_some());
+            s.receive(update(watch, false), tx);
+            assert!(s.preferences.warning.is_none());
+            s.toggle_preference("enablePreviewTunnel", false, true);
+            assert!(receive().is_none());
+            s.receive(update(watch, true), tx);
+            s.toggle_preference("enablePreviewTunnel", false, true);
+            assert!(receive().is_none());
+            s.toggle_preference("enablePreviewTunnel", false, true);
+            s.toggle_preference("enablePreviewTunnel", false, true);
+            let sent = receive().unwrap();
+            assert_eq!(sent["command"]["request"]["previous"], false);
+            assert!(receive().is_none());
+            s.close_panel();
+            assert_eq!(receive().unwrap()["command"]["watchId"], watch);
+            s.receive(update(watch, true), tx);
+            assert!(s.preferences.rows.is_none());
+        });
     }
 
     #[test]

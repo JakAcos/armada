@@ -124,6 +124,8 @@ pub struct Workspace {
     pub peer_support: bool,
     #[serde(rename = "peerAnswer")]
     pub peer_answer: bool,
+    #[serde(rename = "answerReport")]
+    pub answer_report: bool,
     #[serde(rename = "move")]
     pub move_threads: bool,
     pub promote: bool,
@@ -175,6 +177,7 @@ pub struct Item {
     pub handoff_request: Option<crate::moves::Card>,
     pub link_request: Option<crate::peers::Card>,
     pub secret: Option<crate::private_input::Card>,
+    pub report: Option<Box<crate::reports::Card>>,
     pub context: Option<crate::context::Bundle>,
     pub plan: Option<crate::plans::Plan>,
     #[serde(default)]
@@ -294,6 +297,7 @@ pub enum Event {
         primary: bool,
     },
     Peers(Box<crate::peers::Reply>),
+    Preferences(crate::preferences::Reply),
     Tasks(Box<crate::tasks::Reply>),
     Workflows(Box<crate::workflows::Reply>),
     Move(Box<crate::moves::Reply>),

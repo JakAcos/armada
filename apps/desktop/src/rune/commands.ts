@@ -18,6 +18,7 @@ import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
 import * as Tasks from "./tasks.ts";
 import * as Workflows from "./workflows.ts";
+import * as Preferences from "./preferences.ts";
 import * as Linked from "./linked.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
@@ -64,6 +65,7 @@ import {
   RuntimeMode,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   ThreadGroup,
   ThreadTag,
   TrimmedNonEmptyString,
@@ -137,6 +139,7 @@ const Command = Schema.Union([
   Peers.Command,
   Tasks.Command,
   Workflows.Command,
+  Preferences.Command,
   Linked.Command,
   Devices.Command,
   Terminal.Command,
@@ -157,6 +160,11 @@ const Command = Schema.Union([
     input: Schema.Struct({ threadId: ThreadId, target: ThreadWorkspaceDestination }),
   }),
   Schema.Struct({ action: Schema.Literal("ensureScratch") }),
+  Schema.Struct({
+    action: Schema.Literal("declineReport"),
+    threadId: ThreadId,
+    itemId: TurnItemId,
+  }),
   Schema.Struct({
     action: Schema.Literal("createThread"),
     projectId: ProjectId,
@@ -282,6 +290,7 @@ const execute = Effect.fn("Armada.command")(function* (
       action:
         | "connections"
         | "snoozeOptions"
+        | "declineReport"
         | "groupsEnabled"
         | "select"
         | "history"
@@ -293,6 +302,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "editors"
         | "providerSettings"
         | "library"
+        | "preferences"
         | "privateInput"
         | "reference"
         | "release"
@@ -526,6 +536,7 @@ export const run = Effect.fn("Armada.run")(function* (
         {
           action:
             | "snoozeOptions"
+            | "declineReport"
             | "groupsEnabled"
             | "ensureScratch"
             | "createProject"
@@ -573,6 +584,17 @@ export const run = Effect.fn("Armada.run")(function* (
     const now = DateTime.toDateUtc(yield* DateTime.now);
     const presets = resolveSnoozePresets(now, settings ? { presets: settings.snoozePresets } : {});
     return { snooze: { presets, date: localSnoozeDate(now), time: localSnoozeTime(now) } };
+  }
+  if (command.action === "declineReport") {
+    yield* server.answerFeedbackRequest.run(registry, {
+      environmentId,
+      input: {
+        threadId: command.threadId,
+        turnItemId: command.itemId,
+        answer: "decline",
+      },
+    });
+    return {};
   }
   if (command.action === "groupsEnabled") {
     yield* server.updateSettings.run(registry, {
