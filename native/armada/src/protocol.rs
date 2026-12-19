@@ -329,6 +329,7 @@ pub enum Event {
     Rewind(Box<crate::rewind::Reply>),
     Catalog(crate::catalog::Catalog),
     Completion(crate::completion::Reply),
+    DroppedPaths(crate::attachments::DroppedPaths),
     Terminals {
         terminals: Vec<crate::terminal::Tab>,
     },

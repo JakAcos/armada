@@ -118,6 +118,27 @@ impl Transport {
         )
     }
 
+    #[cfg(test)]
+    pub fn recorded() -> (Self, impl Fn() -> Option<serde_json::Value>) {
+        let app = rune::App::new(crate::spec()).handle();
+        let (writer, receiver) = sync_channel(64);
+        let transport = Self {
+            images: Self::image_cache(app.clone()),
+            app,
+            writer,
+            window_id: None,
+            windows: Receivers::default(),
+            backend: None,
+        };
+        (transport, move || {
+            receiver
+                .try_recv()
+                .ok()
+                .flatten()
+                .map(|wire| serde_json::to_value(wire).unwrap())
+        })
+    }
+
     pub fn start(handle: AppHandle<State>, environment_id: Option<String>) -> io::Result<Self> {
         let app = handle.clone();
         let images = Self::image_cache(handle.clone());

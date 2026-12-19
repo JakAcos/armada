@@ -8,6 +8,14 @@ use uuid::Uuid;
 
 pub const ATTACHMENT_LIMIT: usize = 100;
 
+#[derive(Deserialize)]
+pub struct DroppedPaths {
+    id: u64,
+    files: Vec<PathBuf>,
+    links: Vec<String>,
+    error: Option<String>,
+}
+
 #[derive(Clone, Serialize)]
 pub struct Attachment {
     #[serde(skip)]
@@ -168,6 +176,10 @@ impl State {
     pub fn can_send(&self) -> bool {
         self.live
             && !self.sending()
+            && !self
+                .checking_paths
+                .values()
+                .any(|draft| draft == &self.draft.id)
             && self.private_input.pending.is_none()
             && self.panel != Panel::Private
             && !self.suggestion.expanding()
@@ -181,6 +193,49 @@ impl State {
                 .attachments
                 .iter()
                 .all(|file| file.path.is_some())
+    }
+
+    pub fn drop_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        if paths.is_empty() || !self.can_attach() {
+            return;
+        }
+        if paths.len() > ATTACHMENT_LIMIT || self.checking_paths.len() >= 4 {
+            self.error = Some("Choose a smaller batch or wait for the previous files.".into());
+            return;
+        }
+        if paths
+            .iter()
+            .any(|p| p.to_str().is_none_or(|s| s.is_empty() || s.len() > 65_536))
+        {
+            self.error = Some("Could not read a dropped path.".into());
+            return;
+        }
+        if let Some(id) = self.command(serde_json::json!({"action":"prepareDrop","paths":paths})) {
+            self.checking_paths.insert(id, self.draft.id.clone());
+            self.close_panel();
+            tx.focus("composer", false);
+        }
+    }
+
+    pub fn dropped_paths(&mut self, result: DroppedPaths, tx: &mut Tx) {
+        if self.checking_paths.remove(&result.id).as_ref() != Some(&self.draft.id)
+            || !self.can_attach()
+            || self.panel != Panel::Closed
+        {
+            return;
+        }
+        self.error = result.error;
+        if self.local() && !result.links.is_empty() {
+            let input = &mut self.draft.input;
+            let space = if input.text.is_empty() || input.text.ends_with(char::is_whitespace) {
+                ""
+            } else {
+                " "
+            };
+            input.set_caret(input.text.len());
+            input.paste(&format!("{space}{} ", result.links.join(" ")));
+        }
+        self.attach_paths(&result.files, tx);
     }
 
     pub fn attach_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
@@ -228,7 +283,7 @@ impl State {
                     return;
                 }
                 match result {
-                    Ok(Some(paths)) => s.attach_paths(&paths, tx),
+                    Ok(Some(paths)) => s.drop_paths(&paths, tx),
                     Ok(None) => {}
                     Err(_) => {
                         s.toggle(Panel::Attach);
@@ -264,7 +319,7 @@ impl State {
             return true;
         }
         if !data.files().is_empty() {
-            self.attach_paths(data.files(), tx);
+            self.drop_paths(data.files(), tx);
         } else if let Some(image) = data.image() {
             self.stage_image(image.clone());
         } else if !data.text().is_empty() {

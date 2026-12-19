@@ -7,12 +7,14 @@ import {
   type AttachmentCreateUploadUrlInput,
   ChatAttachment,
   getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   SnapShotSource,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as DateTime from "effect/DateTime";
@@ -24,6 +26,44 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type { Clients } from "./clients.ts";
+
+export const Drop = Schema.Struct({
+  action: Schema.Literal("prepareDrop"),
+  paths: Schema.Array(Schema.NonEmptyString.check(Schema.isMaxLength(65536))).check(
+    Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+  ),
+});
+
+export const prepareDrop = Effect.fn("Armada.attachments.prepareDrop")(function* (
+  paths: ReadonlyArray<string>,
+  local: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const entries = yield* Effect.forEach(
+    new Set(paths),
+    (file) =>
+      path.isAbsolute(file) && !file.includes("\0")
+        ? fs.stat(file).pipe(
+            Effect.map((stat) => ({ file, kind: stat.type })),
+            Effect.orElseSucceed(() => ({ file, kind: null })),
+          )
+        : Effect.succeed({ file, kind: null }),
+    { concurrency: 4 },
+  );
+  const files: string[] = [];
+  const links: string[] = [];
+  let error: string | undefined;
+  for (const { file, kind } of entries) {
+    if (kind === "File") files.push(file);
+    else if (kind === "Directory" && !local)
+      error = "Folders can only be referenced in a conversation on this computer.";
+    else if (kind === "Directory" && !/[\r\n]/.test(file))
+      links.push(serializeComposerFileLink(file));
+    else error ??= "Some dropped paths could not be read. Choose a regular file or folder.";
+  }
+  return { files, links, error };
+});
 
 export const Source = Schema.Struct({
   path: TrimmedNonEmptyString,

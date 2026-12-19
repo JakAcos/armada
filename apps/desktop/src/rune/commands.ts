@@ -137,6 +137,7 @@ const Command = Schema.Union([
   Checkpoints.Command,
   Rewind.Command,
   Completions.Command,
+  Attachments.Drop,
   Schema.Struct({ action: Schema.Literal("createProject"), input: ProjectCreateNewInput }),
   Schema.Struct({ action: Schema.Literal("promote"), input: ProjectCreateFromThreadInput }),
   Schema.Struct({
@@ -289,6 +290,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "checkpointDiff"
         | "queue"
         | "complete"
+        | "prepareDrop"
         | "attachment"
         | "exportPlan"
         | "createProject"

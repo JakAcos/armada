@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { assert, it } from "@effect/vitest";
 import { preview, saveDownload } from "./media.ts";
-import { describeFile, inspect } from "./attachments.ts";
+import { describeFile, inspect, prepareDrop } from "./attachments.ts";
 
 it("trusts the image header over the extension and keeps other files out of the image pipeline", () => {
   const png = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
@@ -37,6 +37,32 @@ it.effect("only opted-in images carry window details into the message", () =>
       capturedAt: "1970-01-02T00:00:00.000Z",
     });
     assert.notProperty(shot.upload, "source");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("dropped folders become local links and never remote attachments", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const folder = path.join(dir, "Quick [sample]");
+    yield* fs.makeDirectory(folder);
+    const file = path.join(dir, "notes.md");
+    yield* fs.writeFileString(file, "a readme");
+    const paths = [folder, file, folder, file];
+    const local = yield* prepareDrop(paths, true);
+    assert.deepEqual(local.files, [file]);
+    assert.lengthOf(local.links, 1);
+    assert.include(local.links[0], "Quick%20%5Bsample%5D");
+    const remote = yield* prepareDrop(paths, false);
+    assert.deepEqual(remote.files, [file]);
+    assert.deepEqual(remote.links, []);
+    assert.isString(remote.error);
+    assert.notInclude(JSON.stringify(remote), "Quick");
+    const invalid = yield* prepareDrop([path.join(dir, "missing"), ".", file], true);
+    assert.deepEqual(invalid.files, [file]);
+    assert.deepEqual(invalid.links, []);
+    assert.isString(invalid.error);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
