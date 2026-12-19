@@ -17,7 +17,7 @@ import { initializeGT } from "gt-i18n";
 
 import { BackendStopped, prepareBackend } from "./backend.ts";
 import { connect } from "./platform.ts";
-import { session } from "./session.ts";
+import { serve } from "./windows.ts";
 import * as Storage from "./storage.ts";
 
 await initializeGT({ defaultLocale: "en" });
@@ -48,7 +48,7 @@ const main = Effect.gen(function* () {
       output,
       Storage.layer(initial?.document ?? undefined, output),
     );
-    return yield* session(target, input, output, backend.webOrigin, initial?.environmentId).pipe(
+    return yield* serve(target, input, output, backend.webOrigin, initial?.environmentId).pipe(
       Effect.provide(layer),
     );
   });
