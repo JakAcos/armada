@@ -382,6 +382,12 @@ fn manage(s: &State, t: Theme, mut list: El, host: &Environment) -> El {
                         .on_press(State::show_devices),
                 ),
         );
+        if s.workspace.peer_support {
+            list = list.child(
+                t.button("manage-peers", "Linked machines")
+                    .on_press(State::show_peers),
+            );
+        }
     } else if host.enabled {
         let id = host.id.clone();
         list = list.child(

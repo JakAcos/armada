@@ -1,6 +1,7 @@
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import {
   EnvironmentRegistry,
@@ -91,6 +92,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     );
   return {
     runtime,
+    peers: createPeerLinkEnvironmentAtoms(runtime),
     auth,
     server,
     writeFile,

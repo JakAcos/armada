@@ -13,6 +13,7 @@ import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
 import * as Browser from "./browserInput.ts";
 import * as Network from "./network.ts";
+import * as Peers from "./peers.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
@@ -116,6 +117,7 @@ const Command = Schema.Union([
   Providers.Command,
   Library.Command,
   PrivateInput.Command,
+  Peers.Command,
   Devices.Command,
   Terminal.Command,
   Media.Command,
