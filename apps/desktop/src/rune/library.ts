@@ -48,6 +48,7 @@ import type { Clients } from "./clients.ts";
 import * as Links from "./links.ts";
 import { promptLinkDeepLink } from "@t3tools/shared/promptLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import * as Moves from "./moves.ts";
 import * as PrivateInput from "./privateInput.ts";
 import * as Relationships from "./relationships.ts";
 import { timeline } from "./timeline.ts";
@@ -116,6 +117,7 @@ function rows(
         archived: thread.archivedAt !== null,
         pinned: thread.pinnedAt != null,
         settled: thread.settledAt !== null,
+        ...Moves.movement(shell),
         canSnooze: now !== undefined && canSnooze(shell, { now }),
         snoozedUntil:
           snoozed && thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
@@ -146,6 +148,9 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const writeSettings = clients.server.updateSettings.permissionAtom(environmentId);
   const writeFile = clients.writeFile.permissionAtom(environmentId);
   const groups = clients.server.threadGroupsEnabledAtom(environmentId);
+  const move = clients.handoff.start.permissionAtom(environmentId);
+  const cancelMove = clients.handoff.cancel.permissionAtom(environmentId);
+  const adopt = clients.handoff.adopt.permissionAtom(environmentId);
   const peerAnswer = clients.peers.answerRequest.permissionAtom(environmentId);
   const peerSupport = Atom.map(
     clients.server.configValueAtom(environmentId),
@@ -246,6 +251,9 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       groups: get(groups),
       privateInputs: get(privateInputs),
       peerSupport: get(peerSupport),
+      move: get(peerSupport) && get(move),
+      cancelMove: get(cancelMove),
+      adopt: get(adopt),
       peerAnswer: get(peerAnswer),
       configure: get(writeSettings),
       writable: get(writeFile),
