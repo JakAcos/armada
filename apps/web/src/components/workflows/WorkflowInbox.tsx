@@ -85,7 +85,7 @@ import {
   type WorkflowInboxFilter,
   type WorkflowInboxLinks,
   type WorkflowInboxRow,
-} from "./workflowInbox.logic";
+} from "@t3tools/client-runtime/workflow-inbox";
 
 const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
