@@ -578,7 +578,13 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                     .w_full()
                     .radius(7.)
                     .hover_fill(t.hover)
-                    .on_press(State::show_connections)
+                    .on_press(|s: &mut State| {
+                        if s.server_update_offered() {
+                            s.show_server_update()
+                        } else {
+                            s.show_connections()
+                        }
+                    })
                     .h(26.)
                     .px(9.)
                     .gap(8.)
@@ -599,6 +605,14 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                         .shrink()
                         .truncate(),
                     )
+                    .children(s.server_update_offered().then(|| {
+                        let text = if s.server_update_actionable() {
+                            "Update"
+                        } else {
+                            "Outdated"
+                        };
+                        label(text, 11.5, 520., t.warning).key("sidebar-server-update")
+                    }))
                     .child(icon(&ic::CHEVRON_DOWN, 13.).color(t.muted)),
             ),
     );

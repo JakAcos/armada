@@ -1,7 +1,9 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { compareSemverVersions } from "./semver.ts";
+import type { ServerInstallation } from "@t3tools/contracts";
+
+import { compareSemverVersions, parseSemver } from "./semver.ts";
 
 const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
@@ -96,6 +98,41 @@ export function crossesReleaseTrack(fromVersion: string, toVersion: string): boo
   const from = cliReleaseChannelOf(fromVersion);
   const to = cliReleaseChannelOf(toVersion);
   return from !== to && from !== "preview" && to !== "preview";
+}
+
+/** Whether a server runs an older release than the client; versions that do not parse differ when unequal. */
+export function serverVersionBehind(serverVersion: string, clientVersion: string): boolean {
+  const server = serverVersion.trim();
+  const client = clientVersion.trim();
+  if (!server || !client) return false;
+  const serverCore = server.replace(/[-+].*$/, "");
+  const clientCore = client.replace(/[-+].*$/, "");
+  const compareNightlyBuilds =
+    parseSemver(client)?.prerelease[0] === "nightly" &&
+    parseSemver(server)?.prerelease[0] === "nightly";
+  return parseSemver(clientCore) && parseSemver(serverCore)
+    ? compareSemverVersions(
+        compareNightlyBuilds ? server : serverCore,
+        compareNightlyBuilds ? client : clientCore,
+      ) < 0
+    : server !== client;
+}
+
+export function manualServerUpdateCommand(
+  targetVersion: string,
+  installation?: ServerInstallation,
+): string {
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  if (installation?.kind === "npm-global") {
+    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
+  }
+  if (installation?.kind === "t3-launcher") {
+    // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
+    return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
+  }
+  const runner =
+    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
+  return `${runner} t3@${targetVersion}`;
 }
 
 /** The desktop update track a build belongs to. Preview builds have no feed and read as Stable. */

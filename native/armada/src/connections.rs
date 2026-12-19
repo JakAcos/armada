@@ -14,6 +14,9 @@ pub struct Environment {
     pub enabled: bool,
     pub pinned: bool,
     pub address: Option<String>,
+    /// Blocked until its server is updated, and able to update itself.
+    #[serde(default)]
+    pub outdated: bool,
 }
 
 impl Environment {
@@ -32,6 +35,8 @@ pub struct Status {
     pub environment_id: String,
     pub phase: String,
     pub detail: Option<String>,
+    #[serde(default)]
+    pub server_behind: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -345,6 +350,8 @@ impl State {
         self.alerts.toast = None;
         // Before the target moves, so the read is released on the machine that holds it.
         self.release_forge();
+        let left = self.selected_environment_id().map(str::to_owned);
+        self.server_updates.left(left.as_deref());
         let previous = self.target.environment.clone();
         if !self.target.project.is_empty() {
             self.drafts

@@ -149,6 +149,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     handoff: createThreadHandoffEnvironmentAtoms(runtime),
     auth,
     server,
+    sessionState: session,
     writeFile,
     registry,
     environmentId,

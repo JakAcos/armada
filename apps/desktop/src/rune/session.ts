@@ -54,6 +54,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { makeClients } from "./clients.ts";
 import * as Forge from "./forge.ts";
+import * as ServerUpdate from "./serverUpdate.ts";
 import * as Review from "./review.ts";
 import * as Attachments from "./attachments.ts";
 import * as Media from "./media.ts";
@@ -116,6 +117,7 @@ export const session = Effect.fn("Armada.session")(function* (
       });
   }
   yield* Connections.observe(output).pipe(Effect.forkScoped);
+  const updateOutdated = yield* ServerUpdate.outdated(output);
   while (true) {
     const selected = yield* workspace(
       active,
@@ -124,6 +126,7 @@ export const session = Effect.fn("Armada.session")(function* (
       output,
       active === target.environmentId ? webOrigin : undefined,
       popout,
+      updateOutdated,
     ).pipe(Effect.scoped);
     active = selected.environmentId;
     // Close all readers for the old environment before telling the window to accept the new one.
@@ -143,6 +146,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   output: Queue.Enqueue<object>,
   webOrigin: string | undefined,
   popout: boolean,
+  updateOutdated: Effect.Success<ReturnType<typeof ServerUpdate.outdated>>,
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const next = yield* Deferred.make<{ environmentId: EnvironmentId; id: number }>();
@@ -173,6 +177,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const terminal = Terminal.make(clients);
   const forge = Forge.make(clients);
   const review = Review.make(clients);
+  const serverUpdate = ServerUpdate.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
@@ -237,6 +242,26 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       )
         yield* action.pipe(Effect.forkScoped);
       else yield* action;
+      return;
+    }
+    if (command.action === "serverUpdate") {
+      if (popout)
+        yield* send({
+          type: "serverUpdate",
+          id,
+          environmentId,
+          error: "Update in the main window.",
+        });
+      else if (command.request.type === "updateOutdated")
+        yield* updateOutdated(id, command.request.environmentId);
+      else if (command.request.environmentId !== environmentId)
+        yield* send({
+          type: "serverUpdate",
+          id,
+          environmentId: command.request.environmentId,
+          error: "Switch to this environment to update its server.",
+        });
+      else yield* clients.watch(id, serverUpdate.update(id));
       return;
     }
     if (command.action === "editors") {
@@ -552,6 +577,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       Stream.runForEach(library.events, send),
       popout ? Effect.void : Stream.runForEach(notifications.events, send),
       serverEvents,
+      Stream.runForEach(serverUpdate.observe, send),
       Queue.take(input).pipe(Effect.flatMap(handle), Effect.forever),
     ],
     { concurrency: "unbounded", discard: true },

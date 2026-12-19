@@ -1,11 +1,6 @@
-import type {
-  EnvironmentId,
-  ServerConfig,
-  ServerInstallation,
-  ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ServerConfig, ServerSelfUpdateCapability } from "@t3tools/contracts";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import { manualServerUpdateCommand, serverVersionBehind } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
 
@@ -42,10 +37,6 @@ function normalizeVersion(version: string | null | undefined): string | null {
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
-function versionCore(version: string): string {
-  return version.replace(/[-+].*$/, "");
-}
-
 export function resolveVersionMismatch(
   serverVersion: string | null | undefined,
   clientVersion: string = APP_VERSION,
@@ -53,23 +44,11 @@ export function resolveVersionMismatch(
 ): VersionMismatch | null {
   const normalizedClientVersion = normalizeVersion(clientVersion);
   const normalizedServerVersion = normalizeVersion(serverVersion);
-  if (!normalizedClientVersion || !normalizedServerVersion) {
-    return null;
-  }
-
-  const clientCore = versionCore(normalizedClientVersion);
-  const serverCore = versionCore(normalizedServerVersion);
-  const compareNightlyBuilds =
-    parseSemver(normalizedClientVersion)?.prerelease[0] === "nightly" &&
-    parseSemver(normalizedServerVersion)?.prerelease[0] === "nightly";
-  const serverIsBehind =
-    parseSemver(clientCore) && parseSemver(serverCore)
-      ? compareSemverVersions(
-          compareNightlyBuilds ? normalizedServerVersion : serverCore,
-          compareNightlyBuilds ? normalizedClientVersion : clientCore,
-        ) < 0
-      : normalizedServerVersion !== normalizedClientVersion;
-  if (!serverIsBehind) {
+  if (
+    !normalizedClientVersion ||
+    !normalizedServerVersion ||
+    !serverVersionBehind(normalizedServerVersion, normalizedClientVersion)
+  ) {
     return null;
   }
 
@@ -101,22 +80,7 @@ export function supportsDesktopAppUpdate(
   return serverConfig?.environment.capabilities.desktopAppUpdate === true;
 }
 
-export function manualServerUpdateCommand(
-  targetVersion: string,
-  installation?: ServerInstallation,
-): string {
-  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  if (installation?.kind === "npm-global") {
-    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
-  }
-  if (installation?.kind === "t3-launcher") {
-    // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
-    return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
-  }
-  const runner =
-    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
-  return `${runner} t3@${targetVersion}`;
-}
+export { manualServerUpdateCommand };
 
 export function buildVersionMismatchDismissalKey(
   environmentId: EnvironmentId,

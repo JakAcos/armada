@@ -302,6 +302,8 @@ pub enum Event {
     Imports(crate::imports::Reply),
     CarryOver(crate::carry_over::Status),
     Preferences(crate::preferences::Reply),
+    ServerVersion(crate::server_update::Version),
+    ServerUpdate(crate::server_update::Reply),
     Tasks(Box<crate::tasks::Reply>),
     Workflows(Box<crate::workflows::Reply>),
     Move(Box<crate::moves::Reply>),

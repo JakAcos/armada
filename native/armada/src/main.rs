@@ -39,6 +39,7 @@ mod recovery;
 mod reports;
 mod review;
 mod rewind;
+mod server_update;
 mod shell;
 mod state;
 mod tasks;

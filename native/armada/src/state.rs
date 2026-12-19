@@ -265,6 +265,7 @@ pub struct State {
     pub markup: Option<crate::browser::markup::Markup>,
     pub provider_settings: crate::providers::Settings,
     pub recovery: crate::recovery::Recovery,
+    pub server_updates: crate::server_update::ServerUpdates,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -326,6 +327,7 @@ impl Default for State {
             devices: Default::default(),
             peers: Default::default(),
             imports: Default::default(),
+            server_updates: Default::default(),
             carry_over: Default::default(),
             preferences: Default::default(),
             report: Default::default(),
@@ -1036,6 +1038,8 @@ impl State {
             Event::Tasks(reply) => self.task_reply(*reply, tx),
             Event::Imports(reply) => self.import_reply(reply, tx),
             Event::Preferences(reply) => self.preferences_reply(reply),
+            Event::ServerVersion(version) => self.server_version(version),
+            Event::ServerUpdate(reply) => self.server_update_reply(reply),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
@@ -1319,6 +1323,7 @@ impl State {
         self.report = Default::default();
         self.imports = Default::default();
         self.preferences = Default::default();
+        self.server_updates.server_gone();
         self.tasks = Default::default();
         if self.panel == Panel::Workflows {
             self.workflows.pending = None;
@@ -1652,6 +1657,55 @@ mod tests {
             assert_eq!(s.target.thread.as_deref(), Some("one"));
             assert_eq!(s.draft.input.text, "keep this");
             assert!(s.details.loading && s.recovery.message.is_none());
+        });
+    }
+
+    #[test]
+    fn a_server_update_never_stays_running_after_a_switch_or_a_lost_server() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let event = |value: serde_json::Value| serde_json::from_value::<Event>(value).unwrap();
+        let host = |id: &str, primary: bool, outdated: bool| json!({"id":id,"label":id,"primary":primary,"enabled":true,"pinned":false,"outdated":outdated});
+        let version = |offer: serde_json::Value, progress: serde_json::Value| {
+            event(
+                json!({"type":"serverVersion","environmentId":"local","offer":offer,"progress":progress}),
+            )
+        };
+        let offer = |update: bool| {
+            json!({"serverVersion":"0.1.10","targetVersion":"0.1.17","update":update,
+                "note":(!update).then_some("This connection cannot update this server.")})
+        };
+        let idle = json!({"status":"idle"});
+        let running = json!({"status":"running","stage":"resuming","targetVersion":"0.1.17"});
+        rt.update(|s, tx| {
+            s.receive(event(json!({"type":"environments","environments":[
+                host("local", true, false), host("build", false, false), host("old", false, true)
+            ]})), tx);
+            s.receive(version(offer(false), idle.clone()), tx);
+            assert!(!s.server_update_actionable());
+            s.update_server("local".into(), false);
+            assert!(receive().is_none(), "a read-only connection sends no update");
+
+            s.receive(version(offer(true), idle.clone()), tx);
+            s.update_server("local".into(), false);
+            let sent = receive().unwrap();
+            assert_eq!(sent["command"]["request"]["type"], "update");
+            s.receive(version(offer(true), running), tx);
+            s.receive(version(offer(true), idle), tx);
+            assert!(s.server_updates.busy("local"), "the reply settles a pending update");
+            s.update_server("old".into(), false);
+            assert_eq!(receive().unwrap()["command"]["request"]["type"], "updateOutdated");
+
+            s.enter_environment(Some("build".into()), tx);
+            assert!(!s.server_updates.busy("local"));
+            assert!(s.server_updates.busy("old"), "a blocked host updates across switches");
+            let late = json!({"type":"serverUpdate","id":sent["id"],"environmentId":"local","error":"Stopped."});
+            s.receive(event(late), tx);
+            assert!(s.server_updates.failure("local").is_none());
+
+            s.receive(event(json!({"type":"fatal","message":"Stopped."})), tx);
+            assert!(!s.server_updates.busy("old"));
         });
     }
 
