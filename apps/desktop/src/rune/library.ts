@@ -47,6 +47,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { Clients } from "./clients.ts";
 import * as Links from "./links.ts";
 import { promptLinkDeepLink } from "@t3tools/shared/promptLinks";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import * as PrivateInput from "./privateInput.ts";
 import * as Relationships from "./relationships.ts";
 import { timeline } from "./timeline.ts";
@@ -145,6 +146,11 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const writeSettings = clients.server.updateSettings.permissionAtom(environmentId);
   const writeFile = clients.writeFile.permissionAtom(environmentId);
   const groups = clients.server.threadGroupsEnabledAtom(environmentId);
+  const peerAnswer = clients.peers.answerRequest.permissionAtom(environmentId);
+  const peerSupport = Atom.map(
+    clients.server.configValueAtom(environmentId),
+    offersLinkedEnvironments,
+  );
   const answer = clients.server.answerSecretRequest.permissionAtom(environmentId);
   const store = clients.server.storePastedSecret.permissionAtom(environmentId);
   const privateInputs = Atom.make((get) => {
@@ -239,6 +245,8 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       removed: get(removal),
       groups: get(groups),
       privateInputs: get(privateInputs),
+      peerSupport: get(peerSupport),
+      peerAnswer: get(peerAnswer),
       configure: get(writeSettings),
       writable: get(writeFile),
       authorizing: auth === null,
