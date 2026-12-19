@@ -86,6 +86,7 @@ const Request = Schema.Union([
     ...viewing,
     ...PreviewRenderedViewportSize.fields,
   }),
+  Schema.Struct({ type: Schema.Literal("pause"), ...viewing, paused: Schema.Boolean }),
   Schema.Struct({ type: Schema.Literal("input"), ...viewing, input: Input }),
   Schema.Struct({ type: Schema.Literal("painted"), ...viewing, sequence: Schema.Int }),
   Schema.Struct({

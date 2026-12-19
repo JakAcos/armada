@@ -28,6 +28,7 @@ export const Command = Schema.Struct({
   action: Schema.Literal("reference"),
   request: Schema.Union([
     Page.Note,
+    Page.Revision,
     Review.Selection,
     Review.Edit,
     Schema.Struct({
@@ -60,6 +61,12 @@ export const resolve = Effect.fn("Armada.references.resolve")(function* (
       ?.title;
   };
   switch (request.kind) {
+    case "revisePage": {
+      if (detectPastedSecrets(request.comment))
+        return { ...event, error: "This note may contain a secret. Remove it before attaching." };
+      const random = yield* SecureRandom.SecureRandom;
+      return reply(Page.revise(request, yield* random.uuidV4()));
+    }
     case "page": {
       const random = yield* SecureRandom.SecureRandom;
       const note = Page.prepare(

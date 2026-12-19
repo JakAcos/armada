@@ -57,7 +57,10 @@ export function make(clients: Clients, primary: EnvironmentId) {
     );
 
   const perform = Effect.fn("Armada.browser.request")(function* (
-    request: Exclude<Request, { type: "attach" | "servers" | "view" | "painted" | "input" }>,
+    request: Exclude<
+      Request,
+      { type: "attach" | "servers" | "view" | "painted" | "input" | "pause" }
+    >,
   ) {
     switch (request.type) {
       case "openFile": {
@@ -137,6 +140,9 @@ export function make(clients: Clients, primary: EnvironmentId) {
         );
       case "view":
         views.get(request.watchId)?.stream.setFrameCap(request.width, request.height);
+        return;
+      case "pause":
+        views.get(request.watchId)?.stream.setPaused(request.paused);
         return;
       case "painted":
         views.get(request.watchId)?.painted(request.sequence);

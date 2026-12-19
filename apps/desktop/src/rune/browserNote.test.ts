@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { prepare, type Note } from "./browserNote.ts";
+import { prepare, revise, type Note } from "./browserNote.ts";
 import { compose, display, InvalidContext } from "./composerContext.ts";
 const selection: typeof Note.Type = {
   kind: "page",
@@ -27,6 +27,10 @@ it("persists an annotation with only its linked image and omits private parts of
   assert.ok(record && image);
   assert.equal(record.targetSummary, "1 selected element, 1 marked region, 2 drawings");
   assert.equal(record.screenshotContextId, image.contextId);
+  const updated = revise({ kind: "revisePage", comment: "refine spacing", record }, "new");
+  assert.notEqual(updated.contextId, record.contextId);
+  assert.equal(updated.label, "refine spacing");
+  assert.equal(updated.screenshotContextId, image.contextId);
   assert.equal(record.pageUrl, "http://demo:5173/checkout");
   assert.equal(record.elements?.[0]?.pageUrl, record.pageUrl);
   const text = formatComposerContextReference(record);

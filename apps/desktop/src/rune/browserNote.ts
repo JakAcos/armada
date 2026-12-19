@@ -1,4 +1,8 @@
-import { previewAnnotationContextRecord } from "@t3tools/client-runtime/preview/annotations";
+import {
+  previewAnnotationContextRecord,
+  previewAnnotationContextId,
+  previewAnnotationLabel,
+} from "@t3tools/client-runtime/preview/annotations";
 import { detectPastedSecrets } from "@t3tools/client-runtime/secret-request";
 import {
   ChatAttachmentId,
@@ -7,13 +11,37 @@ import {
   type ImageContextRecord,
   NonNegativeInt,
   PreviewInspectionTarget,
+  PreviewAnnotationContextRecord,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
-import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
+import {
+  toKindScopedComposerContextId,
+  sanitizeComposerContextLabel,
+} from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 
 const Count = NonNegativeInt.check(Schema.isLessThanOrEqualTo(128));
 const Comment = Schema.String.check(Schema.isMaxLength(COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS));
+export const Revision = Schema.Struct({
+  kind: Schema.Literal("revisePage"),
+  comment: Comment,
+  record: PreviewAnnotationContextRecord,
+});
+export function revise(
+  { record, comment }: typeof Revision.Type,
+  id: string,
+): PreviewAnnotationContextRecord {
+  return {
+    ...record,
+    annotationId: id,
+    contextId: previewAnnotationContextId(id),
+    comment: comment.trim(),
+    label: sanitizeComposerContextLabel(
+      previewAnnotationLabel({ comment, pageTitle: record.pageTitle }),
+      "preview-annotation",
+    ),
+  };
+}
 export const Note = Schema.Struct({
   kind: Schema.Literal("page"),
   comment: Comment,
