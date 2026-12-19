@@ -85,6 +85,18 @@ impl Windows {
 }
 
 impl State {
+    pub fn prefer_editor(&mut self, id: String) {
+        if let Some(main) = self.windows.main() {
+            main.update(move |s, _| s.prefer_editor(id));
+            return;
+        }
+        for child in self.windows.children.values() {
+            let id = id.clone();
+            child.app.update(move |s, _| s.preferred_editor = Some(id));
+        }
+        self.preferred_editor = Some(id);
+    }
+
     pub fn popped(&self) -> bool {
         self.windows.contains(&self.target)
     }
@@ -144,6 +156,7 @@ impl State {
         state.sidebar = false;
         state.theme = self.theme;
         state.zoom_level = self.zoom_level;
+        state.preferred_editor.clone_from(&self.preferred_editor);
         state.hide_skills = self.hide_skills;
         state.target = self.target.clone();
         state.draft = self.draft.clone();

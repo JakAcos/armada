@@ -7,6 +7,7 @@ import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
 import { DesktopServerExposure } from "../backend/DesktopServerExposure.ts";
 import * as Cli from "./cli.ts";
+import * as Editors from "./editors.ts";
 import * as PrivateInput from "./privateInput.ts";
 import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
@@ -132,6 +133,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const next = yield* Deferred.make<{ environmentId: EnvironmentId; id: number }>();
   const clients = yield* makeClients(environmentId, output);
   const { auth } = clients;
+  const editors = yield* Editors.make(clients, primary);
   const exposure = yield* DesktopServerExposure;
   const devices = Devices.make(
     clients,
@@ -213,6 +215,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       )
         yield* action.pipe(Effect.forkScoped);
       else yield* action;
+      return;
+    }
+    if (command.action === "editors") {
+      yield* clients.watch(id, editors(id, command.request));
       return;
     }
     if (command.action === "cli") {

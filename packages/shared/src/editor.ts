@@ -1,4 +1,4 @@
-import type { EDITORS } from "@t3tools/contracts";
+import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -10,6 +10,21 @@ import * as HostProcess from "./HostProcess.ts";
 import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./shell.ts";
 
 type Editor = (typeof EDITORS)[number];
+
+export const probeRemoteEditors = Effect.fn("editor.probeRemoteEditors")(function* () {
+  const env = yield* HostProcess.Environment;
+  const resolved = yield* Effect.forEach(
+    REMOTE_CAPABLE_EDITOR_IDS,
+    (editorId) => {
+      const editor = EDITORS.find((editor) => editor.id === editorId);
+      return editor
+        ? resolveEditorCommand(editor, env).pipe(Effect.map(Option.isSome))
+        : Effect.succeed(false);
+    },
+    { concurrency: 8 },
+  );
+  return REMOTE_CAPABLE_EDITOR_IDS.filter((_, index) => resolved[index]);
+});
 
 // The nearest Zed folder identifies the channel, even below a user named zedpreview.
 const isPrereleaseZedPath = (filePath: string) => {

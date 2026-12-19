@@ -1,5 +1,7 @@
 import {
   connectionRoutes,
+  resolveRemoteOpenHost,
+  type RemoteOpenHost,
   type ConnectionRoute,
   type ConnectionTarget,
 } from "@t3tools/client-runtime/connection";
@@ -20,12 +22,6 @@ import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
-
-export interface RemoteOpenHost {
-  readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
-  readonly host: string;
-  readonly username?: string;
-}
 
 export type RemoteOpenState =
   | { readonly mode: "local-exec" }
@@ -54,16 +50,6 @@ function parseHostname(url: string): string | null {
   }
 }
 
-function firstSshTarget(routes: ReadonlyArray<ConnectionRoute>) {
-  for (const route of routes) {
-    const profile = Option.getOrNull(route.profile);
-    if (profile?._tag === "SshConnectionProfile" && profile.target.alias.length > 0) {
-      return profile.target;
-    }
-  }
-  return null;
-}
-
 export function resolveRemoteOpenState(input: {
   readonly target: ConnectionTarget | null;
   /** The environment's saved routes, preferred route first. */
@@ -89,27 +75,8 @@ export function resolveRemoteOpenState(input: {
     return LOCAL_EXEC;
   }
 
-  const sshTarget = firstSshTarget(input.routes);
-  if (sshTarget !== null) {
-    const { alias } = sshTarget;
-    const userSeparator = alias.lastIndexOf("@");
-    const host = userSeparator === -1 ? alias : alias.slice(userSeparator + 1);
-    const username =
-      sshTarget.username?.trim() || (userSeparator === -1 ? null : alias.slice(0, userSeparator));
-    return {
-      mode: "remote-links",
-      host: {
-        kind: "ssh-alias",
-        host,
-        ...(username === null ? {} : { username }),
-      },
-    };
-  }
-  const advertised = input.remoteOpenTargets?.[0];
-  if (advertised !== undefined) {
-    return { mode: "remote-links", host: advertised };
-  }
-  return REMOTE_UNAVAILABLE;
+  const host = resolveRemoteOpenHost(input.routes, input.remoteOpenTargets);
+  return host === undefined ? REMOTE_UNAVAILABLE : { mode: "remote-links", host };
 }
 
 function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState): boolean {

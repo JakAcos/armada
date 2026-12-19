@@ -339,6 +339,11 @@ fn editor(s: &State, t: Theme, area: El, mut available: f32) -> El {
                 .on_press(|s: &mut State| s.files.wrap = !s.files.wrap),
         )
         .child(
+            t.tool("open-file-in", "Open file in editor", &super::editors::OPEN)
+                .disabled(tab.saving())
+                .on_press(|s: &mut State| s.show_editors(true)),
+        )
+        .child(
             t.button("reload-file", "Reload")
                 .disabled(tab.saving())
                 .on_press(State::reload_file),

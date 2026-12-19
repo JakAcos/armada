@@ -94,6 +94,7 @@ struct Snapshot {
     theme: Option<bool>,
     #[serde(default)]
     zoom_level: i8,
+    preferred_editor: Option<String>,
     #[serde(default)]
     hide_skills: bool,
     #[serde(default)]
@@ -127,6 +128,7 @@ impl Snapshot {
                 .collect(),
             theme: s.theme,
             zoom_level: s.zoom_level,
+            preferred_editor: s.preferred_editor.clone(),
             hide_skills: s.hide_skills,
             notifications: s.alerts.mode,
             in_app: s.alerts.in_app,
@@ -147,6 +149,7 @@ impl Snapshot {
         s.profile.resume = Some(self.target);
         s.profile.placement = self.placement;
         s.theme = self.theme;
+        s.preferred_editor = self.preferred_editor;
         s.zoom_level = self
             .zoom_level
             .clamp(crate::shell::Zoom::MIN, crate::shell::Zoom::MAX);
@@ -267,6 +270,7 @@ impl State {
         self.sending().hash(&mut stamp);
         self.theme.hash(&mut stamp);
         self.zoom_level.hash(&mut stamp);
+        self.preferred_editor.hash(&mut stamp);
         self.hide_skills.hash(&mut stamp);
         self.alerts.mode.hash(&mut stamp);
         self.alerts.in_app.hash(&mut stamp);

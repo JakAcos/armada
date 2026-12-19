@@ -19,6 +19,7 @@ pub enum Panel {
     Rewind,
     Settings,
     Cli,
+    Editors,
     Connections,
     SshLogin,
     Devices,
@@ -192,6 +193,8 @@ pub struct State {
     pub devices: crate::devices::Devices,
     pub network: crate::network::Network,
     pub cli: crate::cli::Cli,
+    pub editors: crate::editors::Picker,
+    pub preferred_editor: Option<String>,
     pub private_input: crate::private_input::PrivateInput,
     pub provider_settings: crate::providers::Settings,
     pub live: bool,
@@ -250,6 +253,8 @@ impl Default for State {
             devices: Default::default(),
             network: Default::default(),
             cli: Default::default(),
+            editors: Default::default(),
+            preferred_editor: None,
             private_input: Default::default(),
             provider_settings: Default::default(),
             live: false,
@@ -406,6 +411,7 @@ impl State {
                     | Panel::Devices
                     | Panel::Network
                     | Panel::Cli
+                    | Panel::Editors
                     | Panel::Providers
                     | Panel::Private
             )
@@ -449,6 +455,10 @@ impl State {
         self.cancel_rewind();
         if self.panel == Panel::Providers {
             self.hide_providers();
+        }
+        if self.panel == Panel::Editors {
+            let picker = std::mem::take(&mut self.editors);
+            self.release(picker.watch);
         }
         if self.panel == Panel::Cli && !self.cli.saving() {
             self.cli = Default::default();
@@ -698,6 +708,11 @@ impl State {
         if let Some(message) = error {
             self.browser.failed(id, &message);
             self.network.failed(id, &message);
+            self.editor_reply(crate::editors::Reply {
+                id,
+                error: Some(message.clone()),
+                ..Default::default()
+            });
             self.cli.receive(crate::cli::Reply {
                 id,
                 state: None,
@@ -797,6 +812,7 @@ impl State {
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
             Event::Cli(reply) => self.cli.receive(reply),
+            Event::Editors(reply) => self.editor_reply(*reply),
             Event::ProviderSettings(reply) => self.provider_reply(*reply, tx),
             Event::BrowserTabs(update) => self.browser_tabs(update, tx),
             Event::Browser(reply) => self.browser_reply(*reply, tx),
@@ -988,6 +1004,7 @@ impl State {
                 self.browser = Default::default();
                 self.network = Default::default();
                 self.cli = Default::default();
+                self.editors = Default::default();
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
                 self.devices = Default::default();
@@ -996,6 +1013,7 @@ impl State {
                     Panel::Devices
                         | Panel::Network
                         | Panel::Cli
+                        | Panel::Editors
                         | Panel::Providers
                         | Panel::Organize
                         | Panel::Private
