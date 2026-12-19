@@ -330,6 +330,11 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
     let pad = ((available - 810.) / 2.).max(if available > 640. { 28. } else { 14. });
     let mut body = col()
         .key("workspace-main")
+        .on_drop_files(|s: &mut State, paths, tx| {
+            if s.panel == Panel::Closed {
+                s.attach_paths(paths, tx);
+            }
+        })
         .w(0.)
         .min_w(0.)
         .grow(1.)

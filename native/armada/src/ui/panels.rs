@@ -46,6 +46,7 @@ fn submit(s: &mut State, tx: &mut Tx) {
             s.command(json!({"action":"project","projectId":s.target.project,"title":title}));
         }
         Panel::Project => s.submit_project(tx),
+        Panel::Attach => s.attach_paths(&[title.into()], tx),
         Panel::Models | Panel::Palette => {
             if let Some(thread) = s
                 .workspace
@@ -271,6 +272,21 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
 
 fn palette(s: &State, t: Theme, mut list: El) -> El {
     let query = s.field.text.to_lowercase();
+    if s.can_attach() && "attach files".contains(&query) {
+        list = list.child(
+            line(t, "palette-attach", "Attach files", false).on_press(State::pick_attachments),
+        );
+    }
+    if s.can_attach() && "attach a file by path".contains(&query) {
+        list = list.child(
+            line(t, "palette-attach-path", "Attach a file by path", false).on_press(
+                |s: &mut State, tx: &mut Tx| {
+                    s.toggle(Panel::Attach);
+                    tx.focus("panel-field", false);
+                },
+            ),
+        );
+    }
     if "open in browser".contains(&query) {
         list = list.child(
             line(t, "palette-browser", "Open in browser", false).on_press(State::open_client),
@@ -416,6 +432,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
+        Panel::Attach => ("Attach a file", Some("Absolute path to a file")),
         Panel::Rename => ("Rename thread", Some("Thread title")),
         Panel::RenameProject => ("Project settings", Some("Project name")),
         Panel::Workspace => ("Workspace", None),
@@ -506,6 +523,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                     .on_press(State::pick_project),
             )
             .child(t.primary("open", "Open project").on_press(submit)),
+        Panel::Attach => list.child(t.primary("attach", "Attach").on_press(submit)),
         Panel::Rename => list.child(t.primary("save", "Save").on_press(submit)),
         Panel::RenameProject => {
             let Some(p) = s.project() else {

@@ -36,12 +36,14 @@ fn runtime() -> io::Result<Command> {
 }
 
 pub struct Transport {
+    pub app: AppHandle<State>,
     writer: SyncSender<Request>,
     child: Child,
 }
 
 impl Transport {
     pub fn start(handle: AppHandle<State>) -> io::Result<Self> {
+        let app = handle.clone();
         let mut child = runtime()?
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -96,7 +98,7 @@ impl Transport {
                 )
             });
         });
-        Ok(Self { writer, child })
+        Ok(Self { app, writer, child })
     }
 
     pub fn send(&self, request: Request) -> Result<(), &'static str> {

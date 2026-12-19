@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod attachments;
 mod files;
 mod protocol;
 mod review;
@@ -16,7 +17,9 @@ use std::time::Duration;
 use transport::Transport;
 
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
+    if key.is_command('u') && !key.mods.shift && s.can_attach() {
+        s.pick_attachments(tx);
+    } else if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
         s.toggle_terminal(tx);
     } else if s.project().is_some() && key.mods.shift && key.is_command('g') {
         s.show_review(review::Page::Branches, tx);
