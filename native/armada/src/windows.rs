@@ -132,7 +132,7 @@ impl State {
         let mut spec = crate::spec();
         spec.title = "Armada thread";
         spec.size = (944., 740.);
-        let app = crate::shell::menu(App::new(spec), true);
+        let app = crate::shell::menu(App::new(spec), true).recover_panics(true);
         let handle = app.handle();
         let child = match transport.for_window(handle.clone(), id, self.target.environment.clone())
         {

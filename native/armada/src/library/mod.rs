@@ -46,6 +46,20 @@ pub enum Filter {
     Starred,
 }
 
+impl Library {
+    pub(crate) fn disconnected(&mut self) {
+        self.archive = None;
+        self.archives.loading = false;
+        self.family = None;
+        self.search = None;
+        self.searching = false;
+        self.due = None;
+        self.find = Default::default();
+        self.organizer = Default::default();
+        self.links = Default::default();
+    }
+}
+
 impl Thread {
     pub fn section(&self) -> &'static str {
         if self.archived {
@@ -136,6 +150,14 @@ impl State {
             .iter()
             .chain(self.library.archives.data.iter().flat_map(|s| &s.threads))
             .find(|t| t.id == id)
+    }
+
+    pub(crate) fn resync_library(&mut self) {
+        self.library.last.clear();
+        if self.archived {
+            self.load_archive();
+        }
+        self.switch_family();
     }
 
     pub fn load_archive(&mut self) {

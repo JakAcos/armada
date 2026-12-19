@@ -89,6 +89,17 @@ pub struct Preview {
     pub(crate) request: u64,
 }
 
+impl Preview {
+    pub(crate) fn disconnected(&mut self) {
+        if matches!(self.content, Content::Loading) {
+            self.content = Content::Failed;
+        }
+        if self.saving.take().is_some() {
+            self.notice = Some("Could not save the attachment. Try again.");
+        }
+    }
+}
+
 impl State {
     pub fn show_attachment(&mut self, file: Stored) {
         self.show_preview(file.request(), file.description(), file.name, true);

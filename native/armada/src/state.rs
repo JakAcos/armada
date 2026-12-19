@@ -263,6 +263,7 @@ pub struct State {
     pub comment: Option<crate::annotations::Comment>,
     pub markup: Option<crate::browser::markup::Markup>,
     pub provider_settings: crate::providers::Settings,
+    pub recovery: crate::recovery::Recovery,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -344,6 +345,7 @@ impl Default for State {
             comment: None,
             markup: None,
             provider_settings: Default::default(),
+            recovery: Default::default(),
             live: false,
             error: None,
             workspace: Workspace::default(),
@@ -1131,6 +1133,9 @@ impl State {
                             _ => (),
                         }
                         self.restore_target(tx);
+                        if self.recovery.live(tx.clock()) {
+                            self.resync(tx);
+                        }
                     }
                     if self.target.project.is_empty()
                         && let Some(p) = self.workspace.projects.iter().find(|p| !p.archived)
@@ -1334,7 +1339,6 @@ impl State {
                 if self.checkpoints.read.take().is_some() {
                     self.checkpoints.error = Some(message.clone());
                 }
-                self.error = Some(message);
                 self.opening_client = None;
                 self.checking_paths.clear();
                 self.references = Default::default();
@@ -1342,6 +1346,24 @@ impl State {
                 self.connection = "offline".into();
                 self.live = false;
                 self.pending = None;
+                self.details.loading = false;
+                self.details.follow = None;
+                self.details.pictures = Default::default();
+                self.details
+                    .activity
+                    .retain(|_, view| view.pending.is_none());
+                self.terminal.suspend();
+                self.library.disconnected();
+                self.catalog.id = None;
+                self.downloads.clear();
+                if let Some(preview) = &mut self.preview {
+                    preview.disconnected();
+                }
+                self.dismiss_markup();
+                if self.panel == Panel::Markup {
+                    self.panel = Panel::Closed;
+                }
+                self.server_lost(message, tx);
             }
         }
     }
@@ -1496,6 +1518,57 @@ mod tests {
             assert_eq!(released["command"]["watchId"], held["id"]);
             assert_eq!(released["environmentId"], held["environmentId"]);
             assert!(s.forge.selected.is_none() && !s.forge.loading());
+        });
+    }
+
+    #[test]
+    fn a_lost_server_ends_every_wait_and_the_next_live_shell_reopens_the_same_thread() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let shell = || {
+            serde_json::from_value::<Event>(json!({"type":"shell","status":"live","data":{
+                "operate":true,"projects":[
+                {"id":"project","title":"Armada","workspaceRoot":"/work","pinned":false,"archived":false}],
+                "threads":[{"id":"one","title":"Review","projectId":"project",
+                "modelSelection":{"instanceId":"test","model":"test"},"runtimeMode":"approval-required",
+                "interactionMode":"default","status":"completed","updatedAt":50,
+                "archived":false,"pinned":false,"settled":false,"attention":false}]}}))
+            .unwrap()
+        };
+        rt.update(|s, tx| {
+            s.receive(shell(), tx);
+            s.select_thread("one".into(), tx);
+            s.draft.input.insert("keep this");
+            s.send(tx);
+            s.read_forge(
+                crate::forge::Reference::Pull {
+                    project_id: "project".into(),
+                    host: "forge.test".into(),
+                    repository: "owner/app".into(),
+                    number: 39,
+                },
+                tx,
+            );
+            assert!(s.sending() && s.details.loading && s.forge.loading());
+            while receive().is_some() {}
+
+            s.receive(
+                Event::Fatal {
+                    message: "The local server disconnected.".into(),
+                },
+                tx,
+            );
+            assert!(!s.action_in_progress() && !s.details.loading && !s.forge.loading());
+            assert_eq!(s.connection, "restarting");
+            assert!(s.recovery.message.is_some() && !s.recovery.gave_up());
+
+            s.receive(shell(), tx);
+            let mut sent = std::iter::from_fn(&receive).map(|wire| wire["command"].clone());
+            assert!(sent.any(|c| c == json!({"action":"select","threadId":"one"})));
+            assert_eq!(s.target.thread.as_deref(), Some("one"));
+            assert_eq!(s.draft.input.text, "keep this");
+            assert!(s.details.loading && s.recovery.message.is_none());
         });
     }
 

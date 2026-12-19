@@ -556,6 +556,36 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
         }
         body = body.child(messages::view(s, t, pad));
     }
+    if let Some(message) = &s.recovery.message {
+        let status = if s.recovery.gave_up() {
+            format!("{message} Armada could not restart it.")
+        } else if s.windows.detached() {
+            message.clone()
+        } else {
+            format!("{message} Restarting it…")
+        };
+        let mut notice = row()
+            .key("server-down")
+            .w_full()
+            .px(pad)
+            .center_y()
+            .gap(10.)
+            .child(icon(&ic::WARNING, 16.).color(t.error))
+            .child(
+                label(&status, 13., 500., t.error)
+                    .grow(1.)
+                    .shrink()
+                    .wrap()
+                    .max_lines(4),
+            );
+        if s.recovery.gave_up() {
+            notice = notice.child(
+                t.primary("restart-server", "Restart server")
+                    .on_press(State::retry_server),
+            );
+        }
+        body = body.child(notice);
+    }
     if let Some(error) = s.error.as_ref().or(s.connections.failure.as_ref()) {
         body = body.child(
             row()

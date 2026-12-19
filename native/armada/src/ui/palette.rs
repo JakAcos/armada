@@ -99,6 +99,17 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
             }),
         );
     }
+    if s.recovery.gave_up() {
+        add(
+            "palette-restart-server",
+            "Restart local server",
+            "reconnect retry offline backend",
+            Run(|s, tx| {
+                s.close_panel();
+                s.retry_server(tx);
+            }),
+        );
+    }
     add(
         "palette-sidebar",
         "Toggle sidebar",
