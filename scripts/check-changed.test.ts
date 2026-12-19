@@ -104,6 +104,10 @@ describe("check:changed", () => {
     ]) {
       assert.isFalse(launches(file), file);
     }
+    const rune = decide(["native/armada/src/main.rs"], packages, false);
+    assert.isTrue(rune.outputs.rust);
+    assert.isFalse(rune.outputs.desktop_launch);
+    assert.include(rune.affected, "@t3tools/desktop");
     // A script-only change still builds the app it opens.
     assert.isTrue(decide(["scripts/smoke-desktop-app.ts"], packages, false).outputs.build);
   });

@@ -1,0 +1,278 @@
+mod composer;
+mod messages;
+mod panels;
+mod requests;
+mod sidebar;
+
+use crate::state::{Panel, State};
+use rune::{
+    Color, Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text, text_input,
+};
+use rune_kit::glyphs as ic;
+use serde_json::json;
+
+static LOGO: Icon = Icon {
+    name: "armada",
+    view: 24.,
+    body: r#"<path fill="currentColor" d="M2 17 13 2l-2 15zm11 0 2-11 7 11zM2 19h20l-3 3H6z"/>"#,
+};
+static SIDE: Icon = Icon {
+    name: "sidebar",
+    view: 24.,
+    body: r#"<path d="M4 4h16v16H4zM10 4v16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>"#,
+};
+static SEND: Icon = Icon {
+    name: "send",
+    view: 24.,
+    body: r#"<path d="M12 20V4m-7 7 7-7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static BRANCH: Icon = Icon {
+    name: "branch",
+    view: 24.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/><path d="M6 7.4v9.2M18 7.4c0 7-10 2-12 9"/></g>"#,
+};
+static MENU: Icon = Icon {
+    name: "actions",
+    view: 24.,
+    body: r#"<g fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>"#,
+};
+static SETTINGS: Icon = Icon {
+    name: "settings",
+    view: 24.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="9" cy="8" r="2.4"/><circle cx="15" cy="16" r="2.4"/><path d="M3 8h3.5m5 0H21M3 16h9.5m5 0H21"/></g>"#,
+};
+static PEN: Icon = Icon {
+    name: "pen",
+    view: 24.,
+    body: r#"<path d="M12 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M9 15l1-4 9-9 3 3-9 9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>"#,
+};
+
+#[derive(Clone, Copy)]
+struct Theme {
+    dark: bool,
+    bg: Color,
+    side: Color,
+    surface: Color,
+    hover: Color,
+    line: Color,
+    ink: Color,
+    muted: Color,
+    accent: Color,
+    accent_ink: Color,
+    tint: Color,
+    ok: Color,
+    warning: Color,
+    error: Color,
+}
+
+impl Theme {
+    fn new(dark: bool) -> Self {
+        let c = |light, night| Color::srgb(if dark { night } else { light });
+        Self {
+            dark,
+            bg: c(0xffffff, 0x18191c),
+            side: c(0xf6f7f9, 0x131417),
+            surface: c(0xffffff, 0x202226),
+            hover: c(0xebeef3, 0x292c32),
+            line: c(0xe3e6eb, 0x34373d),
+            ink: c(0x1d222b, 0xf2f3f6),
+            muted: c(0x656e7d, 0xa3a8b3),
+            accent: c(0x345cde, 0x83a2ff),
+            accent_ink: c(0xffffff, 0x121726),
+            tint: c(0xe6ecfe, 0x233250),
+            ok: c(0x12805c, 0x59ce9f),
+            warning: c(0x995611, 0xffba71),
+            error: c(0xc03737, 0xff8787),
+        }
+    }
+    fn button(self, key: impl rune::IntoMemoKey, title: impl Into<String>) -> El {
+        let title = title.into();
+        row()
+            .key(key)
+            .role("button")
+            .label(title.clone())
+            .focusable(true)
+            .h(30.)
+            .px(10.)
+            .gap(6.)
+            .center()
+            .radius(7.)
+            .hover_fill(self.hover)
+            .child(label(title, 13., 500., self.ink))
+    }
+    fn primary(self, key: impl rune::IntoMemoKey, title: impl Into<String>) -> El {
+        let title = title.into();
+        row()
+            .key(key)
+            .role("button")
+            .label(title.clone())
+            .focusable(true)
+            .h(32.)
+            .px(13.)
+            .center()
+            .radius(8.)
+            .fill(self.accent)
+            .hover_fill(self.accent.alpha(0.86))
+            .child(label(title, 13., 600., self.accent_ink))
+    }
+    fn tool(self, key: impl rune::IntoMemoKey, title: &str, glyph: &'static Icon) -> El {
+        el().key(key)
+            .role("button")
+            .label(title)
+            .help(title)
+            .focusable(true)
+            .size(29., 29.)
+            .radius(7.)
+            .center()
+            .hover_fill(self.hover)
+            .child(icon(glyph, 17.).color(self.muted))
+    }
+    fn chip(
+        self,
+        key: impl rune::IntoMemoKey,
+        title: impl Into<String>,
+        glyph: &'static Icon,
+    ) -> El {
+        let title = title.into();
+        row()
+            .key(key)
+            .role("button")
+            .label(title.clone())
+            .focusable(true)
+            .h(29.)
+            .px(7.)
+            .gap(5.)
+            .center_y()
+            .radius(7.)
+            .hover_fill(self.hover)
+            .child(icon(glyph, 15.).color(self.muted))
+            .child(label(title, 12.5, 500., self.muted).truncate().shrink())
+    }
+    fn separator(self) -> El {
+        el().w_full().h(1.).fill(self.line)
+    }
+}
+
+fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
+    text(value.into())
+        .font(TextStyle::new(size, weight).lh(size * 1.42))
+        .color(color)
+}
+
+fn dot(c: Color) -> El {
+    el().size(7., 7.).radius(4.).fill(c)
+}
+fn scroll(key: &'static str) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .grow(1.)
+        .shrink()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+}
+
+fn header(s: &State, t: Theme) -> El {
+    let title = s
+        .thread()
+        .map_or("New thread", |thread| thread.title.as_str());
+    let mut bar = row()
+        .key("header")
+        .role("toolbar")
+        .label("Thread actions")
+        .w_full()
+        .h(53.)
+        .px(14.)
+        .gap(9.)
+        .center_y()
+        .child(
+            t.tool("sidebar", "Toggle sidebar", &SIDE)
+                .on_press(|s: &mut State| s.sidebar = !s.sidebar),
+        )
+        .child(
+            label(
+                s.project().map_or("Armada", |p| p.title.as_str()),
+                13.,
+                500.,
+                t.muted,
+            )
+            .max_w(224.)
+            .truncate(),
+        )
+        .child(icon(&ic::CHEVRON_RIGHT, 12.).color(t.muted))
+        .child(
+            label(title, 13.5, 600., t.ink)
+                .truncate()
+                .grow(1.)
+                .shrink()
+                .window_drag(),
+        );
+    if s.target.thread.is_some() {
+        bar = bar.child(
+            t.tool("actions", "Thread actions", &MENU)
+                .on_press(|s: &mut State| s.toggle(Panel::Actions)),
+        );
+    }
+    bar.child(
+        t.tool("new", "New thread", &PEN)
+            .on_press(|s: &mut State, tx: &mut Tx| s.new_thread(s.target.project.clone(), tx)),
+    )
+}
+
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let t = Theme::new(s.theme.unwrap_or_else(|| cx.system_dark()));
+    let (width, height) = cx.window_size();
+    let mut root = row().w_full().h_full().fill(t.bg);
+    let side = if s.sidebar {
+        if width < 960. { 230. } else { 274. }
+    } else {
+        0.
+    };
+    if s.sidebar {
+        root = root
+            .child(sidebar::view(s, t, side))
+            .child(el().h_full().w(1.).fill(t.line));
+    }
+    let available = width - side;
+    let pad = ((available - 810.) / 2.).max(if available > 640. { 28. } else { 14. });
+    let mut body = col()
+        .key("workspace-main")
+        .w(0.)
+        .min_w(0.)
+        .grow(1.)
+        .h_full()
+        .child(header(s, t))
+        .child(t.separator())
+        .child(messages::view(s, t, pad));
+    if let Some(error) = &s.error {
+        body = body.child(
+            row()
+                .key("error")
+                .w_full()
+                .px(pad)
+                .center_y()
+                .gap(10.)
+                .child(icon(&ic::WARNING, 16.).color(t.error))
+                .child(
+                    label(error, 13., 500., t.error)
+                        .grow(1.)
+                        .shrink()
+                        .wrap()
+                        .max_lines(4),
+                )
+                .child(
+                    t.tool("close-error", "Dismiss error", &ic::CLOSE)
+                        .on_press(|s: &mut State| s.error = None),
+                ),
+        );
+    }
+    body = body
+        .child(requests::view(s, t, pad, height).key("requests"))
+        .child(composer::view(s, t, pad, available).key("compose"));
+    root = root.child(body);
+    if s.panel != Panel::Closed {
+        root = root.child(panels::view(s, t, width, height).key("overlay"));
+    }
+    root
+}

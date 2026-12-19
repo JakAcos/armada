@@ -1,0 +1,357 @@
+use super::*;
+use crate::protocol::Item;
+use rune_kit::{Markdown, MarkdownStyle};
+
+fn empty(s: &State, t: Theme) -> El {
+    let mut page = col().grow(1.).shrink().w_full().center().gap(14.);
+    if !s.live {
+        return page
+            .key("connecting")
+            .child(icon(&LOGO, 36.).color(t.accent))
+            .child(label(
+                if s.connection == "offline" {
+                    "Server offline"
+                } else {
+                    "Connecting to your workspace"
+                },
+                16.,
+                540.,
+                t.ink,
+            ));
+    }
+    let Some(project) = s.project() else {
+        return page
+            .key("choose-project")
+            .child(icon(&LOGO, 40.).color(t.accent))
+            .child(label("Open your first project", 24., 600., t.ink))
+            .child(
+                t.primary("open-project", "Choose folder")
+                    .on_press(State::pick_project),
+            );
+    };
+    if s.details.loading {
+        return page
+            .key("loading")
+            .child(label("Loading conversation", 14., 500., t.muted));
+    }
+    page = page
+        .child(icon(&LOGO, 39.).color(t.accent))
+        .child(label("What would you like to build?", 26., 610., t.ink))
+        .child(
+            row()
+                .center()
+                .gap(6.)
+                .child(icon(&ic::FOLDER, 15.).color(t.muted))
+                .child(label(&project.title, 13., 480., t.muted)),
+        );
+    let mut quick = row().center().pt(8.).gap(7.);
+    for (key, name, prompt) in [
+        (
+            "explore",
+            "Explore code",
+            "Walk me through this project and its main entry points.",
+        ),
+        (
+            "review",
+            "Review changes",
+            "Review the current diff for bugs and missing tests.",
+        ),
+        (
+            "test",
+            "Run tests",
+            "Find and run the tests for my changes. Explain any failures.",
+        ),
+    ] {
+        quick = quick.child(t.button(key, name).border(1., t.line).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                s.draft.input.insert(prompt);
+                tx.focus("composer", false);
+            },
+        ));
+    }
+    page.key("welcome").child(quick)
+}
+
+fn message(s: &State, item: &Item, t: Theme) -> El {
+    let id = item.id.clone();
+    let mut block = col().key(format!("item-{id}")).w_full().gap(7.);
+    match item.kind.as_str() {
+        "user_message" => {
+            let mut bubble = col()
+                .w_full()
+                .gap(5.)
+                .padding(14.)
+                .fill(t.side)
+                .radius(12.)
+                .child(
+                    label(&item.text, 14.5, 450., t.ink)
+                        .w_full()
+                        .wrap()
+                        .selectable(true),
+                );
+            for name in &item.attachments {
+                bubble = bubble.child(label(name, 12., 500., t.accent));
+            }
+            block = block.pt(8.).pb(2.).child(bubble);
+        }
+        "assistant_message" | "proposed_plan" => {
+            if item.kind == "proposed_plan" {
+                block = block.child(label("Proposed plan", 15., 620., t.ink));
+            }
+            let rendered = Markdown::new(&item.text)
+                .key(format!("content-{id}"))
+                .selectable(true)
+                .wrap_anywhere(true)
+                .on_link_tx(|s: &mut State, url, tx| {
+                    if (url.starts_with("https://") || url.starts_with("http://"))
+                        && tx.open_url(url).is_ok()
+                    {
+                        return;
+                    }
+                    s.error = Some("Could not open this link.".into());
+                })
+                .render(&MarkdownStyle::neutral(t.dark));
+            let copy = id.clone();
+            let mut tools = row().center_y().gap(4.).child(
+                t.tool(format!("copy-{id}"), "Copy message", &ic::COPY)
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        if let Some(item) = s.details.items.iter().find(|i| i.id == copy) {
+                            tx.copy(item.text.clone());
+                        }
+                    }),
+            );
+            if let Some(run_id) = &item.run_id {
+                let run_id = run_id.clone();
+                tools = tools.child(t.chip(format!("fork-{id}"), "Fork", &BRANCH).on_press(
+                    move |s: &mut State| {
+                        s.command(
+                            json!({"action":"fork","threadId":s.target.thread,"runId":run_id}),
+                        );
+                    },
+                ));
+            }
+            block = block.pt(5.).child(rendered).child(tools);
+        }
+        "todo_list" => {
+            block = block.padding(12.).radius(10.).border(1., t.line);
+            if !item.text.is_empty() {
+                block = block.child(label(&item.text, 13., 500., t.ink).w_full().wrap());
+            }
+            for step in &item.steps {
+                let done = step.status == "completed";
+                block = block.child(
+                    row()
+                        .center_y()
+                        .gap(8.)
+                        .child(if done {
+                            icon(&ic::CIRCLE_CHECK, 14.).color(t.ok)
+                        } else {
+                            el().size(14., 14.).radius(7.).border(
+                                1.5,
+                                if step.status == "running" {
+                                    t.accent
+                                } else {
+                                    t.line
+                                },
+                            )
+                        })
+                        .child(
+                            label(&step.text, 13., 450., if done { t.muted } else { t.ink })
+                                .grow(1.)
+                                .shrink()
+                                .wrap(),
+                        ),
+                );
+            }
+        }
+        "error" | "system_notice" => {
+            block = block.child(
+                label(
+                    &item.text,
+                    13.,
+                    450.,
+                    if item.kind == "error" {
+                        t.error
+                    } else {
+                        t.muted
+                    },
+                )
+                .w_full()
+                .wrap()
+                .selectable(true),
+            );
+        }
+        kind => {
+            let title = match kind {
+                "command_execution" => "Command",
+                "reasoning" => "Reasoning",
+                "file_change" => "Edit",
+                "approval_request" => "Approval",
+                "user_input_request" => "Question",
+                "file_search" => "Search",
+                "web_search" => "Web",
+                "checkpoint" => "Checkpoint",
+                "subagent" => "Subagent",
+                "dynamic_tool" => "Tool",
+                "notification" => "Update",
+                "run_interrupt_request" | "run_interrupt_result" => "Stop",
+                _ => "Activity",
+            };
+            let expanded = s.details.expanded.contains(&item.id);
+            let toggle = id.clone();
+            let tint = if item.status == "failed" || item.exit_code.is_some_and(|c| c != 0) {
+                t.error
+            } else if item.status == "running" {
+                t.accent
+            } else {
+                t.muted
+            };
+            let mut summary = row()
+                .key(format!("toggle-{id}"))
+                .role("button")
+                .label(format!("{title} details"))
+                .focusable(true)
+                .center_y()
+                .w_full()
+                .gap(7.)
+                .px(5.)
+                .h(26.)
+                .radius(6.)
+                .hover_fill(t.hover)
+                .child(
+                    icon(
+                        if expanded {
+                            &ic::CHEVRON_DOWN
+                        } else {
+                            &ic::CHEVRON_RIGHT
+                        },
+                        13.,
+                    )
+                    .color(tint),
+                )
+                .child(label(title, 12.5, 580., tint))
+                .child(
+                    label(
+                        item.text.lines().next().unwrap_or_default(),
+                        12.5,
+                        430.,
+                        t.muted,
+                    )
+                    .grow(1.)
+                    .shrink()
+                    .truncate(),
+                )
+                .on_press(move |s: &mut State| {
+                    if !s.details.expanded.remove(&toggle) {
+                        s.details.expanded.insert(toggle.clone());
+                    }
+                });
+            if let Some(n) = item.additions {
+                summary = summary.child(label(format!("+{n}"), 12., 550., t.ok));
+            }
+            if let Some(n) = item.deletions {
+                summary = summary.child(label(format!("-{n}"), 12., 550., t.error));
+            }
+            block = block.child(summary);
+            if expanded {
+                let mut info = col().w_full().gap(7.).padding(12.).radius(9.).fill(t.side);
+                for value in [Some(&item.text), item.detail.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    info = info.child(
+                        text(value.clone())
+                            .font(TextStyle::new(12.5, 420.).lh(19.).mono())
+                            .color(t.ink)
+                            .w_full()
+                            .wrap()
+                            .selectable(true),
+                    );
+                }
+                if let Some(thread) = &item.child_thread_id {
+                    let thread = thread.clone();
+                    info = info.child(t.button(format!("child-{id}"), "Open subagent").on_press(
+                        move |s: &mut State, tx: &mut Tx| s.select_thread(thread.clone(), tx),
+                    ));
+                }
+                block = block.child(info);
+            }
+        }
+    }
+    block
+}
+
+pub(super) fn view(s: &State, t: Theme, pad: f32) -> El {
+    if s.details.items.is_empty() && !s.details.has_more {
+        return empty(s, t);
+    }
+    let mut list = col().w_full().px(pad).py(18.).gap(9.);
+    if s.details.has_more {
+        list = list.child(
+            t.button(
+                "older",
+                if s.details.loading {
+                    "Loading history"
+                } else {
+                    "Load earlier messages"
+                },
+            )
+            .disabled(s.details.loading)
+            .on_press(|s: &mut State| s.thread_action("history")),
+        );
+    }
+    for item in &s.details.items {
+        list = list.child(message(s, item, t));
+    }
+    if let Some(thread) = s.thread() {
+        if let Some(error) = &thread.error {
+            list = list.child(
+                label(error, 13., 450., t.error)
+                    .key("run-error")
+                    .wrap()
+                    .w_full(),
+            );
+        }
+        if s.busy() {
+            list = list.child(
+                row()
+                    .key("run-state")
+                    .gap(8.)
+                    .h(26.)
+                    .center_y()
+                    .child(dot(t.ok))
+                    .child(label(&thread.status, 13., 470., t.muted)),
+            );
+        }
+    }
+    for (i, queued) in s.details.queue.iter().enumerate() {
+        let id = queued.id.clone();
+        list = list.child(
+            row()
+                .key(format!("queued-{id}"))
+                .w_full()
+                .center_y()
+                .child(label(
+                    format!("Queued message {}", i + 1),
+                    13.,
+                    500.,
+                    t.muted,
+                ))
+                .child(spacer())
+                .child(t.button(format!("cancel-{id}"), "Cancel").on_press(
+                    move |s: &mut State| {
+                        s.command(
+                            json!({"action":"cancelQueued","threadId":s.target.thread,"runId":id}),
+                        );
+                    },
+                )),
+        );
+    }
+    col()
+        .key("conversation")
+        .grow(1.)
+        .shrink()
+        .w_full()
+        .scroll(ScrollSpec { stick_bottom: true })
+        .child(list.key("timeline"))
+}
