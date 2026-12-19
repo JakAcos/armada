@@ -7,6 +7,7 @@ import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { linkedEnvironmentNames } from "@t3tools/client-runtime/link-request";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { presentThreadShell, scopeProject } from "@t3tools/client-runtime/state/models";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { hiddenThreadKeys } from "@t3tools/client-runtime/state/threads";
 import {
   resolveEnvironmentMachineKind,
@@ -91,10 +92,13 @@ export const choices = Effect.fn("Armada.referenceChoices.choices")(function* (
   const machines = matchComposerEnvironmentItems({ ...common, environments });
   const snapshot = (host: EnvironmentId) =>
     Option.getOrNull(registry.get(shells.stateValueAtom(host)).snapshot);
+  const scratch = registry.get(server.configValueAtom(environmentId))?.scratchWorkspaceRoot;
   const projects = matchComposerProjectItems({
     ...common,
     projects:
-      snapshot(environmentId)?.projects.map((row) => scopeProject(environmentId, row)) ?? [],
+      snapshot(environmentId)
+        ?.projects.filter((row) => !isScratchProject(row, scratch))
+        .map((row) => scopeProject(environmentId, row)) ?? [],
   });
   const sources = [environmentId, ...linkedEnvironments.keys()].flatMap((host) => {
     if (host !== environmentId && !entries.get(host)?.enabled) return [];
