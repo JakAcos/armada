@@ -10,7 +10,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  canPromoteQueuedRun,
+  queuedRunMoves,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -318,11 +321,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
-          canPromoteToSteer:
-            !workspaceMissing &&
-            (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
+          canPromoteToSteer: !workspaceMissing && canPromoteQueuedRun(workflow, queuedRuns[index]!),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,

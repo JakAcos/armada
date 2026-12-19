@@ -3,6 +3,7 @@ import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts"
 
 import {
   canForkProjectedAssistantItem,
+  canPromoteQueuedRun,
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
   queuedRunMoves,
@@ -210,6 +211,7 @@ describe("thread workflows", () => {
     expect(
       state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
     ).toEqual([["queued", blocked]]);
+    expect(canPromoteQueuedRun(state, state.queuedRuns[0]!)).toBe(!blocked);
   });
 
   it("marks queued runs that must start their own turn", () => {
@@ -236,6 +238,14 @@ describe("thread workflows", () => {
       ["fresh", true],
       ["result", true],
     ]);
+    for (const promoteSkipsCompaction of [false, true]) {
+      const active = { canPromoteToSteer: true, promoteSkipsCompaction };
+      expect(state.queuedRuns.map((run) => canPromoteQueuedRun(active, run))).toEqual([
+        true,
+        promoteSkipsCompaction,
+        promoteSkipsCompaction,
+      ]);
+    }
   });
 
   it.each(["completed"])(

@@ -253,6 +253,20 @@ export function deriveThreadQueueWorkflowState(
   };
 }
 
+export function canPromoteQueuedRun(
+  workflow:
+    | Pick<ThreadQueueWorkflowState, "canPromoteToSteer" | "promoteSkipsCompaction">
+    | null
+    | undefined,
+  run: Pick<QueuedThreadRun, "startsOwnTurn" | "stopBlocksPromotion">,
+) {
+  return (
+    workflow?.canPromoteToSteer === true &&
+    !run.stopBlocksPromotion &&
+    (!run.startsOwnTurn || workflow.promoteSkipsCompaction)
+  );
+}
+
 /** A move inserts before the destination's successor. Null appends, undefined disables. */
 export function queuedRunMoves(
   queued: ReadonlyArray<{ readonly run: Pick<Run, "id"> }>,
