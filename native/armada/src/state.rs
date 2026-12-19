@@ -33,6 +33,7 @@ pub enum Panel {
     Private,
     Project,
     Projects,
+    Capture,
     Rename,
     RenameProject,
     Workspace,
@@ -220,6 +221,7 @@ pub struct State {
     pub connection: String,
     pub connections: crate::connections::Connections,
     pub browser: crate::browser::Browser,
+    pub capture: crate::capture::Capture,
     pub projects_form: crate::projects::Form,
     pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
@@ -287,6 +289,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             peers: Default::default(),
+            capture: Default::default(),
             projects_form: Default::default(),
             moves: Default::default(),
             network: Default::default(),
@@ -456,6 +459,7 @@ impl State {
                     | Panel::Peers
                     | Panel::Move
                     | Panel::Projects
+                    | Panel::Capture
                     | Panel::Network
                     | Panel::Cli
                     | Panel::Editors
@@ -523,6 +527,9 @@ impl State {
         }
         if self.panel == Panel::Network {
             self.close_network();
+        }
+        if self.panel == Panel::Capture {
+            self.capture.reset();
         }
         if self.panel == Panel::Projects {
             self.projects_form = Default::default();
@@ -1119,6 +1126,7 @@ impl State {
                 self.peers = Default::default();
                 self.moves = Default::default();
                 self.projects_form = Default::default();
+                self.capture.reset();
                 self.devices = Default::default();
                 if matches!(
                     self.panel,
@@ -1126,6 +1134,7 @@ impl State {
                         | Panel::Peers
                         | Panel::Move
                         | Panel::Projects
+                        | Panel::Capture
                         | Panel::Network
                         | Panel::Cli
                         | Panel::Editors

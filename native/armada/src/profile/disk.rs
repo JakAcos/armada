@@ -192,11 +192,13 @@ mod tests {
         let note = Uuid::new_v4();
         fs::write(source.path().join(note.to_string()), b"draft notes").unwrap();
         files.push(SavedFile::Managed {
+            capture: None,
             name: "Pasted image.png".into(),
             id,
             source: Some(source.clone()),
         });
         files.push(SavedFile::Managed {
+            capture: None,
             name: "../notes.md".into(),
             id: note,
             source: Some(source),
@@ -249,6 +251,7 @@ mod tests {
         let previous = fs::read(&file).unwrap();
         let temp = tempfile::tempdir().unwrap();
         snapshot.drafts[0].attachments.push(SavedFile::Managed {
+            capture: None,
             name: "Pasted image.png".into(),
             id: Uuid::new_v4(),
             source: Some(Arc::new(temp)),

@@ -26,6 +26,17 @@ tempfile = { version = "3", default-features = false }
 uuid = { version = "1", default-features = false, features = ["v4", "serde"] }
 qrcodegen = "1.8"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "ee8292efbc2fae95cba793cdda7db67c8221f25f", default-features = false }
+rune-transfer = { git = "https://github.com/anomalyco/rune", rev = "ee8292efbc2fae95cba793cdda7db67c8221f25f", default-features = false }
+rune-image = { git = "https://github.com/anomalyco/rune", rev = "ee8292efbc2fae95cba793cdda7db67c8221f25f", default-features = false, features = [
+  "png",
+] }
+x11rb = { version = "0.13", default-features = false, features = ["composite"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+xcap = { version = "0.10.2", default-features = false }
+
 [profile.dev]
 debug = 0
 

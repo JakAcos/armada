@@ -3,6 +3,7 @@
 mod alerts;
 mod attachments;
 mod browser;
+mod capture;
 mod catalog;
 mod checkpoints;
 mod cli;
@@ -77,6 +78,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             | Panel::Peers
             | Panel::Move
             | Panel::Projects
+            | Panel::Capture
     ) {
         if s.export.pending.is_some()
             || s.peers.pending.is_some()
@@ -170,6 +172,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if key.mods.shift && key.is_command('b') && s.thread().is_some() {
         s.toggle_browser(tx);
+    } else if key.mods.alt && !key.mods.shift && key.is_command('u') {
+        s.show_capture();
     } else if key.mods.alt && key.is_command('n') {
         s.new_project(tx);
     } else if key.mods.alt && key.is_command('o') {
@@ -359,7 +363,10 @@ fn main() {
             if s.transport.is_none() {
                 s.alerts.register(session.clone(), false);
                 match Transport::start(session, s.target.environment.clone()) {
-                    Ok(transport) => s.transport = Some(transport),
+                    Ok(transport) => {
+                        s.transport = Some(transport);
+                        s.restore_capture();
+                    }
                     Err(error) => {
                         s.connection = "offline".into();
                         s.error = Some(format!("Could not start Node. {error}"))

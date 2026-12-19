@@ -1,5 +1,11 @@
 use super::*;
 
+static CAMERA: Icon = Icon {
+    name: "camera",
+    view: 24.,
+    body: r#"<g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round"><path d="M3.5 6.5h4l2-3h5l2 3h4a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 19V8a1.5 1.5 0 0 1 1.5-1.5Z"/><circle cx="12" cy="13" r="4"/></g>"#,
+};
+
 static ATTACH: Icon = Icon {
     name: "attach",
     view: 24.,
@@ -115,6 +121,12 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
             t.tool("attach-files", "Attach files", &ATTACH)
                 .on_press(State::pick_attachments),
         )
+        .child(if s.can_capture() {
+            t.tool("capture-window", "Capture a window", &CAMERA)
+                .on_press(State::show_capture)
+        } else {
+            el()
+        })
         .child(
             t.chip(
                 "models",

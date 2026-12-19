@@ -235,6 +235,7 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
     list = list
         .child(line(t, "settings-providers", "Providers", false).on_press(State::show_providers))
         .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
+        .child(line(t, "capture-settings", "Window capture", false).on_press(State::show_capture))
         .child(line(t, "open-links", "Open link", false).on_press(State::open_link_panel))
         .child(line(t, "settings-devices", "Device access", false).on_press(State::show_devices));
     if s.workspace.peer_support {
@@ -567,6 +568,11 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
     if here && s.thread().is_some() && "find in conversation".contains(&query) {
         list = list.child(
             line(t, "palette-find", "Find in conversation", false).on_press(State::show_find),
+        );
+    }
+    if "capture window screenshot snapshot global shortcut".contains(&query) {
+        list = list.child(
+            line(t, "palette-capture", "Window capture", false).on_press(State::show_capture),
         );
     }
     if s.can_attach() && "attach files".contains(&query) {
@@ -966,6 +972,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Editors => ("Open in", None),
         Panel::OpenLink => ("Open link", None),
         Panel::Incoming => ("Review link", None),
+        Panel::Capture => ("Window capture", None),
         Panel::Projects => (s.projects_form.page.title(), None),
         Panel::Move => (super::moves::title(s), None),
         Panel::Peers => (super::peers::title(s), None),
@@ -1002,6 +1009,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             538f32
         } else if panel == Panel::Providers {
             632f32
+        } else if panel == Panel::Capture && s.capture.preview.is_some() {
+            680f32
         } else if panel == Panel::Attachment {
             760f32
         } else {
@@ -1029,6 +1038,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::SshLogin
             | Panel::Connections
             | Panel::Devices
+            | Panel::Capture
             | Panel::Projects
             | Panel::Move
             | Panel::Peers
@@ -1080,6 +1090,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::OpenLink => super::links::enter(s, t, list),
         Panel::Incoming => super::links::view(s, t, list),
         Panel::SavePlan => super::plans::save(s, t, list),
+        Panel::Capture => super::capture::view(s, t, list, height),
         Panel::Projects => super::projects::view(s, t, list),
         Panel::Move => super::moves::view(s, t, list),
         Panel::Peers => super::peers::view(s, t, list),

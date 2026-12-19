@@ -10,10 +10,12 @@ import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  SnapShotSource,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -26,6 +28,13 @@ import type { Clients } from "./clients.ts";
 export const Source = Schema.Struct({
   path: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  capture: Schema.optionalKey(
+    Schema.Struct({
+      appName: SnapShotSource.fields.appName,
+      windowTitle: SnapShotSource.fields.windowTitle,
+      capturedAt: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8640000000000000 })),
+    }),
+  ),
 });
 
 class AttachmentError extends Schema.TaggedError<AttachmentError>()("AttachmentError", {
@@ -50,7 +59,9 @@ export function describeFile(
   return { type: "file", mimeType, sizeBytes, name };
 }
 
-const inspect = Effect.fn("Armada.attachments.inspect")(function* (source: typeof Source.Type) {
+export const inspect = Effect.fn("Armada.attachments.inspect")(function* (
+  source: typeof Source.Type,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   if (!path.isAbsolute(source.path)) return yield* failure("Choose a local file to attach.");
@@ -73,7 +84,19 @@ const inspect = Effect.fn("Armada.attachments.inspect")(function* (source: typeo
   if (upload.type === "image" && size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
     return yield* failure(source.name + " exceeds the image upload limit.");
   }
-  return { path: source.path, upload };
+  const capture = upload.type === "image" ? source.capture : undefined;
+  return {
+    path: source.path,
+    upload,
+    source: capture
+      ? {
+          kind: "snap-shot" as const,
+          appName: capture.appName,
+          windowTitle: capture.windowTitle,
+          capturedAt: DateTime.formatIso(DateTime.makeUnsafe(capture.capturedAt)),
+        }
+      : undefined,
+  };
 }, Effect.scoped);
 
 const transfer = Effect.fn("Armada.attachments.transfer")(function* (
@@ -105,7 +128,7 @@ export const upload = Effect.fn("Armada.attachments.upload")(function* (
   const discard = (attachmentId: string) =>
     remove.run(registry, { environmentId, input: { attachmentId } }).pipe(Effect.ignore);
   const result: ChatAttachment[] = [];
-  for (const { path, upload } of files) {
+  for (const { path, upload, source } of files) {
     const origin = yield* httpBaseUrl;
     const slot = yield* runAttachmentUploadCycle({
       registry,
@@ -126,7 +149,12 @@ export const upload = Effect.fn("Armada.attachments.upload")(function* (
       Exit.isFailure(exit) ? discard(slot.attachmentId) : Effect.void,
     );
     result.push(
-      yield* decodeAttachment({ ...upload, type: upload.type ?? "image", id: slot.attachmentId }),
+      yield* decodeAttachment({
+        ...upload,
+        ...(source ? { source } : {}),
+        type: upload.type ?? "image",
+        id: slot.attachmentId,
+      }),
     );
   }
   return result;
