@@ -1,7 +1,7 @@
 use super::*;
 use rune_kit::{
     Kit,
-    diff::{DiffMode, DiffState, DiffView, Side},
+    diff::{DiffMode, DiffState, DiffView},
 };
 
 fn current(s: &State) -> &DiffState {
@@ -26,7 +26,7 @@ pub(super) fn controls(s: &State, t: Theme) -> El {
     } else {
         s.review.whitespace
     };
-    row()
+    let mut controls = row()
         .key("diff-options")
         .w_full()
         .h(39.)
@@ -64,7 +64,17 @@ pub(super) fn controls(s: &State, t: Theme) -> El {
                         s.show_patch(index);
                     }
                 }),
-        )
+        );
+    if let Some(range) = current(s).selection()
+        && s.can_attach()
+    {
+        controls = controls.child(
+            t.tool("comment-diff", "Comment on selection", &ic::PLUS)
+                .disabled(s.sending() || s.references.busy())
+                .on_press(move |s: &mut State, tx: &mut Tx| s.comment_diff(range, tx)),
+        );
+    }
+    controls
 }
 pub(super) fn patch(s: &State, t: Theme) -> El {
     let mut view =
@@ -73,61 +83,8 @@ pub(super) fn patch(s: &State, t: Theme) -> El {
         } else {
             "review-patch"
         });
-    if !s.thread().is_some_and(|thread| thread.archived) {
-        view = view.on_comment(|s: &mut State, lines, tx| {
-            let path = if s.tools.active == Some(Tool::Checkpoints) {
-                let Some(item) = s.checkpoints.diff.files().get(lines.file) else {
-                    return;
-                };
-                let relative = if lines.start.side == Side::Old {
-                    item.old_path.as_deref().unwrap_or(item.path())
-                } else {
-                    item.path()
-                };
-                let root = s
-                    .checkpoints
-                    .section()
-                    .map_or("", |section| section.relative_path.trim_end_matches('/'));
-                if root.is_empty() || root == "." {
-                    relative.to_owned()
-                } else {
-                    format!("{root}/{relative}")
-                }
-            } else {
-                let Some(change) = s.review.selected() else {
-                    return;
-                };
-                if lines.start.side == Side::Old {
-                    change.previous_path.as_ref().unwrap_or(&change.path)
-                } else {
-                    &change.path
-                }
-                .clone()
-            };
-            let start = lines.start.line.min(lines.end.line);
-            let end = lines.start.line.max(lines.end.line);
-            let range = if end == start {
-                start.to_string()
-            } else {
-                format!("{start}-{end}")
-            };
-            let side = if lines.start.side == Side::Old {
-                " (before)"
-            } else {
-                ""
-            };
-            let reference = format!("{}:{range}{side} ", path);
-            let input = &mut s.draft.input;
-            input.set_caret(input.text.len());
-            if !input.text.is_empty() {
-                input.insert("\n");
-            }
-            input.insert(&reference);
-            if s.tools.maximized || s.tools.covers_chat {
-                s.hide_tools(tx);
-            }
-            tx.focus("composer", false);
-        });
+    if s.can_attach() {
+        view = view.on_comment(State::comment_diff);
     }
     view.build(s, &Kit::neutral(t.dark))
         .grow(1.)

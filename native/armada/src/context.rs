@@ -56,6 +56,31 @@ impl References {
 }
 
 impl Draft {
+    pub fn change_reference(&mut self, old: &Record, update: Option<(Arc<Record>, &str)>) {
+        let ranges = self
+            .input
+            .pills()
+            .filter_map(|(range, id)| (id == old.context_id).then_some(range))
+            .collect::<Vec<_>>();
+        self.input.undo_group(|input| {
+            for range in ranges.into_iter().rev() {
+                if let Some((record, label)) = &update {
+                    input.replace_with_pill(range, record.context_id.clone(), label);
+                    if input.text[input.focus..].starts_with(' ') {
+                        input.set_caret(input.focus + 1);
+                    }
+                } else {
+                    let end = range.end + usize::from(input.text[range.end..].starts_with(' '));
+                    input.set_selection(range.start, end);
+                    input.paste("");
+                }
+            }
+        });
+        if let Some((record, _)) = update {
+            self.records.insert(record.context_id.clone(), record);
+        }
+    }
+
     pub fn spans(&self) -> Vec<Span> {
         self.input
             .pills()
@@ -119,6 +144,8 @@ impl Draft {
             input.insert_pill(id.clone(), label);
             if suffix {
                 input.insert(" ");
+            } else if input.text[input.focus..].starts_with(' ') {
+                input.set_caret(input.focus + 1);
             }
         });
         self.records.entry(id).or_insert(record);
@@ -126,6 +153,32 @@ impl Draft {
 }
 
 impl State {
+    pub fn draft_reference(&self) -> Option<&Arc<Record>> {
+        let preview = self.references.preview.as_ref()?;
+        self.draft
+            .records
+            .get(&preview.context_id)
+            .filter(|record| {
+                Arc::ptr_eq(preview, record)
+                    && self.can_attach()
+                    && !self.sending()
+                    && self
+                        .draft
+                        .input
+                        .pills()
+                        .any(|(_, id)| id == preview.context_id)
+            })
+    }
+
+    pub fn remove_reference(&mut self, tx: &mut Tx) {
+        let Some(record) = self.draft_reference().cloned() else {
+            return;
+        };
+        self.draft.change_reference(&record, None);
+        self.close_panel();
+        self.reveal_prompt(tx);
+    }
+
     pub fn request_reference(&mut self, request: Value) {
         if self.references.busy() || !self.can_attach() || self.sending() {
             return;
@@ -140,7 +193,7 @@ impl State {
             return;
         };
         if !self.can_attach()
-            || self.panel != Panel::Closed
+            || !matches!(self.panel, Panel::Closed | Panel::Comment)
             || origin != Position::from(&self.draft.input)
         {
             self.error = Some("The draft changed. Attach the reference again.".into());
@@ -148,10 +201,21 @@ impl State {
         }
         if let (Some(record), Some(label)) = (reply.record, reply.label) {
             self.cancel_completions();
-            self.draft.insert_reference(record, &label);
+            if let Some(crate::annotations::Source::Editing(old)) =
+                self.comment.as_ref().map(|form| &form.source)
+            {
+                self.draft.change_reference(old, Some((record, &label)));
+            } else {
+                self.draft.insert_reference(record, &label);
+            }
+            if self.panel == Panel::Comment {
+                self.close_panel();
+            }
             self.error = None;
-            tx.focus("composer", false);
-            self.profile_changed();
+            self.reveal_prompt(tx);
+        } else if let Some(form) = self.comment.as_mut() {
+            form.error = reply.error;
+            tx.focus("review-note", false);
         } else {
             self.error = reply.error;
         }
@@ -193,6 +257,7 @@ mod tests {
             .set_selection("Find 🦊 ".len(), "Find 🦊 that".len());
         draft.insert_reference(record("build", "first"), "Build");
         assert_eq!(draft.input.text, "Find 🦊 Build error");
+        assert_eq!(draft.input.focus, "Find 🦊 Build ".len());
         assert_eq!(draft.context().unwrap().records.len(), 1);
         draft.input.undo();
         assert_eq!(draft.input.text, "Find 🦊 that error");
@@ -203,6 +268,27 @@ mod tests {
         draft.input.insert("Build");
         assert!(draft.context().is_none());
         draft.input.undo();
+        assert_eq!(draft.context().unwrap().records[0].data["text"], "first");
+    }
+
+    #[test]
+    fn revising_and_removing_a_draft_selection_are_independent_undo_steps() {
+        let mut draft = Draft::default();
+        let first = record("one", "first");
+        let second = record("two", "second");
+        draft.input.insert("Fix 🪲");
+        draft.insert_reference(first.clone(), "Old");
+        draft.input.insert("please");
+        draft.change_reference(&first, Some((second.clone(), "New text")));
+        assert_eq!(draft.input.text, "Fix 🪲 New text please");
+        assert_eq!(draft.context().unwrap().records[0].data["text"], "second");
+        draft.change_reference(&second, None);
+        assert_eq!(draft.input.text, "Fix 🪲 please");
+        assert!(draft.context().is_none());
+        draft.input.undo();
+        assert_eq!(draft.context().unwrap().records[0].data["text"], "second");
+        draft.input.undo();
+        assert_eq!(draft.input.text, "Fix 🪲 Old please");
         assert_eq!(draft.context().unwrap().records[0].data["text"], "first");
     }
 

@@ -37,6 +37,7 @@ pub enum Panel {
     Projects,
     Capture,
     Reference,
+    Comment,
     Rename,
     RenameProject,
     Workspace,
@@ -244,6 +245,7 @@ pub struct State {
     pub preferred_editor: Option<String>,
     pub private_input: crate::private_input::PrivateInput,
     pub references: crate::context::References,
+    pub comment: Option<crate::annotations::Comment>,
     pub provider_settings: crate::providers::Settings,
     pub live: bool,
     pub error: Option<String>,
@@ -318,6 +320,7 @@ impl Default for State {
             preferred_editor: None,
             private_input: Default::default(),
             references: Default::default(),
+            comment: None,
             provider_settings: Default::default(),
             live: false,
             error: None,
@@ -536,6 +539,10 @@ impl State {
             self.windows.cancel_close();
         }
         self.private_input = Default::default();
+        if self.panel == Panel::Comment {
+            self.cancel_reference();
+            self.comment = None;
+        }
         self.references.preview = None;
         self.library.organizer = Default::default();
         self.cancel_rewind();

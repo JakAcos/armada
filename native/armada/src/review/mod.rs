@@ -22,7 +22,7 @@ pub enum Page {
 }
 
 impl Page {
-    fn source(self) -> &'static str {
+    pub(crate) fn source(self) -> &'static str {
         match self {
             Self::Branch => "branch-range",
             Self::Commit => "commit",

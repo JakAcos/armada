@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod activation;
 mod alerts;
+mod annotations;
 mod attachments;
 mod browser;
 mod capture;
@@ -74,6 +75,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return s.private_input.saving();
     }
+    if s.panel == Panel::Comment && key.mods.primary() && key.key == Key::Enter {
+        s.submit_comment();
+        return true;
+    }
     if s.panel == Panel::Workflows {
         return s.workflow_keys(key, tx);
     }
@@ -100,6 +105,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         Panel::Incoming
             | Panel::OpenLink
             | Panel::SavePlan
+            | Panel::Comment
             | Panel::Peers
             | Panel::Move
             | Panel::Projects
@@ -239,6 +245,13 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.hide_tools(tx);
     } else if s.project().is_some() && !key.mods.shift && key.is_command('d') {
         s.toggle_review(tx);
+    } else if s.panel == Panel::Closed
+        && key.mods.shift
+        && key.is_command('i')
+        && s.tools.active == Some(Tool::Files)
+        && s.files.mode == Mode::Edit
+    {
+        s.comment_file(tx);
     } else if s.project().is_some() && key.is_command('p') {
         s.show_files(Mode::Find, tx);
     } else if s.project().is_some() && key.mods.shift && key.is_command('f') {

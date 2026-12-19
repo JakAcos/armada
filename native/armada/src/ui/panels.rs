@@ -567,6 +567,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
         Panel::Reference => ("Message context", None),
+        Panel::Comment => ("Review selection", None),
         Panel::Cli => ("Command line", None),
         Panel::Editors => ("Open in", None),
         Panel::OpenLink => ("Open link", None),
@@ -612,7 +613,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             632f32
         } else if panel == Panel::Capture && s.capture.preview.is_some() {
             680f32
-        } else if panel == Panel::Attachment {
+        } else if matches!(panel, Panel::Attachment | Panel::Comment) {
             760f32
         } else {
             480f32
@@ -646,6 +647,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Tasks
             | Panel::Network
             | Panel::Reference
+            | Panel::Comment
             | Panel::Cli
             | Panel::Editors
             | Panel::OpenLink
@@ -691,6 +693,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Providers => super::providers::view(s, t, list),
         Panel::Network => super::network::view(s, t, list),
         Panel::Reference => super::context::view(s, t, list),
+        Panel::Comment => super::annotations::view(s, t, list, height),
         Panel::Cli => super::cli::view(s, t, list),
         Panel::Editors => super::editors::view(s, t, list),
         Panel::OpenLink => super::links::enter(s, t, list),
