@@ -37,6 +37,7 @@ mod relations;
 mod reports;
 mod requests;
 mod review;
+mod server_update;
 mod sidebar;
 mod tasks;
 mod terminal;
@@ -584,6 +585,9 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
                     .on_press(State::retry_server),
             );
         }
+        body = body.child(notice);
+    }
+    if let Some(notice) = server_update::notice(s, t, pad) {
         body = body.child(notice);
     }
     if let Some(error) = s.error.as_ref().or(s.connections.failure.as_ref()) {

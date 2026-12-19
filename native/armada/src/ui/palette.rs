@@ -110,6 +110,21 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
             }),
         );
     }
+    if here && s.server_update_actionable() {
+        let failed = s
+            .selected_environment_id()
+            .is_some_and(|id| s.server_updates.failure(id).is_some());
+        add(
+            "palette-server-update",
+            if failed {
+                "Retry server update"
+            } else {
+                "Update server"
+            },
+            "upgrade version outdated t3 environment",
+            Run(|s, _| s.start_server_update()),
+        );
+    }
     add(
         "palette-sidebar",
         "Toggle sidebar",

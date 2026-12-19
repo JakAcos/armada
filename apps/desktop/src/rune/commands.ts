@@ -35,6 +35,7 @@ import * as Attachments from "./attachments.ts";
 import type { Clients } from "./clients.ts";
 import * as Forge from "./forge.ts";
 import * as Review from "./review.ts";
+import * as ServerUpdate from "./serverUpdate.ts";
 import * as Media from "./media.ts";
 import * as Files from "./files.ts";
 import * as FileLinks from "./fileLinks.ts";
@@ -151,6 +152,7 @@ const Command = Schema.Union([
   FileLinks.Command,
   Forge.Command,
   Review.Command,
+  ServerUpdate.Command,
   Catalog.Command,
   Queued.Command,
   Checkpoints.Command,

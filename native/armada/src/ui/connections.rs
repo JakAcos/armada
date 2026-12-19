@@ -70,6 +70,9 @@ fn listing(s: &State, t: Theme, mut list: El) -> El {
                 s.connections.page = Page::Manage(id.clone());
             })
             .child(status(s, host, t).grow(1.).shrink());
+        if let Some(badge) = super::server_update::badge(s, t, host) {
+            item = item.child(badge);
+        }
         if host.pinned {
             item = item.child(label("Pinned", 11.5, 490., t.muted));
         }
@@ -365,6 +368,11 @@ fn manage(s: &State, t: Theme, mut list: El, host: &Environment) -> El {
                 .w_full()
                 .wrap(),
         );
+    }
+    if matches!(c.page, Page::Manage(_))
+        && let Some(section) = super::server_update::section(s, t, host)
+    {
+        list = list.child(section);
     }
     if matches!(c.page, Page::Forget(_)) {
         return list.child(label("Forget this connection on this device? You’ll need a new pairing code to reconnect. Files and threads on the server stay in place.",13.,450.,t.ink).w_full().wrap())

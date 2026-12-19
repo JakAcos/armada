@@ -3,7 +3,10 @@ import {
   type ConnectionCatalogEntry,
   ConnectionOnboarding,
   EnvironmentRegistry,
+  EnvironmentSupervisor,
 } from "@t3tools/client-runtime/connection";
+import { serverVersionBehind } from "@t3tools/shared/cliRelease";
+import desktop from "../../package.json" with { type: "json" };
 import { DesktopSsh } from "@t3tools/client-runtime/platform";
 import { discoverSshHosts } from "@t3tools/ssh/config";
 import { Resume } from "./ssh.ts";
@@ -53,6 +56,7 @@ function describe(entry: ConnectionCatalogEntry) {
     label: entry.target.label,
     enabled: entry.enabled,
     pinned: entry.pinned ?? false,
+    outdated: entry.serverUpdateRequired === true,
     primary: entry.target._tag === "PrimaryConnectionTarget",
     address:
       profile?._tag === "BearerConnectionProfile"
@@ -63,6 +67,23 @@ function describe(entry: ConnectionCatalogEntry) {
   };
 }
 
+// What the server said about itself when this connection was prepared.
+const serverVersion = (
+  registry: EnvironmentRegistry.EnvironmentRegistry["Service"],
+  environmentId: EnvironmentId,
+) =>
+  registry
+    .run(
+      environmentId,
+      Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (supervisor) =>
+        SubscriptionRef.get(supervisor.prepared),
+      ),
+    )
+    .pipe(
+      Effect.map((prepared) => Option.getOrNull(prepared)?.descriptor?.serverVersion ?? null),
+      Effect.orElseSucceed(() => null),
+    );
+
 export const observe = Effect.fn("Armada.connections.observe")(function* (
   output: Queue.Enqueue<object>,
 ) {
@@ -72,12 +93,17 @@ export const observe = Effect.fn("Armada.connections.observe")(function* (
       const environments = [...entries.values()].map(describe);
       const status = environments.map(({ id }) =>
         registry.stateChanges(id).pipe(
-          Stream.map((state) => ({
-            type: "environmentStatus",
-            environmentId: id,
-            phase: state.phase,
-            detail: state.lastFailure?.detail,
-          })),
+          Stream.mapEffect((state) =>
+            (state.phase === "connected" ? serverVersion(registry, id) : Effect.succeed(null)).pipe(
+              Effect.map((version) => ({
+                type: "environmentStatus",
+                environmentId: id,
+                phase: state.phase,
+                detail: state.lastFailure?.detail,
+                serverBehind: version !== null && serverVersionBehind(version, desktop.version),
+              })),
+            ),
+          ),
           Stream.catch(() => Stream.empty),
         ),
       );
