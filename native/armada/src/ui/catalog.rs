@@ -149,7 +149,8 @@ pub(super) fn suggestions(s: &State, t: Theme, composer: El) -> El {
     }
     let mut menu = col().key("suggestions").w_full().gap(2.);
     let selected = s.suggestion.index.min(entries.len() - 1);
-    for (index, item) in entries.into_iter().enumerate() {
+    let offset = selected.saturating_sub(4);
+    for (index, item) in entries.into_iter().enumerate().skip(offset).take(5) {
         menu = menu.child(entry(
             t,
             &item,

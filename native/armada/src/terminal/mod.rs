@@ -154,6 +154,29 @@ impl State {
             .filter(|tab| tab.thread_id == self.workspace_id())
     }
 
+    pub fn attach_terminal(&mut self) {
+        let Some(pane) = self.terminal.pane() else {
+            return;
+        };
+        let Some((start, end, text)) = pane.screen.selected_output() else {
+            self.error = Some("Select visible terminal output without hidden characters.".into());
+            return;
+        };
+        if text.encode_utf16().take(64_001).count() > 64_000 {
+            self.error = Some("Select up to 64,000 characters of terminal output.".into());
+            return;
+        }
+        let name = self
+            .terminal_tabs()
+            .find(|tab| tab.terminal_id == pane.id)
+            .map(|tab| tab.label.trim())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&pane.id);
+        let request = json!({"kind":"terminal","terminalId":pane.id,"terminalLabel":name,
+            "lineStart":start,"lineEnd":end,"text":text});
+        self.request_reference(request);
+    }
+
     pub fn validate_terminal(&mut self) {
         if self.workspace.terminal_access == Access::Denied {
             self.detach_terminal(true);
@@ -557,6 +580,10 @@ impl State {
             }
             return true;
         }
+        if key.is_command('i') && key.mods.shift && pane.screen.term.selection.is_some() {
+            self.attach_terminal();
+            return true;
+        }
         if find::shortcut(key, 'f') {
             self.show_terminal_find(tx);
             return true;
@@ -570,13 +597,19 @@ impl State {
         }
         if key.is_command('c')
             && (key.mods.shift || key.mods.logo || pane.screen.term.selection.is_some())
-            && let Some(text) = pane
+            && pane
                 .screen
                 .term
-                .selection_to_string()
-                .filter(|s| !s.is_empty())
+                .selection
+                .as_ref()
+                .is_some_and(|selection| !selection.is_empty())
         {
-            tx.copy(text);
+            if let Some((_, _, text)) = pane.screen.selected_output() {
+                tx.copy(text);
+            } else {
+                self.error =
+                    Some("Select visible terminal output without hidden characters.".into());
+            }
             pane.screen.term.selection = None;
         } else if key.is_command('v') || (key.key == Key::Insert && key.mods.shift) {
             if self.workspace.terminal_access != Access::Operate {

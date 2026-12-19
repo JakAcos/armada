@@ -32,6 +32,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Composer from "./composerContext.ts";
+import * as ReferenceChoices from "./referenceChoices.ts";
 import * as Attachments from "./attachments.ts";
 import type { Clients } from "./clients.ts";
 import * as Catalog from "./catalog.ts";
@@ -39,7 +41,8 @@ import * as Catalog from "./catalog.ts";
 const Edit = Schema.Struct({
   type: Schema.Literal("edit"),
   version: TrimmedNonEmptyString,
-  text: Schema.Trim.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  text: Schema.String.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  context: Schema.optionalKey(Composer.Draft),
   removed: Schema.Array(ChatAttachmentId),
   attachments: Schema.Array(Attachments.Source).check(
     Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
@@ -70,7 +73,10 @@ function summary(
   return {
     id: run.id,
     version: message && !context?.guest ? DateTime.formatIso(message.updatedAt) : undefined,
-    text: attachments.length ? stripAttachmentOnlyBootstrapPrompt(text) : text,
+    ...Composer.display(
+      attachments.length ? stripAttachmentOnlyBootstrapPrompt(text) : text,
+      context,
+    ),
     attachments,
     modelSelection: message?.followsThreadSelection ? undefined : run.modelSelection,
     moves: queuedRunMoves(workflow.queuedRuns, index).filter(
@@ -139,8 +145,10 @@ export function prepareEdit(
   const attachments = [...message.attachments.filter((file) => !removed.has(file.id)), ...added];
   const problem = getProviderAttachmentLimitError(attachments);
   if (problem) return new EditError({ message: problem });
-  let text = request.text;
-  const context = message.context;
+  const prompt = Composer.compose(request.text, request.context);
+  if (Composer.isInvalid(prompt)) return new EditError({ message: prompt.message });
+  let text = prompt.text;
+  const context = prompt.context ?? message.context;
   const records = context?.records.filter((record) => {
     if (!("attachmentId" in record) || !removed.has(record.attachmentId)) return true;
     text = removeInlineContextReference(text, record.contextId).prompt;
@@ -150,7 +158,7 @@ export function prepareEdit(
   if (!text.trim()) return new EditError({ message: "Write a message or keep an attachment." });
   return {
     text,
-    ...(removed.size === 0 && added.length === 0
+    ...(removed.size === 0 && added.length === 0 && request.context === undefined
       ? {}
       : {
           edit: {
@@ -198,6 +206,8 @@ const prepare = Effect.fn("Armada.queue.prepare")(function* (
       const message = queued && data.messages.find((item) => item.id === queued.userMessageId);
       const update = prepareEdit(message, request, added);
       if (isEditError(update)) return yield* update;
+      if (update.edit?.context)
+        yield* ReferenceChoices.check(clients, { text: update.text, context: update.edit.context });
       const providers =
         clients.registry.get(clients.server.providersValueAtom(environmentId)) ?? [];
       return Operations.editQueuedRun({

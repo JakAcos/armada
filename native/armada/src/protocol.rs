@@ -171,6 +171,7 @@ pub struct Item {
     pub handoff_request: Option<crate::moves::Card>,
     pub link_request: Option<crate::peers::Card>,
     pub secret: Option<crate::private_input::Card>,
+    pub context: Option<crate::context::Bundle>,
     pub plan: Option<crate::plans::Plan>,
     #[serde(default)]
     pub attachments: Vec<crate::media::Stored>,
@@ -290,6 +291,7 @@ pub enum Event {
     Move(Box<crate::moves::Reply>),
     Devices(Box<crate::devices::Reply>),
     PrivateInput(crate::private_input::Reply),
+    Reference(crate::context::Reply),
     Network(crate::network::Reply),
     Cli(crate::cli::Reply),
     Editors(Box<crate::editors::Reply>),

@@ -22,6 +22,7 @@ it("rejects a changed rewind boundary or destination before touching history", (
     worktreePath,
     restore: "files",
     destinations: ["/stage/0"],
+    localIds: ["local-file"],
   } as const;
   assert.isTrue(accepts(preview, confirm));
   assert.isTrue(accepts(preview, { ...confirm, restore: null }));
@@ -31,6 +32,7 @@ it("rejects a changed rewind boundary or destination before touching history", (
   assert.isFalse(accepts({ ...preview, worktreePath: null, restore: null }, confirm));
   assert.isFalse(accepts({ ...preview, restore: "repositories" }, confirm));
   assert.isFalse(accepts(preview, { ...confirm, destinations: [] }));
+  assert.isFalse(accepts(preview, { ...confirm, localIds: [] }));
 });
 
 it("keeps a marker in source code and separates a truncated patch from the diff parser", () => {

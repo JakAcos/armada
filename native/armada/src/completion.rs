@@ -8,6 +8,7 @@ pub struct Entry {
     pub insert: String,
     pub label: Option<String>,
     pub description: Option<String>,
+    record: Option<std::sync::Arc<crate::context::Record>>,
     #[serde(default)]
     local: bool,
 }
@@ -44,6 +45,12 @@ impl Suggestion {
 
 fn trigger(input: &TextEdit) -> Option<&str> {
     if input.anchor != input.focus || input.preedit().is_some() {
+        return None;
+    }
+    if input
+        .pills()
+        .any(|(range, _)| range.start < input.focus && range.end >= input.focus)
+    {
         return None;
     }
     let before = input.text.get(..input.focus)?;
@@ -163,7 +170,7 @@ impl State {
             if self.suggestion.query.as_deref() != Some(query) {
                 return vec![];
             }
-            return self.suggestion.paths.iter().take(5).cloned().collect();
+            return self.suggestion.paths.clone();
         }
         self.commands(token).take(5).collect()
     }
@@ -199,7 +206,7 @@ impl State {
             && let Some(cwd) = self.workspace_cwd()
         {
             self.suggestion.pending = self.command(
-                json!({"action":"complete","cwd":cwd,"request":{"type":"paths","query":query}}),
+                json!({"action":"complete","cwd":cwd,"request":{"type":"paths","query":query,"threadId":self.target.thread}}),
             );
         }
         self.suggestion.query = query;
@@ -246,7 +253,24 @@ impl State {
     }
 
     pub fn insert_command(&mut self, insert: &str, tx: &mut Tx) {
+        let record = self
+            .suggestion
+            .paths
+            .iter()
+            .find(|row| row.insert == insert)
+            .and_then(|row| row.record.clone());
         self.cancel_completions();
+        if let Some(record) = record {
+            let input = &mut self.draft.input;
+            let Some(query) = trigger(input).filter(|token| token.starts_with('@')) else {
+                return;
+            };
+            input.set_selection(input.focus - query.len(), input.focus);
+            self.draft.insert_reference(record.clone(), &record.label);
+            tx.focus("composer", false);
+            self.profile_changed();
+            return;
+        }
         self.close_panel();
         tx.focus("composer", false);
         if let Some(name) = insert.strip_prefix(':') {

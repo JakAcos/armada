@@ -5,6 +5,7 @@ mod checkpoints;
 mod cli;
 mod composer;
 mod connections;
+mod context;
 mod devices;
 mod diff;
 mod editors;

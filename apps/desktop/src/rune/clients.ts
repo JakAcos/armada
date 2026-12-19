@@ -1,3 +1,5 @@
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { makeThreadOpenLedger } from "@t3tools/client-runtime/state/thread-search";
 import { createProjectWorkspaceCommands } from "@t3tools/client-runtime/state/projects";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
@@ -32,6 +34,7 @@ import {
   type EnvironmentId,
   WS_METHODS,
   AuthTerminalReadScope,
+  AuthAccessReadScope,
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -119,6 +122,15 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     runtime,
     terminal,
     terminalAccess,
+    threadOpens: makeThreadOpenLedger(),
+    canListPeers: Atom.make((get) => {
+      const state = get(session);
+      return (
+        offersLinkedEnvironments(get(server.configValueAtom(environmentId))) &&
+        !!state &&
+        sessionGrantsScope(state, AuthAccessReadScope)
+      );
+    }),
     shells: createEnvironmentShellAtoms(runtime),
     projects: createProjectWorkspaceCommands(runtime),
     peers: createPeerLinkEnvironmentAtoms(runtime),

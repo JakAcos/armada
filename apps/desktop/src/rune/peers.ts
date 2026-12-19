@@ -5,7 +5,6 @@ import {
   linkRequestDisplay,
   linkRequestFailureMessage,
   linkRequestTargetName,
-  offersLinkedEnvironments,
   type LinkRequestItem,
 } from "@t3tools/client-runtime/link-request";
 import { createEnvironmentCatalogAtoms } from "@t3tools/client-runtime/state/connections";
@@ -15,7 +14,6 @@ import { createEnvironmentPresentationAtoms } from "@t3tools/client-runtime/stat
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import {
-  AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthMcpClientAccess,
   EnvironmentId,
@@ -114,7 +112,7 @@ function describe(link: PeerLinkSummary, now: DateTime.Utc) {
   };
 }
 
-export function make({ environmentId, registry, runtime, server, peers }: Clients) {
+export function make({ environmentId, registry, runtime, server, peers, canListPeers }: Clients) {
   const catalog = createEnvironmentCatalogAtoms(runtime);
   const { presentationsAtom } = createEnvironmentPresentationAtoms({
     catalogValueAtom: catalog.catalogValueAtom,
@@ -127,14 +125,6 @@ export function make({ environmentId, registry, runtime, server, peers }: Client
   const writable = peers.link.permissionAtom(environmentId);
   const answering = peers.answerRequest.permissionAtom(environmentId);
   const remove = peers.unlink.permissionAtom(environmentId);
-  const allowed = Atom.make((get) => {
-    const state = get(sessions.sessionStateValueAtom(environmentId));
-    return (
-      offersLinkedEnvironments(get(server.configValueAtom(environmentId))) &&
-      !!state &&
-      sessionGrantsScope(state, AuthAccessReadScope)
-    );
-  });
   const choices = Atom.make((get) => {
     const links = get(list);
     if (!AsyncResult.isSuccess(links)) return null;
@@ -165,7 +155,7 @@ export function make({ environmentId, registry, runtime, server, peers }: Client
       Effect.gen(function* () {
         const item = ref ? yield* pending(environmentId, ref) : undefined;
         const view = Atom.make((get) => {
-          if (!get(allowed))
+          if (!get(canListPeers))
             return { error: "You cannot view linked machines in this environment." };
           if (AsyncResult.isFailure(get(list)))
             return { error: "Could not load the linked machines." };
@@ -206,7 +196,7 @@ export function make({ environmentId, registry, runtime, server, peers }: Client
       return { origin };
     }
     if (request.type === "refresh") {
-      if (!registry.get(allowed))
+      if (!registry.get(canListPeers))
         return yield* Effect.fail(failure("You cannot view the linked machines."));
       registry.refresh(list);
       return {};
@@ -230,7 +220,7 @@ export function make({ environmentId, registry, runtime, server, peers }: Client
       return {};
     }
     const state = registry.get(choices);
-    if (!state || !registry.get(allowed) || !(item ? state.answer : state.writable))
+    if (!state || !registry.get(canListPeers) || !(item ? state.answer : state.writable))
       return yield* Effect.fail(failure("You cannot link machines from this connection."));
     const stale = failure("The selected machine changed. Review the destination and try again.");
     const targets = state.targets(item);

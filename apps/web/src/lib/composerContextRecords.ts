@@ -1,4 +1,9 @@
 import {
+  clampContextText,
+  terminalContextRecord as terminalRecord,
+} from "@t3tools/client-runtime/composer-context-records";
+export { responseContextRecord } from "@t3tools/client-runtime/composer-context-records";
+import {
   capitalizeTerm,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -10,7 +15,6 @@ import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
-  COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
 } from "@t3tools/contracts";
 import type {
   ChatFileAttachment,
@@ -61,30 +65,15 @@ import {
   normalizeElementContextSelection,
   truncateString,
 } from "./elementContext";
-import {
-  formatTerminalContextLabel,
-  normalizeTerminalContextText,
-  type TerminalContextDraft,
-} from "./terminalContext";
+import { formatTerminalContextLabel, type TerminalContextDraft } from "./terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import type { MessageResolver } from "~/i18n/messages";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTerm";
 
+export const terminalContextRecord: (context: TerminalContextDraft) => TerminalContextRecord =
+  terminalRecord;
 const PREVIEW_LABEL_MAX_CHARS = 48;
-const RESPONSE_LABEL_MAX_CHARS = 64;
-
-// Truncate selections to wire bounds before persistence to avoid send-time encoding failures.
-const TRUNCATION_MARKER = "\n… truncated …";
-
-function clampContextText(value: string, max: number): string {
-  if (value.length <= max) return value;
-  let end = Math.max(0, max - TRUNCATION_MARKER.length);
-  // Never end on a lone high surrogate.
-  const last = value.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${value.slice(0, end)}${TRUNCATION_MARKER}`;
-}
 
 type ReviewCommentPresentation = ReviewCommentContext | ReviewCommentContextRecord;
 
@@ -394,63 +383,11 @@ export function responseContextReference(record: ResponseContextRecord): Compose
   return { kind: "response", contextId: record.contextId, label: record.label };
 }
 
-function responseContextLabel(text: string): string {
-  const last = text.charCodeAt(RESPONSE_LABEL_MAX_CHARS - 1);
-  const end =
-    last >= 0xd800 && last <= 0xdbff ? RESPONSE_LABEL_MAX_CHARS - 1 : RESPONSE_LABEL_MAX_CHARS;
-  return sanitizeComposerContextLabel(text.slice(0, end), "response");
-}
-
-/** One record per response, so replying to it again reuses the same reference. */
-export function responseContextRecord(
-  input: Pick<ResponseContextRecord, "citation" | "itemId"> & {
-    readonly subagents: ReadonlyArray<{
-      readonly threadId: ThreadId;
-      readonly title: string;
-      readonly environmentId?: EnvironmentId;
-    }>;
-  },
-): ResponseContextRecord {
-  return {
-    version: 1,
-    kind: "response",
-    contextId: toKindScopedComposerContextId("response", input.citation.messageId),
-    label: responseContextLabel(input.citation.text),
-    citation: input.citation,
-    itemId: input.itemId,
-    ...(input.subagents.length > 0
-      ? {
-          subagents: input.subagents.slice(0, 20).map(({ title, ...subagent }) => ({
-            ...subagent,
-            title: sanitizeComposerContextLabel(title, "response"),
-          })),
-        }
-      : {}),
-  };
-}
-
 /** One record per machine: mentioning the same machine twice reuses the chip. */
 export function environmentContextReference(
   record: EnvironmentContextRecord,
 ): ComposerContextReference {
   return { kind: "environment", contextId: record.contextId, label: record.label };
-}
-
-export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
-  return {
-    version: 1,
-    contextId: toKindScopedComposerContextId("terminal", context.id),
-    kind: "terminal",
-    label: sanitizeComposerContextLabel(formatTerminalContextLabel(context), "terminal"),
-    terminalId: context.terminalId,
-    terminalLabel: context.terminalLabel,
-    lineStart: context.lineStart,
-    lineEnd: context.lineEnd,
-    text: clampContextText(
-      normalizeTerminalContextText(context.text),
-      COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
-    ),
-  };
 }
 
 export function reviewCommentContextRecord(

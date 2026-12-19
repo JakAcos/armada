@@ -175,7 +175,8 @@ mod tests {
             thread: Some("t".into()),
         };
         let mut draft = Draft::default();
-        draft.input.insert("other");
+        draft.input.insert("other 🫖");
+        draft.insert_reference(Arc::new(serde_json::from_value(serde_json::json!({"kind":"terminal","version":1,"label":"Output","contextId":"terminal-build","text":"build log"})).unwrap()),"Output");
         state.drafts.insert(other.clone(), draft);
         let source = Arc::new(tempfile::tempdir().unwrap());
         let id = Uuid::new_v4();
@@ -211,7 +212,14 @@ mod tests {
         let saved: Snapshot =
             serde_json::from_slice(&fs::read(directory.join(FILE)).unwrap()).unwrap();
         saved.apply(&mut restored, directory);
-        assert_eq!(restored.drafts[&other].input.text, "other");
+        let saved = &restored.drafts[&other];
+        assert_eq!(saved.input.text, "other 🫖 Output ");
+        let selection = saved.context().unwrap();
+        assert_eq!(selection.records[0].data["text"], "build log");
+        assert_eq!(
+            &saved.input.text[selection.spans[0].start..selection.spans[0].end],
+            "Output"
+        );
         assert_eq!(restored.zoom_level, 1);
         assert_eq!(restored.preferred_editor.as_deref(), Some("vscode"));
         let draft = restored.drafts.get_mut(&state.target).unwrap();

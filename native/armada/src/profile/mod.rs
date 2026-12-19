@@ -25,6 +25,8 @@ struct SavedDraft {
     id: Option<uuid::Uuid>,
     target: Target,
     prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<crate::context::Bundle>,
     attachments: Vec<SavedFile>,
     model: Option<Model>,
     access: String,
@@ -54,6 +56,7 @@ impl SavedDraft {
             },
             target: target.clone(),
             prompt: draft.input.text.clone(),
+            context: draft.context(),
             attachments: draft
                 .attachments
                 .iter()
@@ -69,25 +72,26 @@ impl SavedDraft {
     }
 
     fn restore(self, directory: &Path) -> (Target, Draft) {
-        (
-            self.target,
-            Draft {
-                id: self.id.unwrap_or_else(uuid::Uuid::new_v4).to_string(),
-                input: TextEdit::new(self.prompt),
-                attachments: self
-                    .attachments
-                    .into_iter()
-                    .filter_map(|file| file.restore(directory))
-                    .collect(),
-                model: self.model,
-                access: self.access,
-                interaction: self.interaction,
-                worktree: self.worktree,
-                base: TextEdit::new(self.base),
-                branch: TextEdit::new(self.branch),
-                ..Default::default()
-            },
-        )
+        let mut draft = Draft {
+            id: self.id.unwrap_or_else(uuid::Uuid::new_v4).to_string(),
+            input: TextEdit::new(self.prompt),
+            attachments: self
+                .attachments
+                .into_iter()
+                .filter_map(|file| file.restore(directory))
+                .collect(),
+            model: self.model,
+            access: self.access,
+            interaction: self.interaction,
+            worktree: self.worktree,
+            base: TextEdit::new(self.base),
+            branch: TextEdit::new(self.branch),
+            ..Default::default()
+        };
+        if let Some(context) = self.context {
+            draft.restore_context(context, 0);
+        }
+        (self.target, draft)
     }
 }
 

@@ -27,6 +27,7 @@ import { checkpointProjection } from "./checkpoints.ts";
 import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
 import * as PrivateInput from "./privateInput.ts";
+import * as Composer from "./composerContext.ts";
 import { queueProjection } from "./queue.ts";
 
 export function approvalText(text: string | undefined) {
@@ -67,7 +68,9 @@ export function content(
     case "assistant_message":
       return {
         messageId: item.messageId,
-        text: item.text,
+        ...(item.type === "user_message"
+          ? Composer.display(item.text, item.context)
+          : { text: item.text }),
         ...(item.type === "user_message" && item.freshContext ? { freshContext: true } : {}),
         attachments: item.attachments?.map(({ id, name, mimeType, sizeBytes, type }) => ({
           id,

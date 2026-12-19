@@ -20,6 +20,7 @@ pub struct QueuedRun {
     pub id: String,
     pub version: Option<String>,
     pub text: String,
+    pub context: Option<crate::context::Bundle>,
     pub attachments: Vec<Stored>,
     pub model_selection: Option<Model>,
     pub moves: Vec<Move>,
@@ -101,11 +102,14 @@ impl State {
         else {
             return;
         };
-        let draft = Draft {
+        let mut draft = Draft {
             input: TextEdit::new(&row.text),
             model: row.model_selection.clone(),
             ..Default::default()
         };
+        if let Some(context) = &row.context {
+            draft.restore_context(context.clone(), 0);
+        }
         let original = std::mem::replace(&mut self.draft, draft);
         self.queue_edits.insert(
             self.target.clone(),
@@ -160,6 +164,10 @@ impl State {
         }
         let mut request = json!({"type":"edit","version":edit.row.version,"text":self.draft.input.text,
             "removed":edit.removed,"attachments":self.draft.attachments,"cwd":self.workspace_cwd()});
+        let context = self.draft.context();
+        if context.is_some() || edit.row.context.is_some() {
+            request["context"] = json!(context.unwrap_or_default());
+        }
         if let Some(selection) = &self.draft.model
             && Some(selection) != edit.row.model_selection.as_ref()
         {

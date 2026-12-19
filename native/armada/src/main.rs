@@ -10,6 +10,7 @@ mod checkpoints;
 mod cli;
 mod completion;
 mod connections;
+mod context;
 mod devices;
 mod editors;
 mod files;

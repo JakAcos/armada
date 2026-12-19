@@ -31,6 +31,7 @@ pub struct Reply {
     preview: Option<Preview>,
     error: Option<String>,
     recovered: Option<String>,
+    context: Option<crate::context::Bundle>,
     #[serde(default)]
     unrestored: Vec<String>,
 }
@@ -167,6 +168,7 @@ impl State {
             "confirm":{
                 "checkpointId":preview.checkpoint_id,"lastRunId":preview.last_run_id,
                 "worktreePath":preview.worktree_path,"restore":if restore_files{preview.restore}else{None},
+                "localIds":files.iter().map(|file|file.id).collect::<Vec<_>>(),
                 "destinations":files.iter().map(|a|a.path.as_ref()).collect::<Vec<_>>()
             }
         });
@@ -233,6 +235,9 @@ impl State {
         }
         if let Some(draft) = self.draft_mut(&pending.target) {
             recover(draft, &text, pending.files);
+            if let Some(context) = reply.context {
+                draft.restore_context(context, draft.input.text.len().saturating_sub(text.len()));
+            }
             self.profile_changed();
         }
         if active {

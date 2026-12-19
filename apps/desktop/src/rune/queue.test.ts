@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { ComposerContextId, MessageId } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
+import { display } from "./composerContext.ts";
 import { prepareEdit } from "./queue.ts";
 
 it("keeps queued files on text-only edits, removes their bound references and rejects stale saves", () => {
@@ -38,6 +39,27 @@ it("keeps queued files on text-only edits, removes their bound references and re
     attachments: [],
   } as const;
   assert.deepEqual(prepareEdit(message, request, []), { text: request.text });
+  const inline = display(request.text, message.context);
+  assert.ok(inline.context);
+  assert.deepEqual(prepareEdit(message, { ...request, ...inline }, []), {
+    text: request.text,
+    edit: {
+      messageId: message.id,
+      attachments: [image],
+      context: { version: 1, records: [record] },
+    },
+  });
+  assert.deepEqual(
+    prepareEdit(
+      message,
+      { ...request, text: "Keep this", context: { records: [], spans: [] } },
+      [],
+    ),
+    {
+      text: "Keep this",
+      edit: { messageId: message.id, attachments: [image], context: { version: 1, records: [] } },
+    },
+  );
   const remove = { ...request, removed: [image.id] };
   assert.deepEqual(prepareEdit(message, remove, [next]), {
     text: "Read",

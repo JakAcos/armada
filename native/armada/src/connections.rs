@@ -393,6 +393,7 @@ impl State {
         self.catalog = Default::default();
         self.catalog_target = None;
         self.checking_paths.clear();
+        self.references = Default::default();
         self.suggestion = Default::default();
         self.providers.clear();
         self.provider_settings = Default::default();

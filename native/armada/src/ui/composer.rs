@@ -110,6 +110,14 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .pt(6.)
         .wrap()
         .on_edit(|s: &mut State| &mut s.draft.input)
+        .pill_colors(t.tint, Some(t.accent))
+        .on_pill_press(|s: &mut State, id, _, _| {
+            if let Some(record) = s.draft.records.get(id).cloned() {
+                s.inspect_reference(record);
+                return true;
+            }
+            false
+        })
         .on_input_paste(State::paste_draft)
         .on_key_preview(State::composer_key)
         .on_submit(State::send);
