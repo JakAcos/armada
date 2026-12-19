@@ -92,7 +92,7 @@ function at(config: unknown, key: string) {
     : undefined;
 }
 
-export function editableFields(instance: ProviderInstanceConfig, policy?: ManagedPolicySummary) {
+function editableFields(instance: ProviderInstanceConfig, policy?: ManagedPolicySummary) {
   const { driver, config } = instance;
   const managed = locks(policy, driver);
   const definition = providerClients.get(driver);
