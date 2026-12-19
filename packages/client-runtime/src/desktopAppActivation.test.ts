@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   handleDesktopAppActivationRequest,
   type DesktopAppActivationDependencies,
-} from "./desktopAppActivation";
+} from "./desktopAppActivation.ts";
 
 const environmentId = EnvironmentId.make("primary");
 const existingProjectId = ProjectId.make("project-existing");
