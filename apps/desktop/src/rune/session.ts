@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { makeClients } from "./clients.ts";
+import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
 import * as Commands from "./commands.ts";
 import { timeline } from "./timeline.ts";
@@ -128,6 +129,10 @@ export const session = Effect.fn("Armada.session")(function* (
     }
     if (command.action === "release") {
       yield* clients.release(command.watchId);
+      return;
+    }
+    if (command.action === "files") {
+      yield* clients.watch(id, Stream.fromEffect(Files.handle(environmentId, id, command.request)));
       return;
     }
     if (command.action === "terminal") {

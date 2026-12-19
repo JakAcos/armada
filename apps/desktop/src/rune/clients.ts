@@ -21,7 +21,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
   );
   const active = yield* FiberMap.make<number, void, never>();
   const release = (id: number) => FiberMap.remove(active, id);
-  const watch = (id: number, stream: Stream.Stream<object>) =>
+  const watch = <R>(id: number, stream: Stream.Stream<object, never, R>) =>
     stream.pipe(
       Stream.runForEach((event) => Queue.offer(output, event)),
       FiberMap.run(active, id),
