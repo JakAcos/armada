@@ -34,6 +34,7 @@ import type { Clients } from "./clients.ts";
 import * as Review from "./review.ts";
 import * as Media from "./media.ts";
 import * as Files from "./files.ts";
+import * as FileLinks from "./fileLinks.ts";
 import * as Terminal from "./terminal.ts";
 import * as Operations from "@t3tools/client-runtime/operations";
 import {
@@ -141,6 +142,7 @@ const Command = Schema.Union([
   Terminal.Command,
   Media.Command,
   Files.Command,
+  FileLinks.Command,
   Review.Command,
   Catalog.Command,
   Queued.Command,
@@ -303,6 +305,9 @@ const execute = Effect.fn("Armada.command")(function* (
         | "complete"
         | "prepareDrop"
         | "attachment"
+        | "filePreview"
+        | "inlineImage"
+        | "openPath"
         | "exportPlan"
         | "createProject"
         | "promote"

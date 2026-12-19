@@ -55,6 +55,7 @@ import * as Review from "./review.ts";
 import * as Attachments from "./attachments.ts";
 import * as Media from "./media.ts";
 import * as Files from "./files.ts";
+import * as FileLinks from "./fileLinks.ts";
 import * as Terminal from "./terminal.ts";
 import * as Commands from "./commands.ts";
 import { timeline } from "./timeline.ts";
@@ -377,7 +378,16 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       yield* clients.watch(id, review(id, command.request));
       return;
     }
-    if (command.action === "attachment" || command.action === "exportPlan") {
+    if (command.action === "openPath") {
+      yield* clients.watch(id, Stream.fromEffect(FileLinks.follow(clients, id, command.input)));
+      return;
+    }
+    if (
+      command.action === "attachment" ||
+      command.action === "exportPlan" ||
+      command.action === "inlineImage" ||
+      command.action === "filePreview"
+    ) {
       yield* clients.watch(id, Stream.fromEffect(Media.handle(clients, id, command)));
       return;
     }
