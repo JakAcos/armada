@@ -123,16 +123,16 @@ export function make(clients: Clients) {
         return;
       case "input": {
         const client = views.get(request.watchId)?.stream;
-        if (!client) return;
         if (request.input.type === "navigate") {
           const url = yield* Effect.result(address(request.input.url));
           if (url._tag === "Failure") return yield* watch(id, Stream.make(failed(url.failure)));
-          if (!client.send({ type: "navigate", url: url.success }))
+          if (!client?.send({ type: "navigate", url: url.success }))
             return yield* watch(
               id,
               Stream.make(reply(error("Take control of the tab to navigate."))),
             );
-        } else client.send(request.input);
+          return yield* watch(id, Stream.make(reply({ kind: "updated" })));
+        } else client?.send(request.input);
         return;
       }
       default:

@@ -151,6 +151,7 @@ impl Details {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    Browser,
     Checkpoints,
     Files,
     Review,
@@ -177,6 +178,7 @@ pub struct State {
     pub terminal: crate::terminal::Terminal,
     pub connection: String,
     pub connections: crate::connections::Connections,
+    pub browser: crate::browser::Browser,
     pub devices: crate::devices::Devices,
     pub network: crate::network::Network,
     pub live: bool,
@@ -228,6 +230,7 @@ impl Default for State {
             terminal: Default::default(),
             connection: "starting".into(),
             connections: Default::default(),
+            browser: Default::default(),
             devices: Default::default(),
             network: Default::default(),
             live: false,
@@ -283,11 +286,24 @@ impl State {
         }
     }
 
+    fn release_tool(&mut self) {
+        match self.tools.active.take() {
+            Some(Tool::Files) => self.release_files(),
+            Some(Tool::Review) => self.release_review(),
+            Some(Tool::Checkpoints) => self.release_checkpoints(),
+            Some(Tool::Browser) => self.release_browser(),
+            None => {}
+        }
+    }
+    pub fn activate_tool(&mut self, tool: Tool) {
+        self.close_panel();
+        if self.tools.active != Some(tool) {
+            self.release_tool();
+            self.tools.active = Some(tool);
+        }
+    }
     pub fn hide_tools(&mut self, tx: &mut Tx) {
-        self.release_files();
-        self.release_review();
-        self.release_checkpoints();
-        self.tools.active = None;
+        self.release_tool();
         self.tools.maximized = false;
         tx.focus("composer", false);
     }
@@ -475,6 +491,7 @@ impl State {
             self.switch_files();
             self.switch_review();
             self.switch_checkpoints();
+            self.switch_browser();
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -607,6 +624,7 @@ impl State {
         self.queue_result(id, error.is_none(), tx);
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
+            self.browser.failed(id, &message);
             self.network.failed(id, &message);
             self.devices.failed(id, &message);
             self.files.failed(Some(id), &message);
@@ -695,6 +713,9 @@ impl State {
             }
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
+            Event::BrowserTabs(update) => self.browser_tabs(update, tx),
+            Event::Browser(reply) => self.browser_reply(*reply, tx),
+            Event::BrowserFrame(_) => unreachable!("decoded on the browser worker"),
             Event::Notification(alert) => self.notify(alert, tx),
             Event::Attachment { id, result } => self.attachment_reply(id, result),
             Event::OpenClient { url, link_id } => {
@@ -820,6 +841,7 @@ impl State {
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
                 self.queue_failed();
+                self.browser = Default::default();
                 self.network = Default::default();
                 self.devices = Default::default();
                 if matches!(self.panel, Panel::Devices | Panel::Network) {

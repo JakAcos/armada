@@ -5,7 +5,7 @@ pub use actions::{Action, Confirmation};
 pub use protocol::Reply;
 use protocol::{Branch, Change, Commit, Payload, Status};
 
-use crate::state::{Panel, State, Tool};
+use crate::state::{State, Tool};
 use rune::{TextEdit, Tx};
 use rune_kit::diff::{self, DiffState};
 use serde_json::{Value, json};
@@ -179,10 +179,7 @@ impl State {
     }
 
     pub fn show_review(&mut self, page: Page, tx: &mut Tx) {
-        self.panel = Panel::Closed;
-        self.release_files();
-        self.release_checkpoints();
-        self.tools.active = Some(Tool::Review);
+        self.activate_tool(Tool::Review);
         self.switch_review();
         self.review.page = page;
         self.review.confirmation = None;

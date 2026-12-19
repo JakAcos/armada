@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod alerts;
 mod attachments;
+mod browser;
 mod catalog;
 mod checkpoints;
 mod completion;
@@ -41,7 +42,12 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.network.saving.is_some() {
         return true;
     }
-    if key.mods.alt && key.is_command('l') {
+    if s.browser_shortcut(key, tx) {
+        return true;
+    }
+    if key.mods.shift && key.is_command('b') && s.thread().is_some() {
+        s.toggle_browser(tx);
+    } else if key.mods.alt && key.is_command('l') {
         s.show_devices();
     } else if key.mods.shift && key.is_command('l') {
         s.show_connections();
@@ -147,7 +153,7 @@ fn spec() -> AppSpec<State> {
     spec.poll = Some(|s, now, tx| {
         s.sync_paths();
         s.save_if_changed(now, tx);
-        s.devices.expire(now) | s.alerts.expire(now)
+        s.devices.expire(now) | s.alerts.expire(now) | s.browser.tick(now, tx)
     });
     spec
 }
