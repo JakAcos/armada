@@ -1,0 +1,437 @@
+mod registration;
+
+use crate::protocol::Model;
+use crate::state::{Panel, State, Target};
+use rune::{TextEdit, Tx};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+#[derive(Serialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Source {
+    Url { url: String },
+    File { path: String },
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
+    pub text: String,
+    pub hidden_characters: usize,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Link {
+    Pair {
+        origin: String,
+        pairing_url: String,
+    },
+    Thread {
+        environment_id: String,
+        thread_id: String,
+        prompt: Option<Prompt>,
+    },
+    Draft {
+        prompt: Option<Prompt>,
+        repository: Option<String>,
+        projects: Vec<String>,
+        thread_id: Option<String>,
+        review: Option<String>,
+        model: Option<Model>,
+        fallback: bool,
+    },
+    Web {
+        url: String,
+        location: String,
+    },
+    File {
+        path: String,
+    },
+}
+
+#[derive(PartialEq, Eq)]
+enum Step {
+    Scratch,
+    Create(String),
+}
+
+#[derive(Default)]
+pub struct Inbox {
+    queued: VecDeque<Source>,
+    reading: Option<u64>,
+    pending: Option<(u64, Step)>,
+    copy: Option<u64>,
+    pub lookup: Option<u64>,
+    pub searched: bool,
+    pub current: Option<Link>,
+    pub error: Option<String>,
+    pub field: TextEdit,
+    pub registration: registration::Registration,
+}
+
+impl Inbox {
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn count(&self) -> usize {
+        self.queued.len()
+    }
+
+    fn push(&mut self, source: Source) {
+        if self.queued.len() < 16 && !self.queued.contains(&source) {
+            self.queued.push_back(source);
+        }
+    }
+
+    pub fn dismiss(&mut self) {
+        self.queued.pop_front();
+        self.reset_host();
+    }
+
+    pub fn reset_host(&mut self) {
+        self.lookup = None;
+        self.searched = false;
+        self.current = None;
+        self.reading = None;
+        self.error = None;
+        self.pending = None;
+    }
+}
+
+impl State {
+    pub fn document_args(&mut self, launch: rune::LaunchArgs) {
+        for arg in launch.args.iter().filter_map(|arg| arg.to_str()).take(16) {
+            if arg.starts_with('-') || arg.contains("://") || arg.len() > 65_536 {
+                continue;
+            }
+            let path = PathBuf::from(arg);
+            let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !matches!(ext.to_ascii_lowercase().as_str(), "htm" | "html" | "pdf") {
+                continue;
+            }
+            let path = match &launch.cwd {
+                Some(dir) => dir.join(path),
+                None if path.is_absolute() => path,
+                None => continue,
+            };
+            if let Some(path) = path.to_str() {
+                self.inbox.push(Source::File { path: path.into() });
+            }
+        }
+        if let Some(transport) = &self.transport {
+            transport.app.open();
+        }
+    }
+
+    pub fn receive_url(&mut self, url: &str, _: &mut Tx) {
+        if url.is_empty() || url.len() > 65_536 {
+            self.error = Some("This link is empty or too long.".into());
+            return;
+        }
+        self.inbox.push(Source::Url {
+            url: url.to_owned(),
+        });
+        if let Some(transport) = &self.transport {
+            transport.app.open();
+        }
+    }
+
+    pub fn receive_files(&mut self, files: &[PathBuf], _: &mut Tx) {
+        for path in files.iter().filter_map(|p| p.to_str()).take(16) {
+            if path.len() <= 65_536 {
+                self.inbox.push(Source::File {
+                    path: path.to_owned(),
+                });
+            }
+        }
+        if let Some(transport) = &self.transport {
+            transport.app.open();
+        }
+    }
+
+    pub fn open_link_panel(&mut self, tx: &mut Tx) {
+        self.close_panel();
+        self.inbox.field = TextEdit::new("").secure();
+        self.panel = Panel::OpenLink;
+        self.check_registration();
+        tx.focus("open-link", false);
+    }
+
+    pub fn read_pasted_link(&mut self, tx: &mut Tx) {
+        let field = std::mem::replace(&mut self.inbox.field, TextEdit::new("").secure());
+        if !field.text.trim().is_empty() {
+            self.close_panel();
+            self.receive_url(field.text.trim(), tx);
+        }
+    }
+
+    pub fn copy_thread_link(&mut self) {
+        if let Some(id) = self.target.thread.as_ref() {
+            self.inbox.copy = self
+                .command(json!({"action":"library","request":{"type":"copyLink","threadId":id}}));
+            self.close_panel();
+        }
+    }
+
+    pub fn copied_link(&mut self, id: u64, url: String, tx: &mut Tx) {
+        if self.inbox.copy.take_if(|pending| *pending == id).is_some() {
+            tx.copy(url);
+        }
+    }
+
+    pub fn next_link(&mut self) -> bool {
+        if self.inbox.queued.is_empty()
+            || self.inbox.reading.is_some()
+            || self.panel != Panel::Closed
+            || !self.live
+            || self.transport.is_none()
+            || self.connections.login.is_some()
+            || self.connections.request.is_some()
+            || self.action_in_progress()
+        {
+            return false;
+        }
+        if self.inbox.current.is_some() || self.inbox.error.is_some() {
+            self.panel = Panel::Incoming;
+        } else {
+            self.inbox.reading = self.command(json!({"action":"library",
+                "request":{"type":"inspectLink", "source":self.inbox.queued.front()}}));
+            if self.inbox.reading.is_none() {
+                self.inbox.dismiss();
+            }
+        }
+        true
+    }
+
+    pub fn received_link(&mut self, id: u64, link: Option<Link>) {
+        if self
+            .inbox
+            .reading
+            .take_if(|pending| *pending == id)
+            .is_some()
+        {
+            self.inbox.current = link;
+            if self.inbox.current.is_none() {
+                self.inbox.error = Some(
+                    "Choose a valid Armada link, a web page, or an HTML or PDF document.".into(),
+                );
+            }
+        }
+    }
+
+    pub fn link_pair(&mut self) {
+        if let Some(Link::Pair { pairing_url, .. }) = self.inbox.current.take() {
+            self.show_connections();
+            self.connection_command(json!({"type":"pair","pairingUrl":pairing_url}));
+        }
+    }
+
+    pub fn link_switch(&mut self, environment_id: &str) {
+        self.connection_command(json!({"type":"switch","environmentId":environment_id}));
+        if let Some(error) = self.connections.error.take() {
+            self.inbox.error = Some(error);
+        }
+    }
+
+    fn link_request(&mut self, command: Value, step: Step) {
+        if let Some(id) = self.command(command) {
+            self.inbox.error = None;
+            self.inbox.pending = Some((id, step));
+        } else {
+            self.inbox.error = self.error.take();
+        }
+    }
+
+    pub fn find_linked_thread(&mut self, thread: &str) {
+        self.inbox.error = None;
+        self.inbox.lookup = self.command(json!({"action":"library","request":{
+            "type":"family","threadId":thread
+        }}));
+        if self.inbox.lookup.is_none() {
+            self.inbox.error = self.error.take();
+        }
+    }
+
+    pub fn link_scratch(&mut self) {
+        if !self.inbox.busy() {
+            self.link_request(json!({"action":"ensureScratch"}), Step::Scratch);
+        }
+    }
+
+    pub fn link_result(
+        &mut self,
+        id: u64,
+        project: Option<&str>,
+        thread: Option<&str>,
+        error: Option<&str>,
+        tx: &mut Tx,
+    ) -> bool {
+        if self.inbox.reading == Some(id) {
+            self.received_link(id, None);
+            return true;
+        }
+        let Some((_, step)) = self.inbox.pending.take_if(|(key, _)| *key == id) else {
+            return false;
+        };
+        if let Some(message) = error {
+            self.inbox.error = Some(message.into());
+            return true;
+        }
+        match step {
+            Step::Scratch if let Some(project) = project => {
+                if matches!(
+                    self.inbox.current,
+                    Some(Link::Web { .. } | Link::File { .. })
+                ) {
+                    let Some(model) = self.default_model.clone().or_else(|| self.model()) else {
+                        self.inbox.error =
+                            Some("Choose a default model to create a preview thread.".into());
+                        return true;
+                    };
+                    self.link_request(
+                        json!({"action":"createThread","projectId":project,
+                        "title":"Browser preview", "modelSelection":model}),
+                        Step::Create(project.into()),
+                    );
+                } else {
+                    self.apply_link(project.to_owned(), None, tx);
+                }
+            }
+            Step::Create(project) if let Some(thread) = thread => {
+                self.apply_link(project, Some(thread.into()), tx);
+            }
+            _ => self.inbox.error = Some("Could not prepare the link.".into()),
+        }
+        true
+    }
+
+    pub fn apply_link(&mut self, project: String, thread: Option<String>, tx: &mut Tx) {
+        let Some(link) = self.inbox.current.take() else {
+            return;
+        };
+        let target = Target {
+            environment: self.target.environment.clone(),
+            project,
+            thread,
+        };
+        if let Some(child) = self.windows.child(&target) {
+            self.close_panel();
+            child.open();
+            child.focus();
+            child.update(move |s, tx| {
+                if s.target == target {
+                    s.apply_to_target(link, tx);
+                }
+            });
+            return;
+        }
+        if let Some(id) = target
+            .thread
+            .as_ref()
+            .filter(|id| self.lookup_thread(id).is_some())
+        {
+            self.select_thread(id.clone(), tx);
+        } else {
+            self.archived = false;
+            self.switch(target.clone(), tx);
+        }
+        if self.target == target {
+            self.apply_to_target(link, tx);
+        }
+    }
+
+    fn apply_to_target(&mut self, link: Link, tx: &mut Tx) {
+        match link {
+            Link::Draft {
+                prompt,
+                model,
+                review,
+                repository,
+                projects,
+                ..
+            } => {
+                if self.target.thread.is_none()
+                    && self.draft.model.is_none()
+                    && self.draft.input.text.is_empty()
+                    && let Some(model) = model
+                {
+                    self.pick_model(model);
+                }
+                let source = review
+                    .or_else(|| repository.filter(|_| !projects.contains(&self.target.project)));
+                self.append_prompt(source.as_deref(), prompt.as_ref().map(|p| p.text.as_str()));
+            }
+            Link::Thread {
+                prompt: Some(prompt),
+                ..
+            } => self.append_prompt(None, Some(&prompt.text)),
+            Link::Web { url, .. } => self.preview_incoming(&url, false, tx),
+            Link::File { path } if self.local() => self.preview_incoming(&path, true, tx),
+            _ => (),
+        }
+    }
+
+    fn append_prompt(&mut self, source: Option<&str>, text: Option<&str>) {
+        let input = &mut self.draft.input;
+        input.undo_group(|input| {
+            input.set_caret(input.text.len());
+            for part in source.into_iter().chain(text) {
+                if !input.text.is_empty() {
+                    input.insert("\n\n");
+                }
+                input.insert(part);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_results_cannot_replace_the_next_destination() {
+        let mut s = State::default();
+        let source = || Source::Url {
+            url: "armada://new?prompt=one".into(),
+        };
+        s.inbox.push(source());
+        s.inbox.push(source());
+        s.inbox.push(Source::Url {
+            url: "armada://new?prompt=two".into(),
+        });
+        assert_eq!(s.inbox.count(), 2);
+        s.inbox.reading = Some(7);
+        s.inbox.reset_host();
+        s.inbox.reading = Some(8);
+        s.received_link(7, None);
+        assert_eq!(s.inbox.reading, Some(8));
+        assert!(s.inbox.error.is_none());
+        s.inbox.dismiss();
+        assert_eq!(s.inbox.count(), 1);
+    }
+
+    #[test]
+    fn linked_text_preserves_a_selected_draft() {
+        let mut s = State::default();
+        s.draft.input.insert("unfinished");
+        s.draft.input.set_selection(0, 5);
+        s.append_prompt(Some("https://example.org/repo"), Some("new request"));
+        assert_eq!(
+            s.draft.input.text,
+            "unfinished\n\nhttps://example.org/repo\n\nnew request"
+        );
+        s.draft.input.undo();
+        assert_eq!(s.draft.input.text, "unfinished");
+    }
+}

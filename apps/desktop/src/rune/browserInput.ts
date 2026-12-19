@@ -67,7 +67,7 @@ const Request = Schema.Union([
     type: Schema.Literal("openFile"),
     threadId: ThreadId,
     path: Schema.NonEmptyString,
-    cwd: Schema.NonEmptyString,
+    cwd: Schema.NullOr(Schema.NonEmptyString),
   }),
   Schema.Struct({ type: Schema.Literal("open"), input: PreviewOpenInput }),
   Schema.Struct({ type: Schema.Literal("close"), input: PreviewCloseInput }),

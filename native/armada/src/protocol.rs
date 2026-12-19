@@ -252,6 +252,14 @@ pub enum Event {
     Network(crate::network::Reply),
     Cli(crate::cli::Reply),
     Editors(Box<crate::editors::Reply>),
+    Incoming {
+        id: u64,
+        link: Option<Box<crate::links::Link>>,
+    },
+    CopyLink {
+        id: u64,
+        url: String,
+    },
     Archives(crate::library::Archives),
     Relations(crate::library::Links),
     RelatedPreview(Box<crate::library::Preview>),

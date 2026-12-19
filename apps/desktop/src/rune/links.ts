@@ -15,10 +15,12 @@ import {
   promptLinkAppPath,
   type NewThreadLink,
 } from "@t3tools/shared/promptLinks";
+import { isWorkspaceBrowserPreviewPath } from "@t3tools/shared/filePreview";
 import { isAbsolutePath } from "@t3tools/shared/path";
 import {
   readPairingAppLink,
   readHostedPairingRequest,
+  getPairingTokenFromUrl,
   resolveRemotePairingTarget,
 } from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
@@ -90,7 +92,8 @@ export function inspect(
     if (url.username || url.password) return null;
     const pairingUrl =
       readPairingAppLink(value) ??
-      ((url.protocol === "https:" || url.protocol === "http:") && readHostedPairingRequest(url)
+      ((url.protocol === "https:" || url.protocol === "http:") &&
+      (readHostedPairingRequest(url) || (url.pathname === "/" && getPairingTokenFromUrl(url)))
         ? value
         : null);
     if (pairingUrl !== null) {
@@ -113,4 +116,4 @@ export function inspect(
 }
 
 export const previewDocument = (path: string) =>
-  isAbsolutePath(path) && !path.includes("\0") && /\.(?:x?html?|pdf)$/i.test(path);
+  isAbsolutePath(path) && !path.includes("\0") && isWorkspaceBrowserPreviewPath(path);

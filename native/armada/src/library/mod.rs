@@ -177,7 +177,15 @@ impl State {
     }
 
     pub fn family_response(&mut self, id: u64, failed: bool) {
-        if self.library.family == Some(id) && failed {
+        if self.inbox.lookup == Some(id) {
+            if failed {
+                self.release(self.inbox.lookup);
+                self.inbox.lookup = None;
+                self.inbox.error = Some("Could not look up this conversation.".into());
+            } else {
+                self.inbox.searched = true;
+            }
+        } else if self.library.family == Some(id) && failed {
             self.error = Some("Could not load related conversations.".to_owned());
         }
     }

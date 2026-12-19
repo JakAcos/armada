@@ -152,6 +152,17 @@ const assemble = Effect.fn("rune.assemble")(function* () {
         CFBundleShortVersionString: version,
         CFBundleVersion: version,
         CFBundlePackageType: "APPL",
+        CFBundleURLTypes: [
+          { CFBundleURLName: "com.jakacos.armada", CFBundleURLSchemes: ["armada"] },
+        ],
+        CFBundleDocumentTypes: [
+          {
+            CFBundleTypeName: "Web document",
+            CFBundleTypeRole: "Viewer",
+            LSHandlerRank: "Alternate",
+            LSItemContentTypes: ["public.html", "com.adobe.pdf"],
+          },
+        ],
         NSHighResolutionCapable: true,
       }),
     );

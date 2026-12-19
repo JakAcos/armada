@@ -27,6 +27,7 @@ it("identifies the real pairing destination and rejects other protocols and priv
   const pairingUrl = "http://127.0.0.1:3123/#token=example";
   const link = read(buildPairingAppLink(pairingUrl));
   assert.deepEqual(link, { kind: "pair", origin: "http://127.0.0.1:3123", pairingUrl });
+  assert.deepEqual(read(pairingUrl), link);
   for (const value of [
     buildPairingAppLink("http://127.0.0.1:3123/"),
     "armada://connect?token=example",
@@ -37,6 +38,12 @@ it("identifies the real pairing destination and rejects other protocols and priv
   ])
     assert.isNull(read(value));
   assert.equal(inspect({ type: "file", path: "/draft/notes.html" }, empty, [])?.kind, "file");
-  for (const path of ["report.pdf", "/draft/x.html/notes", "/draft/notes.txt", "/draft/bad\0.pdf"])
+  for (const path of [
+    "report.pdf",
+    "/draft/notes.xhtml",
+    "/draft/x.html/notes",
+    "/draft/notes.txt",
+    "/draft/bad\0.pdf",
+  ])
     assert.isNull(inspect({ type: "file", path }, empty, []));
 });

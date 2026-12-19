@@ -382,6 +382,23 @@ impl State {
         }
     }
 
+    fn incoming_request(&self, location: &str, file: bool) -> Value {
+        if file {
+            json!({"type":"openFile","threadId":self.target.thread,"path":location,"cwd":self.workspace_cwd()})
+        } else {
+            json!({"type":"open","input":{"threadId":self.target.thread,"url":location}})
+        }
+    }
+
+    pub fn preview_incoming(&mut self, location: &str, file: bool, tx: &mut Tx) {
+        if self.target.thread.is_none() || (file && !self.local()) {
+            return;
+        }
+        self.show_browser(tx);
+        let request = self.incoming_request(location, file);
+        self.browser_action(request);
+    }
+
     pub fn open_browser_url(&mut self, url: &str) {
         if !self.browser.allowed || url.trim().is_empty() {
             return;
