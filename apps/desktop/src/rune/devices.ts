@@ -19,6 +19,7 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS, READ_ONLY_CLIENT_SCOPES } from "@t3tools/shared/authScopeOptions";
+import { listensOnLoopback, normalizeHostname } from "@t3tools/shared/hostClassification";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -156,14 +157,11 @@ export function pairingTargets(
       seen.has(base.origin)
     )
       return;
-    const host = base.hostname.toLowerCase().replace(/\.$/u, "");
+    const host = normalizeHostname(base.hostname);
     const local =
-      host === "localhost" ||
+      listensOnLoopback(host) ||
       host.endsWith(".localhost") ||
-      host.startsWith("127.") ||
-      host === "[::1]" ||
-      host === "[::]" ||
-      host === "0.0.0.0";
+      /^::ffff:7f[0-9a-f]{2}:/u.test(host);
     if (fromServer && local) return;
     const token = setPairingTokenOnUrl(new URL("/pair", base.origin), credential);
     seen.add(base.origin);

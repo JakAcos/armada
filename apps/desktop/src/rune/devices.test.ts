@@ -42,6 +42,9 @@ it("shares only usable HTTP origins and keeps the one-time code in the fragment"
     [
       "http://127.0.0.2:4222",
       "http://[::1]",
+      "http://[::ffff:127.0.0.1]",
+      "http://[::]",
+      "http://127.example.org",
       "http://tools.localhost.",
       "data:text/html,hi",
       "https://user@home.test",
@@ -55,6 +58,7 @@ it("shares only usable HTTP origins and keeps the one-time code in the fragment"
   assert.deepStrictEqual(
     targets.map((t) => [t.origin, t.local]),
     [
+      ["http://127.example.org", false],
       ["https://home.test", false],
       ["http://127.0.0.1:6222", true],
     ],
