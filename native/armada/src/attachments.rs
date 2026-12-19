@@ -1,6 +1,6 @@
 use crate::state::{Panel, State, Target};
 use rune::{ClipboardContent, ClipboardImage, Key, KeyEvent, Tx};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,6 +18,8 @@ pub struct Attachment {
     #[serde(skip)]
     temporary: Option<Arc<TempPath>>,
     #[serde(skip)]
+    clipboard: bool,
+    #[serde(skip)]
     pub thumbnail: Option<rune::Image>,
 }
 
@@ -31,14 +33,69 @@ impl Attachment {
             id: Uuid::new_v4(),
             name,
             path: Some(path.to_owned()),
+            clipboard: false,
             thumbnail: None,
             temporary: None,
         })
     }
 
     fn prepared(&mut self, file: TempPath) {
+        self.clipboard = true;
         self.path = Some(file.to_path_buf());
         self.temporary = Some(Arc::new(file));
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum SavedFile {
+    Local(PathBuf),
+    Clipboard {
+        id: Uuid,
+        #[serde(skip)]
+        source: Option<Arc<TempPath>>,
+    },
+}
+
+impl SavedFile {
+    pub fn capture(file: &Attachment) -> Option<Self> {
+        let path = file.path.as_ref()?;
+        Some(if file.clipboard {
+            Self::Clipboard {
+                id: file.id,
+                source: file.temporary.clone(),
+            }
+        } else {
+            Self::Local(path.clone())
+        })
+    }
+
+    pub fn restore(self, directory: &Path) -> Option<Attachment> {
+        match self {
+            Self::Local(path) => Attachment::path(&path),
+            Self::Clipboard { id, .. } => Some(Attachment {
+                id,
+                name: "Pasted image.png".into(),
+                path: Some(directory.join(format!("{id}.png"))),
+                temporary: None,
+                clipboard: true,
+                thumbnail: None,
+            }),
+        }
+    }
+}
+
+impl Attachment {
+    pub fn load_thumbnail(&mut self, images: &rune::ImageCache) {
+        if let Some(path) = &self.path
+            && self.thumbnail.is_none()
+            && let Some(ext) = path.extension().and_then(|s| s.to_str())
+            && matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp"
+            )
+        {
+            self.thumbnail = Some(images.file_scaled(path, 24., 2.));
+        }
     }
 }
 
@@ -91,14 +148,8 @@ impl State {
                 self.error = Some("Select a file using its full path.".into());
                 continue;
             };
-            if let Some(transport) = &self.transport
-                && let Some(ext) = path.extension().and_then(|s| s.to_str())
-                && matches!(
-                    ext.to_ascii_lowercase().as_str(),
-                    "png" | "jpg" | "jpeg" | "gif" | "webp"
-                )
-            {
-                file.thumbnail = Some(transport.images.file_scaled(path, 24., 2.));
+            if let Some(transport) = &self.transport {
+                file.load_thumbnail(&transport.images);
             }
             self.draft.attachments.push(file);
         }
@@ -176,6 +227,7 @@ impl State {
             id,
             name: "Pasted image.png".into(),
             path: None,
+            clipboard: true,
             thumbnail: Some(transport.images.load_scaled(image.png().to_vec(), 24., 2.)),
             temporary: None,
         });

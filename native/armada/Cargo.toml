@@ -9,8 +9,10 @@ publish = false
 alacritty_terminal = { version = "0.26", default-features = false }
 base64 = "0.22"
 rune = { git = "https://github.com/anomalyco/rune", rev = "ee8292efbc2fae95cba793cdda7db67c8221f25f", features = [
+  "audio-decode",
   "native-file-dialog",
 ] }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "ee8292efbc2fae95cba793cdda7db67c8221f25f" }
 rune-kit = { package = "rune-kit-core", git = "https://github.com/anomalyco/rune", rev = "ee8292efbc2fae95cba793cdda7db67c8221f25f", features = [
   "markdown",
   "ansi-log",
@@ -19,7 +21,7 @@ rune-kit = { package = "rune-kit-core", git = "https://github.com/anomalyco/rune
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = { version = "3", default-features = false }
-uuid = { version = "1", default-features = false, features = ["v4"] }
+uuid = { version = "1", default-features = false, features = ["v4", "serde"] }
 
 [profile.dev]
 debug = 0

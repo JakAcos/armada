@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
     pub instance_id: String,
@@ -170,6 +170,7 @@ pub struct Patch {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    Notification(crate::alerts::Alert),
     Attachment {
         id: u64,
         result: crate::media::Reply,

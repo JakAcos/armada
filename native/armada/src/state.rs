@@ -24,7 +24,7 @@ pub enum Panel {
     Quit,
 }
 
-#[derive(Clone, Default, Hash, PartialEq, Eq)]
+#[derive(Clone, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     pub project: String,
     pub thread: Option<String>,
@@ -123,6 +123,7 @@ pub struct Tools {
 }
 
 pub struct State {
+    pub alerts: crate::alerts::Alerts,
     pub preview: Option<crate::media::Preview>,
     pub downloads: HashSet<u64>,
     pub transport: Option<Transport>,
@@ -150,7 +151,8 @@ pub struct State {
     pub dispatch: String,
     pub default_model: Option<Model>,
     pub default_access: String,
-    drafts: HashMap<Target, Draft>,
+    pub(crate) drafts: HashMap<Target, Draft>,
+    pub profile: crate::profile::Profile,
     pending: Option<PendingSend>,
     opening_client: Option<u64>,
     next_id: u64,
@@ -159,6 +161,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            alerts: Default::default(),
             preview: None,
             downloads: HashSet::new(),
             transport: None,
@@ -186,6 +189,7 @@ impl Default for State {
             dispatch: "auto".into(),
             default_model: None,
             default_access: "approval-required".into(),
+            profile: Default::default(),
             drafts: HashMap::new(),
             pending: None,
             opening_client: None,
@@ -325,6 +329,7 @@ impl State {
         if *target == self.target {
             Some(&mut self.draft)
         } else {
+            self.profile_changed();
             self.drafts.get_mut(target)
         }
     }
@@ -345,6 +350,11 @@ impl State {
                 }
                 draft
             });
+            if let Some(transport) = &self.transport {
+                for file in &mut self.draft.attachments {
+                    file.load_thumbnail(&transport.images);
+                }
+            }
             self.switch_terminal(tx);
             self.switch_files();
             self.switch_review();
@@ -364,6 +374,7 @@ impl State {
         tx.scroll_to_bottom("conversation");
     }
     pub fn select_thread(&mut self, id: String, tx: &mut Tx) {
+        self.alerts.dismiss(&id);
         let Some(thread) = self.workspace.threads.iter().find(|t| t.id == id) else {
             return;
         };
@@ -507,6 +518,7 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::Notification(alert) => self.notify(alert, tx),
             Event::Attachment { id, result } => self.attachment_reply(id, result),
             Event::OpenClient { url, link_id } => {
                 self.opening_client = None;
@@ -546,6 +558,9 @@ impl State {
                 }
                 if let Some(data) = data {
                     self.workspace = data;
+                    if self.live {
+                        self.restore_target(tx);
+                    }
                     if self.target.project.is_empty()
                         && let Some(p) = self.workspace.projects.iter().find(|p| !p.archived)
                     {

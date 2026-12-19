@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod alerts;
 mod attachments;
 mod files;
 mod media;
+mod profile;
 mod protocol;
 mod review;
 mod state;
@@ -108,6 +110,10 @@ fn spec() -> AppSpec<State> {
     let mut spec = AppSpec::new("Armada", (1260., 820.), State::default, ui::view);
     spec.min_size = Some((720., 510.));
     spec.on_key = Some(shortcuts);
+    spec.poll = Some(|s, now, tx| {
+        s.save_if_changed(now, tx);
+        s.alerts.expire(now)
+    });
     spec
 }
 
@@ -115,12 +121,21 @@ fn main() {
     if !cfg!(debug_assertions) && !rune::single_instance("com.jakacos.armada") {
         return;
     }
-    let app = App::new(spec());
+    let state = State::load_profile();
+    let placement = state.placement();
+    let mut app = App::new(spec())
+        .with_state(state)
+        .on_placement(State::moved)
+        .on_focus(State::focus_changed);
+    if let Some(placement) = placement {
+        app = app.window_placement(placement);
+    }
     let handle = app.handle();
     app.on_ready(move |_| {
         let session = handle.clone();
         handle.update(move |s, _| {
             if s.transport.is_none() {
+                s.alerts.register(session.clone(), false);
                 match Transport::start(session) {
                     Ok(transport) => s.transport = Some(transport),
                     Err(error) => {
@@ -140,8 +155,11 @@ fn main() {
         }
     })
     .on_quit_cleanup(Duration::from_secs(9), |s, cleanup, _| {
+        s.alerts.dismiss_all();
         let transport = s.transport.take();
+        let save = s.finish_profile();
         std::thread::spawn(move || {
+            save();
             if let Some(transport) = transport {
                 transport.shutdown();
             }

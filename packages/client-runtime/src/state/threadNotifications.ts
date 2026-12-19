@@ -1,7 +1,9 @@
-import {
-  effectiveSnoozed,
-  type ThreadSnoozeShell,
-} from "@t3tools/client-runtime/state/thread-settled";
+import * as DateTime from "effect/DateTime";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import type { EnvironmentThreadShell } from "./models.ts";
+import { resolveThreadListStatus } from "./threadStatus.ts";
+import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 
 export type ThreadNotificationKind = "input" | "completion";
 
@@ -30,10 +32,10 @@ export function isSnoozedForNotification(
   completedAt: number | null,
   now: number,
 ): boolean {
-  if (effectiveSnoozed(thread, { now: new Date(now).toISOString() })) return true;
+  if (effectiveSnoozed(thread, { now: DateTime.formatIso(DateTime.makeUnsafe(now)) })) return true;
   if (completedAt === null) return false;
   if (thread.snoozedAt != null && completedAt < Date.parse(thread.snoozedAt)) return false;
-  return effectiveSnoozed(thread, { now: new Date(completedAt).toISOString() });
+  return effectiveSnoozed(thread, { now: DateTime.formatIso(DateTime.makeUnsafe(completedAt)) });
 }
 
 export function createThreadNotificationGate<Key>(
@@ -47,6 +49,7 @@ export function createThreadNotificationGate<Key>(
     { readonly at: number; readonly timer: ReturnType<typeof setTimeout> | undefined }
   >();
   const release = (key: Key, at: number) => {
+    // oxlint-disable-next-line effecttsgo/global-timers -- The web notification coordinator runs outside an Effect runtime.
     const timer = setTimeout(() => {
       releases.delete(key);
       handled.set(key, at);
@@ -129,5 +132,69 @@ export function createThreadNotificationGate<Key>(
       handled.clear();
       attended.clear();
     },
+  };
+}
+
+const TAG_HASH_OFFSET_BASIS = 0xcbf29ce484222325n;
+const TAG_HASH_PRIME = 0x100000001b3n;
+const TAG_HASH_MASK = 0xffffffffffffffffn;
+
+/** Windows drops toast notifications with the 73-character environment/thread tag. */
+export function threadNotificationTag(environmentId: EnvironmentId, threadId: ThreadId): string {
+  const key = `${environmentId}:${threadId}`;
+  let hash = TAG_HASH_OFFSET_BASIS;
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= BigInt(key.charCodeAt(index));
+    hash = (hash * TAG_HASH_PRIME) & TAG_HASH_MASK;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+/** The request and its id come from the same source, so a subagent's request never takes the parent's id. */
+export function resolveBackgroundThreadRequest(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "hasPendingApprovals" | "hasPendingUserInput" | "pendingSubagentRequest"
+  > & {
+    readonly source: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+  },
+): { readonly request: "approval" | "input" | null; readonly requestId: string | null } {
+  const ownRequestId = thread.source.pendingRuntimeRequest?.id ?? null;
+  if (thread.hasPendingApprovals) return { request: "approval", requestId: ownRequestId };
+  if (thread.pendingSubagentRequest === "approval") return { request: "approval", requestId: null };
+  if (thread.hasPendingUserInput) return { request: "input", requestId: ownRequestId };
+  if (thread.pendingSubagentRequest === "user_input") return { request: "input", requestId: null };
+  return { request: null, requestId: null };
+}
+
+export function observeThreadNotification(thread: EnvironmentThreadShell) {
+  let status = resolveThreadListStatus(thread);
+  if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
+  const needsAttention =
+    status === "input" ||
+    status === "action" ||
+    status === "request" ||
+    status === "approval" ||
+    status === "failed" ||
+    status === "limited";
+  const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
+  // Queued messages become the latest run while a request stays pending, so a request
+  // with an id is keyed by that id alone and announces once.
+  const attention = !needsAttention
+    ? null
+    : requestId !== null
+      ? `${status}:${requestId}`
+      : `${thread.latestRun?.runId ?? ""}:${status}`;
+  const completed = status === "ready" && thread.latestRun?.status === "completed";
+  const settled = completed && !monitorHoldsWakeCompletion(thread.source);
+  const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
+  const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
+  return {
+    status,
+    attention,
+    requestId,
+    settled,
+    completedAt: settled ? completedAt : null,
+    backgroundWake: thread.source.latestRunBackgroundWake === true,
   };
 }
