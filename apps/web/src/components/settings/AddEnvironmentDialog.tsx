@@ -1,3 +1,4 @@
+import { DesktopSsh } from "@t3tools/client-runtime/platform";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
@@ -61,7 +62,6 @@ import {
   threadJumpIndexFromCommand,
 } from "../../keybindings";
 import {
-  parseManualDesktopSshTarget,
   parsePairingUrlFields,
   parseRemotePairingFields,
   formatDesktopSshConnectionError,
@@ -210,7 +210,7 @@ export function AddEnvironmentDialog({
     if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
-        target = parseManualDesktopSshTarget(
+        target = DesktopSsh.parseTarget(
           {
             host: savedBackendSshHost,
             username: savedBackendSshUsername,

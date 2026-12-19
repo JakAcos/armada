@@ -1,6 +1,7 @@
 import { getMessages, msg } from "gt-react";
 import {
   ClientCapabilities,
+  DesktopSsh,
   PlatformConnectionSource,
   Persistence,
 } from "@t3tools/client-runtime/platform";
@@ -36,7 +37,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -264,6 +264,34 @@ const ensureDesktopSshEnvironment = (
     catch: sshPreparationError,
   });
 
+const desktopSshTransport = (bridge: DesktopBridge): DesktopSsh.Transport => ({
+  version: APP_VERSION,
+  resolve: Effect.promise(() => getMessages()),
+  ensure: (target, issuePairingToken, claimTunnel) =>
+    issuePairingToken
+      ? ensureDesktopSshEnvironment(bridge, target, claimTunnel)
+      : Effect.tryPromise({
+          try: () => bridge.ensureSshEnvironment(target, { issuePairingToken: false }),
+          catch: sshPreparationError,
+        }),
+  finishClaim: (claim, retain) => (retain ? Effect.void : releaseSshTunnelClaim(bridge, claim)),
+  describe: (url) =>
+    Effect.tryPromise({
+      try: () => bridge.fetchSshEnvironmentDescriptor(url),
+      catch: sshPreparationError,
+    }),
+  pair: (url, credential) =>
+    Effect.tryPromise({
+      try: () => bridge.bootstrapSshBearerSession(url, credential),
+      catch: sshPreparationError,
+    }),
+  session: (url, token) =>
+    Effect.tryPromise({
+      try: () => bridge.fetchSshSessionState(url, token),
+      catch: sshPreparationError,
+    }),
+});
+
 export const provisionDesktopSshEnvironment = Effect.fn(
   "web.connectionPlatform.ssh.provisionDesktop",
 )(function* (
@@ -272,134 +300,17 @@ export const provisionDesktopSshEnvironment = Effect.fn(
   expectedEnvironmentId?: EnvironmentId,
   claimTunnel = false,
 ) {
-  return yield* Effect.uninterruptibleMask((restore) =>
-    Effect.gen(function* () {
-      const bootstrap = yield* restore(ensureDesktopSshEnvironment(bridge, target, claimTunnel));
-      const claim = bootstrap.tunnelClaim;
-      const provisioned = yield* restore(
-        authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
-      ).pipe(
-        Effect.onExit((exit) =>
-          Exit.isFailure(exit) && claim !== undefined
-            ? releaseSshTunnelClaim(bridge, claim)
-            : Effect.void,
-        ),
-      );
-      if (claim === undefined) return provisioned;
-      return {
-        ...provisioned,
-        finishTunnelClaim: (retain: boolean) =>
-          retain ? Effect.void : releaseSshTunnelClaim(bridge, claim),
-      };
-    }),
+  return yield* DesktopSsh.provision(
+    desktopSshTransport(bridge),
+    target,
+    expectedEnvironmentId,
+    claimTunnel,
   );
 });
 
-const authenticateDesktopSshEnvironment = Effect.fn(
-  "web.connectionPlatform.ssh.authenticateDesktop",
-)(function* (
-  bridge: DesktopBridge,
-  bootstrap: DesktopSshEnvironmentBootstrap,
-  expectedEnvironmentId: EnvironmentId | undefined,
-) {
-  const m = yield* Effect.promise(() => getMessages());
-  const pairingToken = bootstrap.pairingToken;
-  if (pairingToken === null) {
-    return yield* new ConnectionBlockedError({
-      reason: "authentication",
-      detail: m(msg("The SSH environment did not issue a pairing credential.")),
-    });
-  }
-  const descriptor = yield* Effect.tryPromise({
-    try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),
-    catch: sshPreparationError,
-  });
-  if (expectedEnvironmentId !== undefined && descriptor.environmentId !== expectedEnvironmentId) {
-    return yield* new ConnectionBlockedError({
-      reason: "configuration",
-      detail: m(
-        msg`That host reaches ${{ label: descriptor.label }}, a different machine. Add it as its own environment instead.`,
-      ),
-    });
-  }
-  const access = yield* Effect.tryPromise({
-    try: () => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken),
-    catch: (cause) => {
-      const error = sshPreparationError(cause);
-      // A reused remote server on another build can fail to decode the grant
-      // the desktop's runner just minted, and answers 500 on every retry.
-      if (
-        error._tag === "ConnectionBlockedError" ||
-        descriptor.serverVersion === APP_VERSION ||
-        !error.detail.includes("[ssh_http:500]")
-      ) {
-        return error;
-      }
-      return new ConnectionBlockedError({
-        reason: "configuration",
-        detail: m(
-          msg`${{ label: descriptor.label }} runs T3 Code ${{ serverVersion: descriptor.serverVersion }}, but this desktop is ${{ appVersion: APP_VERSION }}, and that server could not accept its pairing. Restart the T3 server on ${{ label: descriptor.label }} so it runs ${{ appVersion: APP_VERSION }}, then retry.`,
-        ),
-      });
-    },
-  });
-  return {
-    environmentId: descriptor.environmentId,
-    label: descriptor.label,
-    bootstrap,
-    bearerToken: access.access_token,
-  };
-});
-
-/** Reuses SSH pairing tokens with all standard scopes to avoid adding a session on each connection. */
 export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ssh.prepareDesktop")(
-  function* (
-    bridge: DesktopBridge,
-    input: {
-      readonly target: DesktopSshEnvironmentTarget;
-      readonly expectedEnvironmentId: EnvironmentId;
-      readonly bearerToken?: string;
-    },
-  ) {
-    const m = yield* Effect.promise(() => getMessages());
-    const bearerToken = input.bearerToken;
-    if (bearerToken !== undefined) {
-      const bootstrap = yield* Effect.tryPromise({
-        try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
-        catch: sshPreparationError,
-      });
-      // Check identity before sending saved credentials or pairing.
-      const descriptor = yield* Effect.tryPromise({
-        try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),
-        catch: sshPreparationError,
-      });
-      if (descriptor.environmentId !== input.expectedEnvironmentId) {
-        return yield* new ConnectionBlockedError({
-          reason: "configuration",
-          detail: m(
-            msg`That host reaches ${{ label: descriptor.label }}, a different machine. Add it as its own environment instead.`,
-          ),
-        });
-      }
-      const session = yield* Effect.tryPromise({
-        try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
-        catch: sshPreparationError,
-      });
-      // Stored grants never widen; re-pair tokens missing newer standard scopes.
-      const granted = session.permissions ?? session.scopes ?? [];
-      if (
-        session.authenticated &&
-        AuthStandardClientScopes.every((scope) => granted.includes(scope))
-      ) {
-        return { bootstrap, bearerToken };
-      }
-    }
-    const provisioned = yield* provisionDesktopSshEnvironment(
-      bridge,
-      input.target,
-      input.expectedEnvironmentId,
-    );
-    return { bootstrap: provisioned.bootstrap, bearerToken: provisioned.bearerToken };
+  function* (bridge: DesktopBridge, input: Parameters<typeof DesktopSsh.prepare>[1]) {
+    return yield* DesktopSsh.prepare(desktopSshTransport(bridge), input);
   },
 );
 
