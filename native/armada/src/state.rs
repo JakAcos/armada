@@ -585,10 +585,11 @@ mod tests {
     #[test]
     fn picking_a_model_routes_the_next_turn_to_that_provider_instance() {
         let mut rt = runtime();
-        rt.update(|s,tx|s.receive(serde_json::from_value(json!({
+        let event = serde_json::from_value(json!({
             "type":"providers","providers":[{"id":"my-instance","name":"Local","enabled":true,"installed":true,
                 "status":"ready","models":[{"slug":"first","name":"First"},{"slug":"other","name":"Other"}]}]
-        })).unwrap(),tx));
+        })).unwrap();
+        rt.update(|s, tx| s.receive(event, tx));
         for key in ["models", "model-my-instance-other"] {
             rt.frame(0.);
             rt.settle_all();

@@ -244,7 +244,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .child(header(s, t))
         .child(t.separator())
-        .child(messages::view(s, t, pad).key("conversation"));
+        .child(messages::view(s, t, pad));
     if let Some(error) = &s.error {
         body = body.child(
             row()

@@ -5,19 +5,23 @@ use rune_kit::{Markdown, MarkdownStyle};
 fn empty(s: &State, t: Theme) -> El {
     let mut page = col().grow(1.).shrink().w_full().center().gap(14.);
     if !s.live {
-        return page.child(icon(&LOGO, 36.).color(t.accent)).child(label(
-            if s.connection == "offline" {
-                "Server offline"
-            } else {
-                "Connecting to your workspace"
-            },
-            16.,
-            540.,
-            t.ink,
-        ));
+        return page
+            .key("connecting")
+            .child(icon(&LOGO, 36.).color(t.accent))
+            .child(label(
+                if s.connection == "offline" {
+                    "Server offline"
+                } else {
+                    "Connecting to your workspace"
+                },
+                16.,
+                540.,
+                t.ink,
+            ));
     }
     let Some(project) = s.project() else {
         return page
+            .key("choose-project")
             .child(icon(&LOGO, 40.).color(t.accent))
             .child(label("Open your first project", 24., 600., t.ink))
             .child(
@@ -26,7 +30,9 @@ fn empty(s: &State, t: Theme) -> El {
             );
     };
     if s.details.loading {
-        return page.child(label("Loading conversation", 14., 500., t.muted));
+        return page
+            .key("loading")
+            .child(label("Loading conversation", 14., 500., t.muted));
     }
     page = page
         .child(icon(&LOGO, 39.).color(t.accent))
@@ -63,7 +69,7 @@ fn empty(s: &State, t: Theme) -> El {
             },
         ));
     }
-    page.child(quick)
+    page.key("welcome").child(quick)
 }
 
 fn message(s: &State, item: &Item, t: Theme) -> El {
@@ -299,11 +305,17 @@ pub(super) fn view(s: &State, t: Theme, pad: f32) -> El {
     }
     if let Some(thread) = s.thread() {
         if let Some(error) = &thread.error {
-            list = list.child(label(error, 13., 450., t.error).wrap().w_full());
+            list = list.child(
+                label(error, 13., 450., t.error)
+                    .key("run-error")
+                    .wrap()
+                    .w_full(),
+            );
         }
         if s.busy() {
             list = list.child(
                 row()
+                    .key("run-state")
                     .gap(8.)
                     .h(26.)
                     .center_y()
@@ -316,6 +328,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32) -> El {
         let id = queued.id.clone();
         list = list.child(
             row()
+                .key(format!("queued-{id}"))
                 .w_full()
                 .center_y()
                 .child(label(
@@ -335,9 +348,10 @@ pub(super) fn view(s: &State, t: Theme, pad: f32) -> El {
         );
     }
     col()
+        .key("conversation")
         .grow(1.)
         .shrink()
         .w_full()
         .scroll(ScrollSpec { stick_bottom: true })
-        .child(list)
+        .child(list.key("timeline"))
 }

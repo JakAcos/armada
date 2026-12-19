@@ -53,11 +53,29 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         }),
     );
     let plan = s.draft.interaction == "plan";
-    controls=controls.child(t.chip("plan",if plan{"Planning"}else{"Plan"},&ic::FILE_TEXT).fill(if plan{t.tint}else{Color::TRANSPARENT})
-        .on_press(|s:&mut State|{
-            s.draft.interaction=if s.draft.interaction=="plan"{"default"}else{"plan"}.into();
-            if let Some(id)=&s.target.thread {s.command(json!({"action":"setInteraction","threadId":id,"interactionMode":s.draft.interaction}));}
-        })).child(spacer());
+    let plan_button = t
+        .chip(
+            "plan",
+            if plan { "Planning" } else { "Plan" },
+            &ic::FILE_TEXT,
+        )
+        .fill(if plan { t.tint } else { Color::TRANSPARENT })
+        .on_press(|s: &mut State| {
+            s.draft.interaction = if s.draft.interaction == "plan" {
+                "default"
+            } else {
+                "plan"
+            }
+            .into();
+            if let Some(id) = &s.target.thread {
+                s.command(json!({
+                    "action": "setInteraction",
+                    "threadId": id,
+                    "interactionMode": s.draft.interaction
+                }));
+            }
+        });
+    controls = controls.child(plan_button).child(spacer());
     if busy {
         controls = controls
             .child(t.button("dispatch", &s.dispatch).on_press(|s: &mut State| {
