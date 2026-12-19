@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
 use rune::AppHandle;
@@ -68,19 +68,21 @@ enum Wire {
     },
 }
 
-struct Backend {
-    child: Child,
-    vault: thread::JoinHandle<()>,
-}
+const UNAVAILABLE: &str = "The server is busy or disconnected. Try again.";
 
 struct Receiver {
     app: AppHandle<State>,
     video: Option<SyncSender<crate::browser::protocol::Frame>>,
+    environment_id: Option<String>,
 }
 
 impl Receiver {
-    fn new(app: AppHandle<State>) -> Self {
-        Self { app, video: None }
+    fn new(app: AppHandle<State>, environment_id: Option<String>) -> Self {
+        Self {
+            app,
+            video: None,
+            environment_id,
+        }
     }
     fn dispatch(&mut self, event: Event) {
         match event {
@@ -96,14 +98,142 @@ impl Receiver {
     }
 }
 
-type Receivers = Arc<Mutex<HashMap<u64, Receiver>>>;
+// Windows outlive any one bridge process; a restarted bridge opens them again.
+#[derive(Default)]
+struct Hub {
+    writer: Option<SyncSender<Option<Wire>>>,
+    generation: u64,
+    windows: HashMap<u64, Receiver>,
+}
+
+impl Hub {
+    fn enqueue(&self, packet: Wire) -> Result<(), &'static str> {
+        self.writer
+            .as_ref()
+            .ok_or(UNAVAILABLE)?
+            .try_send(Some(packet))
+            .map_err(|_| UNAVAILABLE)
+    }
+}
+
+type Shared = Arc<Mutex<Hub>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+enum Document {
+    Loading(mpsc::Receiver<Option<String>>),
+    Ready(Option<String>),
+}
+
+impl Document {
+    fn current(cell: &Mutex<Self>) -> Option<Option<String>> {
+        let mut slot = lock(cell);
+        if let Self::Loading(initial) = &*slot {
+            *slot = Self::Ready(initial.recv().ok()?);
+        }
+        match &*slot {
+            Self::Ready(document) => Some(document.clone()),
+            Self::Loading(_) => None,
+        }
+    }
+}
+
+struct Backend {
+    child: Option<Child>,
+    vault: thread::JoinHandle<()>,
+    save: SyncSender<String>,
+    document: Arc<Mutex<Document>>,
+}
+
+fn line(input: &mut ChildStdin, value: &impl serde::Serialize) -> bool {
+    serde_json::to_writer(&mut *input, value).is_ok() && input.write_all(b"\n").is_ok()
+}
+
+fn write(
+    mut input: ChildStdin,
+    document: Arc<Mutex<Document>>,
+    environment_id: Option<String>,
+    requests: mpsc::Receiver<Option<Wire>>,
+) {
+    let Some(document) = Document::current(&document) else {
+        return;
+    };
+    if !line(
+        &mut input,
+        &Bootstrap {
+            document,
+            environment_id,
+        },
+    ) {
+        return;
+    }
+    for request in requests {
+        let Some(request) = request else { return };
+        if !line(&mut input, &request) {
+            return;
+        }
+    }
+}
+
+fn read(
+    output: ChildStdout,
+    app: AppHandle<State>,
+    hub: Shared,
+    generation: u64,
+    save: SyncSender<String>,
+    document: Arc<Mutex<Document>>,
+) {
+    let mut primary = Receiver::new(app.clone(), None);
+    let mut reader = BufReader::new(output);
+    let mut frame = Vec::new();
+    let fatal = loop {
+        frame.clear();
+        match reader.read_until(b'\n', &mut frame) {
+            Err(_) | Ok(0) => break None,
+            Ok(_) => {}
+        }
+        match serde_json::from_slice::<Event>(&frame) {
+            Ok(Event::Window { window_id, event }) => {
+                if let Some(target) = lock(&hub).windows.get_mut(&window_id) {
+                    target.dispatch(*event);
+                }
+            }
+            Ok(Event::SaveConnections { document: saved }) => {
+                *lock(&document) = Document::Ready(Some(saved.clone()));
+                let _ = save.send(saved);
+            }
+            Ok(event @ Event::Fatal { .. }) => break Some(event),
+            Ok(event) => primary.dispatch(event),
+            Err(error) => {
+                eprintln!(
+                    "Armada received an invalid event at {}:{}",
+                    error.line(),
+                    error.column()
+                );
+                app.update(|s, _| s.error = Some("Could not read a server update.".into()));
+            }
+        }
+    };
+    let stopped = || Event::Fatal {
+        message: "The local server disconnected.".into(),
+    };
+    let mut hub = lock(&hub);
+    if hub.generation == generation {
+        hub.writer = None;
+    }
+    primary.dispatch(fatal.unwrap_or_else(stopped));
+    for target in hub.windows.values_mut() {
+        target.dispatch(stopped());
+    }
+}
 
 pub struct Transport {
     pub app: AppHandle<State>,
     pub images: rune::ImageCache,
-    writer: SyncSender<Option<Wire>>,
+    hub: Shared,
     window_id: Option<u64>,
-    windows: Receivers,
     backend: Option<Backend>,
 }
 
@@ -125,9 +255,11 @@ impl Transport {
         let transport = Self {
             images: Self::image_cache(app.clone()),
             app,
-            writer,
+            hub: Arc::new(Mutex::new(Hub {
+                writer: Some(writer),
+                ..Hub::default()
+            })),
             window_id: None,
-            windows: Receivers::default(),
             backend: None,
         };
         (transport, move || {
@@ -139,108 +271,61 @@ impl Transport {
         })
     }
 
-    pub fn start(handle: AppHandle<State>, environment_id: Option<String>) -> io::Result<Self> {
-        let app = handle.clone();
-        let images = Self::image_cache(handle.clone());
-        let windows = Receivers::default();
-        let recipients = windows.clone();
+    pub fn start(handle: AppHandle<State>) -> Self {
+        let (load, initial) = sync_channel(1);
+        let (save, snapshots) = sync_channel(4);
+        let storage = handle.clone();
+        let vault = thread::spawn(move || crate::profile::vault::run(storage, load, snapshots));
+        Self {
+            images: Self::image_cache(handle.clone()),
+            app: handle,
+            hub: Shared::default(),
+            window_id: None,
+            backend: Some(Backend {
+                child: None,
+                vault,
+                save,
+                document: Arc::new(Mutex::new(Document::Loading(initial))),
+            }),
+        }
+    }
+
+    pub fn spawn(&mut self, environment_id: Option<String>) -> io::Result<()> {
+        let Some(backend) = self.backend.as_mut() else {
+            return Ok(());
+        };
+        if let Some(mut old) = backend.child.take() {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
         let mut child = runtime()?
             .arg("--native")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let mut input = child.stdin.take().expect("piped stdin");
+        let input = child.stdin.take().expect("piped stdin");
         let output = child.stdout.take().expect("piped stdout");
+        backend.child = Some(child);
         let (writer, requests) = sync_channel::<Option<Wire>>(64);
-        let (load, initial) = sync_channel(1);
-        let (save, snapshots) = sync_channel(4);
-        let storage = handle.clone();
-        let vault = thread::spawn(move || crate::profile::vault::run(storage, load, snapshots));
-        thread::spawn(move || {
-            let Ok(document) = initial.recv() else { return };
-            if serde_json::to_writer(
-                &mut input,
-                &Bootstrap {
-                    document,
-                    environment_id,
-                },
-            )
-            .is_err()
-                || input.write_all(b"\n").is_err()
-            {
-                return;
+        let document = backend.document.clone();
+        thread::spawn(move || write(input, document, environment_id, requests));
+        let generation = {
+            let mut hub = lock(&self.hub);
+            hub.generation += 1;
+            for (&window_id, window) in &hub.windows {
+                let _ = writer.try_send(Some(Wire::Window {
+                    window_id,
+                    window_action: "open",
+                    environment_id: window.environment_id.clone(),
+                }));
             }
-            for request in requests {
-                let Some(request) = request else { return };
-                if serde_json::to_writer(&mut input, &request).is_err()
-                    || input.write_all(b"\n").is_err()
-                {
-                    return;
-                }
-            }
-        });
-        thread::spawn(move || {
-            let mut primary = Receiver::new(handle.clone());
-            let mut reported = false;
-            let mut reader = BufReader::new(output);
-            let mut frame = Vec::new();
-            loop {
-                frame.clear();
-                match reader.read_until(b'\n', &mut frame) {
-                    Err(_) | Ok(0) => break,
-                    Ok(_) => {}
-                }
-                match serde_json::from_slice::<Event>(&frame) {
-                    Ok(Event::Window { window_id, event }) => {
-                        if let Some(target) = recipients
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .get_mut(&window_id)
-                        {
-                            target.dispatch(*event);
-                        }
-                    }
-                    Ok(Event::SaveConnections { document }) => {
-                        let _ = save.send(document);
-                    }
-                    Ok(event) => {
-                        let fatal = matches!(event, Event::Fatal { .. });
-                        primary.dispatch(event);
-                        if fatal {
-                            reported = true;
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!(
-                            "Armada received an invalid event at {}:{}",
-                            error.line(),
-                            error.column()
-                        );
-                        handle.update(|s, _| {
-                            s.error = Some("Could not read a server update.".into())
-                        });
-                    }
-                }
-            }
-            let stopped = || Event::Fatal {
-                message: "The local server disconnected.".into(),
-            };
-            if !reported {
-                primary.dispatch(stopped());
-            }
-            for (_, mut target) in recipients.lock().unwrap_or_else(|p| p.into_inner()).drain() {
-                target.dispatch(stopped());
-            }
-        });
-        Ok(Self {
-            app,
-            images,
-            writer,
-            window_id: None,
-            windows,
-            backend: Some(Backend { child, vault }),
-        })
+            hub.writer = Some(writer);
+            hub.generation
+        };
+        let (app, hub) = (self.app.clone(), self.hub.clone());
+        let (save, document) = (backend.save.clone(), backend.document.clone());
+        thread::spawn(move || read(output, app, hub, generation, save, document));
+        Ok(())
     }
 
     pub fn for_window(
@@ -250,19 +335,19 @@ impl Transport {
         environment_id: Option<String>,
     ) -> Result<Self, &'static str> {
         let images = Self::image_cache(app.clone());
-        let mut windows = self.windows.lock().unwrap_or_else(|p| p.into_inner());
-        self.enqueue(Wire::Window {
+        let mut hub = lock(&self.hub);
+        hub.enqueue(Wire::Window {
             window_id: id,
             window_action: "open",
-            environment_id,
+            environment_id: environment_id.clone(),
         })?;
-        windows.insert(id, Receiver::new(app.clone()));
+        hub.windows
+            .insert(id, Receiver::new(app.clone(), environment_id));
         Ok(Self {
             app,
             images,
-            writer: self.writer.clone(),
+            hub: self.hub.clone(),
             window_id: Some(id),
-            windows: self.windows.clone(),
             backend: None,
         })
     }
@@ -271,17 +356,18 @@ impl Transport {
         let Some(id) = self.window_id.take() else {
             return;
         };
-        self.windows
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&id);
+        let writer = {
+            let mut hub = lock(&self.hub);
+            hub.windows.remove(&id);
+            hub.writer.clone()
+        };
+        let Some(writer) = writer else { return };
         let close = Some(Wire::Window {
             window_id: id,
             window_action: "close",
             environment_id: None,
         });
-        if let Err(TrySendError::Full(close)) = self.writer.try_send(close) {
-            let writer = self.writer.clone();
+        if let Err(TrySendError::Full(close)) = writer.try_send(close) {
             thread::spawn(move || {
                 let _ = writer.send(close);
             });
@@ -289,9 +375,7 @@ impl Transport {
     }
 
     fn enqueue(&self, packet: Wire) -> Result<(), &'static str> {
-        self.writer
-            .try_send(Some(packet))
-            .map_err(|_| "The server is busy or disconnected. Try again.")
+        lock(&self.hub).enqueue(packet)
     }
 
     pub fn open_folders(&self, open_folders: Vec<String>) -> Result<(), &'static str> {
@@ -317,10 +401,23 @@ impl Transport {
     }
 
     pub fn shutdown(self) {
-        if let Some(mut owner) = self.backend {
-            let _ = self.writer.send(None);
-            let _ = owner.child.wait();
-            let _ = owner.vault.join();
+        let Some(Backend {
+            child,
+            vault,
+            save,
+            document,
+        }) = self.backend
+        else {
+            return;
+        };
+        drop((save, document));
+        let writer = lock(&self.hub).writer.take();
+        if let Some(writer) = writer {
+            let _ = writer.send(None);
         }
+        if let Some(mut child) = child {
+            let _ = child.wait();
+        }
+        let _ = vault.join();
     }
 }

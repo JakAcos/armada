@@ -34,6 +34,7 @@ mod projects;
 mod protocol;
 mod providers;
 mod queue;
+mod recovery;
 mod reports;
 mod review;
 mod rewind;
@@ -407,6 +408,7 @@ fn spec() -> AppSpec<State> {
             | s.refresh_resized_view(now)
             | s.markup.as_mut().is_some_and(|note| note.expire(now))
             | s.terminal.search_tick(now, tx)
+            | s.restart_due(now, tx)
     });
     spec
 }
@@ -431,12 +433,16 @@ fn main() {
     ));
     let placement = state.placement();
     let mut app = shell::menu(App::new(spec()), false)
+        .recover_panics(true)
         .with_state(state)
         .on_open_url(State::receive_url)
         .on_open_files(State::receive_files)
         .on_open_args(|s, launch, _| s.document_args(launch))
         .on_power(|s, event, _| {
-            if matches!(event, rune::PowerEvent::DidWake { .. }) && s.transport.is_some() {
+            if matches!(event, rune::PowerEvent::DidWake { .. })
+                && s.transport.is_some()
+                && s.recovery.message.is_none()
+            {
                 s.command(serde_json::json!({"action":"connections","request":{"type":"resume"}}));
             }
         })
@@ -448,19 +454,12 @@ fn main() {
     let handle = app.handle();
     app.on_ready(move |_| {
         let session = handle.clone();
-        handle.update(move |s, _| {
+        handle.update(move |s, tx| {
             if s.transport.is_none() {
                 s.alerts.register(session.clone(), false);
-                match Transport::start(session, s.target.environment.clone()) {
-                    Ok(transport) => {
-                        s.transport = Some(transport);
-                        s.restore_capture();
-                    }
-                    Err(error) => {
-                        s.connection = "offline".into();
-                        s.error = Some(format!("Could not start Node. {error}"))
-                    }
-                }
+                s.transport = Some(Transport::start(session));
+                s.restore_capture();
+                s.start_server(tx);
             }
         });
     })

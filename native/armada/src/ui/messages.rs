@@ -42,6 +42,7 @@ fn empty(s: &State, t: Theme) -> El {
                 .iter()
                 .find(|host| s.selected_environment(host))
                 && matches!(s.connection.as_str(), "blocked" | "backoff" | "offline")
+                && s.recovery.message.is_none()
             {
                 let id = host.id.clone();
                 actions = actions.child(
