@@ -46,6 +46,15 @@ it("preserves the default branch warning and never offers mutations to a read-on
     false,
   );
   assert.include(linked.pr, { host: "gitlab.com", repository: "team/development/app", number: 42 });
+  const selfHosted = statusSummary(
+    { ...withPr, pr: { ...withPr.pr, url: "http://Forgejo.test:30731/harbor/lantern/pulls/42" } },
+    false,
+  );
+  assert.include(selfHosted.pr, {
+    host: "forgejo.test:30731",
+    repository: "harbor/lantern",
+    number: 42,
+  });
   const unrelated = statusSummary(
     { ...withPr, pr: { ...withPr.pr, url: "https://github.com/example/project/pull/5" } },
     false,

@@ -85,8 +85,10 @@ export function make({ runtime, registry, environmentId }: Clients) {
         if (refresh) issues.oweDetailRefresh(registry, query);
         return View.issueDetail(yield* read(query, refresh));
       }
-      case "checks":
-        return yield* read(pulls.checks(target(request.input)), refresh);
+      case "checks": {
+        const result = yield* read(pulls.checks(target(request.input)), refresh);
+        return result ?? { checks: [] };
+      }
       case "activity":
         return View.activity(yield* read(pulls.activity(target(request.input)), refresh));
       case "stack":

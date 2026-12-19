@@ -82,6 +82,9 @@ export function issues(result: IssueListResult) {
     })),
     errors: result.errors.map(({ projectTitle, message }) => projectTitle + " · " + message),
     cursors: result.nextCursors,
+    unconfigured: result.trackers
+      .filter((tracker) => !tracker.configured)
+      .map((tracker) => tracker.detail ?? tracker.host),
   };
 }
 

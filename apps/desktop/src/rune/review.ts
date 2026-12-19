@@ -60,7 +60,11 @@ export function statusSummary(status: VcsStatusResult, canWrite: boolean) {
     behind: status.behindCount,
     pr:
       status.pr && link && link.number === status.pr.number
-        ? { ...status.pr, host: link.host, repository: link.repository }
+        ? {
+            ...status.pr,
+            host: (link.authority ?? link.host).toLowerCase(),
+            repository: link.repository,
+          }
         : status.pr,
     changes: status.hasWorkingTreeChanges,
     filesDigest: workingTree.filesDigest,

@@ -1,6 +1,10 @@
-import type { PullRequestActivity, PullRequestThreadComment } from "@t3tools/contracts";
+import {
+  IssueTrackerKind,
+  type PullRequestActivity,
+  type PullRequestThreadComment,
+} from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { activity } from "./forgeRows.ts";
+import { activity, issues } from "./forgeRows.ts";
 
 it("shows inline and whole-request discussions once even when they also appear in the host timeline", () => {
   const reply = (id: string): PullRequestThreadComment => ({
@@ -38,4 +42,25 @@ it("shows inline and whole-request discussions once even when they also appear i
   expect(result.comments.map(({ id }) => id)).toEqual(["c1"]);
   expect(result.threads.map(({ id }) => id)).toEqual(["a", "b"]);
   expect(result.truncated).toBe(true);
+});
+
+it("names the trackers that still need setting up so an empty issue list does not read as no matches", () => {
+  const tracker = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    projectCount: 1,
+    capabilities: null,
+  };
+  const result = issues({
+    viewers: {},
+    trackers: [
+      { ...tracker, configured: true, detail: null },
+      { ...tracker, host: "gitlab.com", configured: false, detail: "Install glab to read issues." },
+      { ...tracker, host: "forgejo.test:30731", configured: false, detail: null },
+    ],
+    entries: [],
+    errors: [],
+    nextCursors: {},
+  });
+  expect(result.unconfigured).toEqual(["Install glab to read issues.", "forgejo.test:30731"]);
 });
