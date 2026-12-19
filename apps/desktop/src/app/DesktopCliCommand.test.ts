@@ -23,7 +23,13 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const environmentFor = (
   path: Path.Path,
-  input: { home: string; baseDir: string; platform?: NodeJS.Platform; isPackaged?: boolean },
+  input: {
+    home: string;
+    baseDir: string;
+    platform?: NodeJS.Platform;
+    isPackaged?: boolean;
+    nodeServerEntry?: string;
+  },
 ) =>
   DesktopEnvironment.DesktopEnvironment.of({
     path,
@@ -34,6 +40,7 @@ const environmentFor = (
     stateDir: path.join(input.baseDir, "userdata"),
     desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
     serverRoot: "/opt/T3 Code/resources/app.asar",
+    nodeServerEntry: input.nodeServerEntry,
     appImagePath: Option.none(),
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
@@ -41,6 +48,7 @@ const commandIn = (
   input: {
     home: string;
     baseDir?: string;
+    nodeServerEntry?: string;
     platform?: NodeJS.Platform;
     isPackaged?: boolean;
     env?: NodeJS.ProcessEnv;
@@ -135,6 +143,46 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
 const hasPosixShell = NodeChildProcess.spawnSync("sh", ["-c", "true"]).status === 0;
 
 it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+  it.effect(
+    "keeps the existing t3 link when a standalone Node package is installed or removed",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const bin = path.join(home, ".local", "bin");
+        const env = { PATH: bin, SHELL: "/bin/sh" };
+        const original = yield* commandIn({ home, env });
+        const { launcherPath, installedPath } = yield* original.install;
+        const nodeServerEntry = path.join(home, "Armada's install", "server", "bin.mjs");
+        const baseDir = path.join(home, ".armada");
+        const standalone = yield* commandIn({ home, env, baseDir, nodeServerEntry });
+        expect((yield* standalone.state).shadowedBy).toBe(installedPath);
+        yield* Effect.flip(standalone.install);
+        yield* standalone.uninstall;
+        expect(yield* fs.readLink(path.join(bin, "t3"))).toBe(launcherPath);
+        yield* original.uninstall;
+        const installed = yield* standalone.install;
+        expect(installed.installedPath).toBe(installedPath);
+        expect(installed.onPath).toBe(true);
+        expect(installed.launcherPath).toBe(path.join(baseDir, "bin", "t3"));
+        const script = yield* fs.readFileString(path.join(baseDir, "bin", "t3"));
+        expect(script).not.toContain("ELECTRON_RUN_AS_NODE");
+        expect(script).toContain("/server/bin.mjs");
+        const other = yield* commandIn({
+          home,
+          env,
+          nodeServerEntry,
+          baseDir: path.join(home, "another profile"),
+        });
+        yield* other.uninstall;
+        yield* original.uninstall;
+        expect((yield* standalone.state).onPath).toBe(true);
+        yield* standalone.uninstall;
+        expect(yield* fs.exists(path.join(bin, "t3"))).toBe(false);
+      }),
+  );
+
   it.effect("links the launcher onto PATH and removes only that link", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
