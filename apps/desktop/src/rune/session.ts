@@ -6,6 +6,7 @@ import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
+import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
 import * as Checkpoints from "./checkpoints.ts";
 import * as Queued from "./queue.ts";
@@ -21,7 +22,13 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isListedThreadLineage } from "@t3tools/contracts";
-import type { ThreadId, OrchestrationV2ShellSnapshot, ServerConfig } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import type {
+  EnvironmentId,
+  ThreadId,
+  OrchestrationV2ShellSnapshot,
+  ServerConfig,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -92,10 +99,50 @@ export const session = Effect.fn("Armada.session")(function* (
   input: Queue.Dequeue<string>,
   output: Queue.Enqueue<object>,
   webOrigin: string | undefined,
+  resume: EnvironmentId | null | undefined,
+) {
+  let active = target.environmentId;
+  if (resume && resume !== active) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const entry = (yield* SubscriptionRef.get(registry.entries)).get(resume);
+    if (Connections.resolveSwitch(entry) === undefined) active = resume;
+    else
+      yield* Queue.offer(output, {
+        type: "environmentChanged",
+        environmentId: active,
+        primary: true,
+      });
+  }
+  yield* Connections.observe(output).pipe(Effect.forkScoped);
+  while (true) {
+    const selected = yield* workspace(
+      active,
+      target.environmentId,
+      input,
+      output,
+      active === target.environmentId ? webOrigin : undefined,
+    ).pipe(Effect.scoped);
+    active = selected.environmentId;
+    // Close all readers for the old environment before telling the window to accept the new one.
+    yield* Queue.offer(output, {
+      type: "environmentChanged",
+      id: selected.id,
+      environmentId: active,
+      primary: active === target.environmentId,
+    });
+  }
+});
+
+const workspace = Effect.fn("Armada.workspace")(function* (
+  environmentId: EnvironmentId,
+  primary: EnvironmentId,
+  input: Queue.Dequeue<string>,
+  output: Queue.Enqueue<object>,
+  webOrigin: string | undefined,
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const { environmentId } = target;
-  const clients = yield* makeClients(target, output);
+  const next = yield* Deferred.make<{ environmentId: EnvironmentId; id: number }>();
+  const clients = yield* makeClients(environmentId, output);
   const auth = createAuthEnvironmentAtoms(clients.runtime);
   const terminal = Terminal.make(clients);
   const review = Review.make(clients);
@@ -141,6 +188,32 @@ export const session = Effect.fn("Armada.session")(function* (
       return;
     }
     const { id, command } = decoded.value;
+    if (!Connections.addressedTo(decoded.value, environmentId, primary)) {
+      yield* send({ type: "result", id, error: "The selected environment changed. Try again." });
+      return;
+    }
+    if (command.action === "connections") {
+      const action = Connections.run(environmentId, command.request).pipe(
+        Effect.matchEffect({
+          onSuccess: Effect.fn("Armada.connections.select")(function* (result) {
+            if (result.selected !== undefined && result.selected !== environmentId) {
+              yield* Deferred.succeed(next, { environmentId: result.selected, id });
+              return yield* Effect.never;
+            }
+            yield* send({ type: "result", id, paired: result.paired });
+          }),
+          onFailure: (error) =>
+            send({
+              type: "result",
+              id,
+              error: thrownErrorMessage(error) ?? "Could not update the connection.",
+            }),
+        }),
+      );
+      if (command.request.type === "pair") yield* action.pipe(Effect.forkScoped);
+      else yield* action;
+      return;
+    }
     if (command.action === "openClient") {
       if (!webOrigin) {
         yield* send({
@@ -336,7 +409,7 @@ export const session = Effect.fn("Armada.session")(function* (
           }),
     ),
   );
-  yield* Effect.all(
+  const observers = Effect.all(
     [
       registry
         .stateChanges(environmentId)
@@ -350,8 +423,12 @@ export const session = Effect.fn("Armada.session")(function* (
       projectEvents,
       Stream.runForEach(notifications.events, send),
       serverEvents,
-      Stream.fromQueue(input).pipe(Stream.runForEach(handle)),
+      Queue.take(input).pipe(Effect.flatMap(handle), Effect.forever),
     ],
-    { concurrency: "unbounded" },
+    { concurrency: "unbounded", discard: true },
+  );
+  return yield* Effect.raceFirst(
+    Deferred.await(next),
+    observers.pipe(Effect.andThen(Effect.never)),
   );
 });

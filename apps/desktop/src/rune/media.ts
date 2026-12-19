@@ -74,7 +74,7 @@ export const read = Effect.fn("Armada.media.read")(function* (
   const signed = yield* runEnvironmentRpcCommand(environmentId, WS_METHODS.assetsCreateUrl, {
     resource: { _tag: "attachment", attachmentId, fileName, mimeType, disposition: "attachment" },
   });
-  const url = resolveAssetUrl(httpBaseUrl, signed.relativeUrl);
+  const url = resolveAssetUrl(yield* httpBaseUrl, signed.relativeUrl);
   if (!url) return { kind: "failed" as const };
   const response = yield* HttpClient.get(url).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),

@@ -123,7 +123,9 @@ impl State {
             return Some("This conversation changed. Select a message again.");
         }
         if preview.files.len() + self.draft.attachments.len() > ATTACHMENT_LIMIT {
-            return Some("Remove attachments from your draft to make room for the recovered files.");
+            return Some(
+                "Remove attachments from your draft to make room for the recovered files.",
+            );
         }
         None
     }

@@ -185,6 +185,10 @@ impl Default for Files {
 }
 
 impl Files {
+    pub fn suspend(&mut self) {
+        self.loading = None;
+        self.read = None;
+    }
     pub fn editor(&self) -> Option<&Editor> {
         self.tabs.get(self.current?)
     }
@@ -663,6 +667,47 @@ mod tests {
             assert_eq!(s.files.current, None);
             assert_eq!(s.files.tabs.len(), 1);
             assert_eq!(s.files.tabs[0].code.text, local);
+        });
+    }
+
+    #[test]
+    fn matching_paths_and_project_ids_keep_separate_edits_and_drafts_on_each_host() {
+        runtime().update(|s, tx| {
+            s.files.tabs[0].code = TextEdit::new("local edit");
+            s.draft.input = TextEdit::new("local draft");
+            let remote = Some("build".to_owned());
+            s.enter_environment(remote.clone(), tx);
+            s.new_thread("project".into(), tx);
+            assert!(s.files.tabs.is_empty());
+            assert!(s.draft.input.text.is_empty());
+            assert!(
+                s.editors()
+                    .any(|(host, f)| host == "This computer" && f.dirty())
+            );
+            s.files.tabs.push(Editor::new(
+                "/work".into(),
+                "src/first.rs".into(),
+                Some("remote".into()),
+            ));
+            s.files.tabs[0].code = TextEdit::new("remote edit");
+            s.draft.input = TextEdit::new("remote draft");
+            s.enter_environment(None, tx);
+            s.new_thread("project".into(), tx);
+            assert_eq!(s.files.tabs[0].code.text, "local edit");
+            assert_eq!(s.draft.input.text, "local draft");
+            assert_eq!(s.editors().filter(|(_, f)| f.dirty()).count(), 2);
+            s.connection_command(json!({"type":"forget","environmentId":"build"}));
+            assert!(
+                s.connections
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("edited files")
+            );
+            s.enter_environment(remote, tx);
+            s.new_thread("project".into(), tx);
+            assert_eq!(s.files.tabs[0].code.text, "remote edit");
+            assert_eq!(s.draft.input.text, "remote draft");
         });
     }
 

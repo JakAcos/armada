@@ -18,6 +18,7 @@ pub enum Panel {
     SaveAttachment,
     Rewind,
     Settings,
+    Connections,
     Project,
     Rename,
     RenameProject,
@@ -29,6 +30,8 @@ pub enum Panel {
 
 #[derive(Clone, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     pub project: String,
     pub thread: Option<String>,
 }
@@ -170,6 +173,7 @@ pub struct State {
     pub tools: Tools,
     pub terminal: crate::terminal::Terminal,
     pub connection: String,
+    pub connections: crate::connections::Connections,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -218,6 +222,7 @@ impl Default for State {
             tools: Default::default(),
             terminal: Default::default(),
             connection: "starting".into(),
+            connections: Default::default(),
             live: false,
             error: None,
             workspace: Workspace::default(),
@@ -334,7 +339,7 @@ impl State {
             || self.editing().is_some_and(crate::queue::Edit::saving)
     }
     pub fn toggle(&mut self, panel: Panel) {
-        if self.preview.is_some() || self.rewind.is_some() {
+        if self.preview.is_some() || self.rewind.is_some() || self.panel == Panel::Connections {
             self.close_panel();
         }
         self.panel = if self.panel == panel {
@@ -345,8 +350,12 @@ impl State {
         self.field.clear();
     }
     pub fn command(&mut self, command: Value) -> Option<u64> {
+        if self.connections.switching() {
+            return None;
+        }
         self.next_id += 1;
         let request = Request {
+            environment_id: self.target.environment.clone(),
             id: self.next_id,
             command,
         };
@@ -361,6 +370,19 @@ impl State {
         }
         Some(self.next_id)
     }
+    pub fn close_panel(&mut self) {
+        self.cancel_rewind();
+        if self.panel == Panel::Connections {
+            self.connections.clear_form();
+        }
+        self.panel = Panel::Closed;
+        if let Some(preview) = self.preview.take()
+            && matches!(preview.content, crate::media::Content::Loading)
+        {
+            self.release(Some(preview.request));
+        }
+    }
+
     pub fn open_client(&mut self) {
         self.close_panel();
         if self.opening_client.is_none() {
@@ -442,6 +464,7 @@ impl State {
             return;
         };
         let target = Target {
+            environment: self.target.environment.clone(),
             project: thread.project_id.clone(),
             thread: Some(id),
         };
@@ -452,6 +475,7 @@ impl State {
         self.archived = false;
         self.switch(
             Target {
+                environment: self.target.environment.clone(),
                 project,
                 thread: None,
             },
@@ -465,12 +489,18 @@ impl State {
         }
     }
     pub fn pick_project(&mut self, tx: &mut Tx) {
+        if !self.local() {
+            self.toggle(Panel::Project);
+            tx.focus("panel-field", false);
+            return;
+        }
         tx.open_folder(
             rune::FileDialogOptions {
                 title: "Open project".into(),
                 ..Default::default()
             },
             |s: &mut Self, answer, tx| match answer {
+                _ if !s.local() => {}
                 Ok(Some(folder)) => {
                     s.field = TextEdit::new(folder.to_string_lossy());
                     s.submit_project(tx);
@@ -591,6 +621,7 @@ impl State {
                 .map_or_else(|| self.target.project.clone(), |t| t.project_id.clone());
             self.switch(
                 Target {
+                    environment: self.target.environment.clone(),
                     project,
                     thread: Some(id),
                 },
@@ -601,6 +632,23 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::SaveConnections { .. } => unreachable!("handled by the private transport"),
+            Event::StorageUnavailable => self.connections.temporary = true,
+            Event::Environments { environments } => self.connections.update(environments),
+            Event::EnvironmentStatus(status) => {
+                self.connections
+                    .statuses
+                    .insert(status.environment_id.clone(), status);
+            }
+            Event::EnvironmentChanged {
+                id,
+                environment_id,
+                primary,
+            } => {
+                if self.connections.request == id {
+                    self.enter_environment((!primary).then_some(environment_id), tx);
+                }
+            }
             Event::Notification(alert) => self.notify(alert, tx),
             Event::Attachment { id, result } => self.attachment_reply(id, result),
             Event::OpenClient { url, link_id } => {
@@ -651,11 +699,12 @@ impl State {
                     if self.target.project.is_empty()
                         && let Some(p) = self.workspace.projects.iter().find(|p| !p.archived)
                     {
-                        self.target.project = p.id.clone();
-                        tx.focus("composer", false);
+                        self.new_thread(p.id.clone(), tx);
                     }
-                    self.switch_files();
-                    self.switch_review();
+                    if !self.target.project.is_empty() {
+                        self.switch_files();
+                        self.switch_review();
+                    }
                 }
                 self.sync_catalog();
             }
@@ -709,13 +758,21 @@ impl State {
             }
             Event::Result {
                 id,
+                paired,
                 thread_id,
                 project_id,
                 error,
-            } => self.finish(id, thread_id, project_id, error, tx),
+            } => {
+                if self.connections.request == Some(id) {
+                    self.connection_result(paired, error);
+                } else {
+                    self.finish(id, thread_id, project_id, error, tx)
+                }
+            }
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
                 self.queue_failed();
+                self.connections.stop_request();
                 self.rewind_failure(None);
                 self.files.failed(None, &message);
                 self.review.failed(None, &message);

@@ -85,7 +85,7 @@ pub struct Preview {
     pub content: Content,
     pub saving: Option<u64>,
     pub notice: Option<&'static str>,
-    request: u64,
+    pub(crate) request: u64,
 }
 
 impl State {
@@ -100,16 +100,6 @@ impl State {
                 saving: None,
                 notice: None,
             });
-        }
-    }
-
-    pub fn close_panel(&mut self) {
-        self.cancel_rewind();
-        self.panel = Panel::Closed;
-        if let Some(preview) = self.preview.take()
-            && matches!(preview.content, Content::Loading)
-        {
-            self.release(Some(preview.request));
         }
     }
 

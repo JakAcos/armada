@@ -183,6 +183,19 @@ pub struct Patch {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    SaveConnections {
+        document: String,
+    },
+    StorageUnavailable,
+    Environments {
+        environments: Vec<crate::connections::Environment>,
+    },
+    EnvironmentStatus(crate::connections::Status),
+    EnvironmentChanged {
+        id: Option<u64>,
+        environment_id: String,
+        primary: bool,
+    },
     Notification(crate::alerts::Alert),
     Attachment {
         id: u64,
@@ -228,6 +241,7 @@ pub enum Event {
     },
     Result {
         id: u64,
+        paired: Option<String>,
         thread_id: Option<String>,
         project_id: Option<String>,
         error: Option<String>,
@@ -243,5 +257,7 @@ pub enum Event {
 #[derive(Serialize)]
 pub struct Request {
     pub id: u64,
+    #[serde(rename = "environmentId", skip_serializing_if = "Option::is_none")]
+    pub environment_id: Option<String>,
     pub command: Value,
 }

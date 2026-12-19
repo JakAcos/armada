@@ -81,6 +81,13 @@ impl Terminal {
         }
     }
 
+    pub fn suspend(&mut self) {
+        self.remember(false);
+        self.panes.clear();
+        self.tabs.clear();
+        self.maximized = false;
+        self.active = 0;
+    }
     fn remember(&mut self, hidden: bool) {
         if let Some(pane) = self.pane() {
             self.layouts.insert(

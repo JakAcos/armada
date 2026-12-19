@@ -5,6 +5,7 @@ mod attachments;
 mod catalog;
 mod checkpoints;
 mod completion;
+mod connections;
 mod files;
 mod media;
 mod profile;
@@ -25,7 +26,9 @@ use std::time::Duration;
 use transport::Transport;
 
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.panel == Panel::Attachment && key.is_command('s') {
+    if key.mods.shift && key.is_command('l') {
+        s.show_connections();
+    } else if s.panel == Panel::Attachment && key.is_command('s') {
         s.choose_destination(tx);
     } else if key.is_command('u') && !key.mods.shift && s.can_attach() {
         s.pick_attachments(tx);
@@ -151,7 +154,7 @@ fn main() {
         handle.update(move |s, _| {
             if s.transport.is_none() {
                 s.alerts.register(session.clone(), false);
-                match Transport::start(session) {
+                match Transport::start(session, s.target.environment.clone()) {
                     Ok(transport) => s.transport = Some(transport),
                     Err(error) => {
                         s.connection = "offline".into();
@@ -165,7 +168,7 @@ fn main() {
         if s.pending_rewind.is_some() {
             s.error = Some("Wait for the conversation to finish rewinding before quitting.".into());
             rune::QuitResponse::Defer
-        } else if s.files.tabs.iter().any(|f| f.dirty() || f.saving()) {
+        } else if s.editors().any(|(_, f)| f.dirty() || f.saving()) {
             s.panel = Panel::Quit;
             rune::QuitResponse::Defer
         } else {

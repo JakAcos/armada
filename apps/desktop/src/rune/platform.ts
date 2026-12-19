@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
-import { DpopProof, ManagedRelay } from "@t3tools/client-runtime/relay";
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
@@ -20,54 +20,17 @@ import {
 import type { AuthClientPresentationMetadata } from "@t3tools/contracts";
 import { RelayWebClientId } from "@t3tools/contracts/relay";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { DpopPublicJwk } from "@t3tools/shared/dpopCommon";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 
-import * as Storage from "./storage.ts";
-
-const decodeJwk = Schema.decodeUnknownEffect(DpopPublicJwk);
-const sessionSigner = DpopProof.layerSigner({
-  keyStore: "memory",
-  loadOrCreateKey: Effect.gen(function* () {
-    const { pair, jwk } = yield* Effect.tryPromise({
-      try: async () => {
-        const pair = await crypto.subtle.generateKey(
-          { name: "ECDSA", namedCurve: "P-256" },
-          false,
-          ["sign", "verify"],
-        );
-        return { pair, jwk: await crypto.subtle.exportKey("jwk", pair.publicKey) };
-      },
-      catch: (cause) =>
-        new DpopProof.DpopProofError({ message: "Could not create a session key.", cause }),
-    });
-    return {
-      publicJwk: yield* decodeJwk(jwk),
-      sign: (input: Uint8Array) =>
-        Effect.tryPromise({
-          try: async () =>
-            new Uint8Array(
-              await crypto.subtle.sign(
-                { name: "ECDSA", hash: "SHA-256" },
-                pair.privateKey,
-                new Uint8Array(input),
-              ),
-            ),
-          catch: (cause) =>
-            new DpopProof.DpopProofError({ message: "Could not sign the request.", cause }),
-        }),
-    };
-  }),
-});
+import type * as Storage from "./storage.ts";
 
 const relay = ManagedRelay.layer({
   relayUrl: "http://relay.invalid",
   clientId: RelayWebClientId,
-}).pipe(Layer.provideMerge(sessionSigner));
+});
 
 const sshUnavailable = () =>
   Effect.fail(
@@ -80,6 +43,7 @@ const sshUnavailable = () =>
 export const connect = Effect.fn("Armada.connect")(function* (
   httpBaseUrl: string,
   credential: string,
+  storage: ReturnType<typeof Storage.layer>,
 ) {
   const metadata: AuthClientPresentationMetadata = {
     label: "Armada",
@@ -100,9 +64,8 @@ export const connect = Effect.fn("Armada.connect")(function* (
     wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
   });
   const platform = Layer.mergeAll(
-    Storage.layer,
     Socket.layerWebSocketConstructorGlobal,
-    relay,
+    relay.pipe(Layer.provideMerge(storage)),
     Layer.succeed(PlatformConnectionSource.PlatformConnectionSource, {
       registrations: Stream.make([new PrimaryConnectionRegistration({ target })]),
     }),

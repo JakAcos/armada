@@ -1,0 +1,318 @@
+use crate::files::{Editor, Files};
+use crate::state::{Panel, State, Target};
+use crate::terminal::Terminal;
+use rune::{TextEdit, Tx};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+#[derive(Deserialize)]
+pub struct Environment {
+    pub id: String,
+    pub label: String,
+    pub primary: bool,
+    pub enabled: bool,
+    pub pinned: bool,
+    pub address: Option<String>,
+}
+
+impl Environment {
+    pub fn name(&self) -> &str {
+        if self.primary {
+            "This computer"
+        } else {
+            &self.label
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub environment_id: String,
+    pub phase: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Default)]
+pub enum Page {
+    #[default]
+    List,
+    Pair,
+    Manage(String),
+    Forget(String),
+}
+
+struct Parked {
+    files: Files,
+    terminal: Terminal,
+    collapsed: std::collections::HashSet<String>,
+    commit: TextEdit,
+    cwd: String,
+}
+
+pub struct Connections {
+    pub hosts: Vec<Environment>,
+    pub statuses: HashMap<String, Status>,
+    pub recent: HashMap<Option<String>, Target>,
+    parked: HashMap<Option<String>, Parked>,
+    pub page: Page,
+    pub host: TextEdit,
+    pub secret: TextEdit,
+    pub code: bool,
+    pub error: Option<String>,
+    pub temporary: bool,
+    pub request: Option<u64>,
+    switching: bool,
+}
+
+impl Default for Connections {
+    fn default() -> Self {
+        Self {
+            hosts: Vec::new(),
+            statuses: HashMap::new(),
+            recent: HashMap::new(),
+            parked: HashMap::new(),
+            page: Page::List,
+            host: TextEdit::new(""),
+            secret: TextEdit::new("").secure(),
+            code: false,
+            request: None,
+            error: None,
+            temporary: false,
+            switching: false,
+        }
+    }
+}
+
+impl Connections {
+    pub fn find(&self, id: &str) -> Option<&Environment> {
+        self.hosts.iter().find(|v| v.id == id)
+    }
+
+    pub fn update(&mut self, mut rows: Vec<Environment>) {
+        rows.sort_by_key(|v| (!v.primary, !v.pinned));
+        self.statuses
+            .retain(|id, _| rows.iter().any(|v| v.id == *id));
+        self.hosts = rows;
+        if let Page::Manage(id) | Page::Forget(id) = &self.page
+            && self.find(id).is_none()
+        {
+            self.page = Page::List;
+        }
+    }
+
+    pub fn clear_form(&mut self) {
+        self.secret = TextEdit::new("").secure();
+        self.host = TextEdit::new("");
+        self.error = None;
+    }
+
+    pub fn switching(&self) -> bool {
+        self.switching
+    }
+
+    pub fn stop_request(&mut self) {
+        self.request = None;
+        self.switching = false;
+    }
+}
+
+impl State {
+    pub fn editors(&self) -> impl Iterator<Item = (&str, &Editor)> {
+        self.files
+            .tabs
+            .iter()
+            .map(|f| (self.environment_name(), f))
+            .chain(self.connections.parked.iter().flat_map(|(id, p)| {
+                let name = self.host_label(id.as_deref());
+                p.files.tabs.iter().map(move |f| (name, f))
+            }))
+    }
+
+    fn host_label(&self, id: Option<&str>) -> &str {
+        id.map_or("This computer", |id| {
+            self.connections
+                .find(id)
+                .map_or("Remote environment", Environment::name)
+        })
+    }
+
+    pub fn local(&self) -> bool {
+        self.target.environment.is_none()
+    }
+
+    pub fn selected_environment(&self, host: &Environment) -> bool {
+        self.target
+            .environment
+            .as_deref()
+            .map_or(host.primary, |id| id == host.id)
+    }
+
+    pub fn environment_name(&self) -> &str {
+        self.host_label(self.target.environment.as_deref())
+    }
+
+    pub fn show_connections(&mut self) {
+        self.close_panel();
+        self.connections.page = Page::List;
+        self.connections.clear_form();
+        self.panel = Panel::Connections;
+    }
+
+    pub fn pair_form(&mut self, code: bool, tx: &mut Tx) {
+        self.connections.clear_form();
+        self.connections.code = code;
+        self.connections.page = Page::Pair;
+        tx.focus(if code { "pair-host" } else { "pair-secret" }, false);
+    }
+
+    pub fn pair(&mut self) {
+        let c = &self.connections;
+        let secret = c.secret.text.trim();
+        if secret.is_empty() || (c.code && c.host.text.trim().is_empty()) {
+            return;
+        }
+        let request = if c.code {
+            json!({"type":"pair","host":c.host.text.trim(),"pairingCode":secret})
+        } else {
+            json!({"type":"pair","pairingUrl":secret})
+        };
+        self.connections.secret = TextEdit::new("").secure();
+        self.connection_command(request);
+    }
+
+    pub fn connection_command(&mut self, request: Value) {
+        if self.connections.request.is_some() {
+            return;
+        }
+        let switching = request["type"] == "switch";
+        if switching
+            && (self.sending()
+                || self.pending_rewind.is_some()
+                || self.queue_busy.is_some()
+                || self.queue_edits.values().any(crate::queue::Edit::saving)
+                || self.review.busy()
+                || !self.downloads.is_empty()
+                || self.files.tabs.iter().any(Editor::saving)
+                || self.draft.attachments.iter().any(|a| a.path.is_none())
+                || self.suggestion.expanding())
+        {
+            self.connections.error =
+                Some("Wait for the current action to finish before switching.".into());
+            return;
+        }
+        if request["type"] == "forget"
+            && let Some(id) = request["environmentId"].as_str()
+            && self
+                .connections
+                .parked
+                .get(&Some(id.to_owned()))
+                .is_some_and(|p| p.files.tabs.iter().any(Editor::dirty))
+        {
+            self.connections.error =
+                Some("Save or close the edited files on that environment first.".into());
+            return;
+        }
+        self.connections.error = None;
+        if let Some(id) = self.command(json!({"action":"connections","request":request})) {
+            self.connections.request = Some(id);
+            self.connections.switching = switching;
+        } else {
+            self.connections.error = self.error.take();
+        }
+    }
+
+    pub fn connection_result(&mut self, paired: Option<String>, error: Option<String>) {
+        self.connections.stop_request();
+        if self.panel != Panel::Connections {
+            self.error = error;
+            return;
+        }
+        self.connections.error = error;
+        if self.connections.error.is_some() {
+            return;
+        }
+        if let Some(id) = paired {
+            self.connections.clear_form();
+            self.connections.page = Page::Manage(id);
+        } else if matches!(self.connections.page, Page::Forget(_)) {
+            self.connections.page = Page::List;
+        }
+    }
+
+    pub fn enter_environment(&mut self, id: Option<String>, tx: &mut Tx) {
+        self.connections.stop_request();
+        self.connections.clear_form();
+        self.connections.page = Page::List;
+        self.panel = Panel::Closed;
+        if self.target.environment == id {
+            return;
+        }
+        self.alerts.dismiss_all();
+        self.alerts.toast = None;
+        let previous = self.target.environment.clone();
+        if !self.target.project.is_empty() {
+            self.drafts
+                .insert(self.target.clone(), std::mem::take(&mut self.draft));
+            self.connections
+                .recent
+                .insert(previous.clone(), self.target.clone());
+        }
+        if let Some(resume) = self.profile.resume.take() {
+            self.connections.recent.insert(previous.clone(), resume);
+        }
+        self.terminal.suspend();
+        self.files.suspend();
+        let height = self.terminal.height;
+        let review = std::mem::take(&mut self.review);
+        self.connections.parked.insert(
+            previous,
+            Parked {
+                files: std::mem::take(&mut self.files),
+                terminal: std::mem::take(&mut self.terminal),
+                collapsed: std::mem::take(&mut self.collapsed),
+                commit: review.message,
+                cwd: review.cwd,
+            },
+        );
+        if let Some(parked) = self.connections.parked.remove(&id) {
+            self.files = parked.files;
+            self.terminal = parked.terminal;
+            self.collapsed = parked.collapsed;
+            self.review.message = parked.commit;
+            self.review.cwd = parked.cwd;
+        }
+        self.terminal.height = height;
+        self.profile.resume = self.connections.recent.remove(&id);
+        self.target = Target {
+            environment: id,
+            ..Default::default()
+        };
+        self.workspace = Default::default();
+        self.draft = Default::default();
+        self.details = Default::default();
+        self.tools.active = None;
+        self.tools.maximized = false;
+        self.checkpoints = Default::default();
+        self.preview = None;
+        self.catalog = Default::default();
+        self.catalog_target = None;
+        self.suggestion = Default::default();
+        self.providers.clear();
+        self.fresh_context = false;
+        self.default_model = None;
+        self.default_access = "approval-required".into();
+        self.dispatch = "auto".into();
+        self.archived = false;
+        self.live = false;
+        self.connection = "connecting".into();
+        self.error = None;
+        self.field.clear();
+        self.feedback.clear();
+        self.answer.clear();
+        self.search.clear();
+        self.profile_changed();
+        tx.focus("composer", false);
+    }
+}

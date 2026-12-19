@@ -63,7 +63,7 @@ export interface ManagedRelayDpopProofInput {
 export class ManagedRelayDpopKeyLoadError extends Schema.TaggedError<ManagedRelayDpopKeyLoadError>()(
   "ManagedRelayDpopKeyLoadError",
   {
-    keyStore: Schema.Literals(["expo-secure-store", "indexed-db", "memory"]),
+    keyStore: Schema.Literals(["expo-secure-store", "indexed-db", "desktop"]),
     cause: Schema.Defect(),
   },
 ) {

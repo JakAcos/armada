@@ -194,12 +194,16 @@ fn access(s: &State, t: Theme, mut list: El) -> El {
 }
 
 fn settings(s: &State, t: Theme, mut list: El) -> El {
-    list = list
-        .child(
+    list =
+        list.child(line(t, "connections", "Connections", false).on_press(State::show_connections));
+    if s.local() {
+        list = list.child(
             line(t, "open-client", "Open in browser", false)
                 .help("Pair the web client with this computer in your default browser")
                 .on_press(State::open_client),
-        )
+        );
+    }
+    list = list
         .child(t.separator())
         .child(
             line(
@@ -384,7 +388,12 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
                 .on_press(|s: &mut State| s.thread_action("restartSession")),
         );
     }
-    if "open in browser".contains(&query) {
+    if "connections pair remote environment".contains(&query) {
+        list = list.child(
+            line(t, "palette-connections", "Connections", false).on_press(State::show_connections),
+        );
+    }
+    if s.local() && "open in browser".contains(&query) {
         list = list.child(
             line(t, "palette-browser", "Open in browser", false).on_press(State::open_client),
         );
@@ -503,7 +512,17 @@ fn workspace(s: &State, t: Theme, mut list: El) -> El {
         );
     }
     if s.target.thread.is_none() {
-        for (name, on) in [("Local checkout", false), ("New worktree", true)] {
+        for (name, on) in [
+            (
+                if s.local() {
+                    "Local checkout"
+                } else {
+                    "Server checkout"
+                },
+                false,
+            ),
+            ("New worktree", true),
+        ] {
             list = list.child(
                 line(t, format!("worktree-{on}"), name, s.draft.worktree == on)
                     .on_press(move |s: &mut State| s.draft.worktree = on),
@@ -612,6 +631,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => ("Commands and skills", Some("Search commands and skills")),
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
+        Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
         Panel::Attachment => ("Attachment", None),
         Panel::Rewind => ("Edit from here?", None),
@@ -676,12 +696,13 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => super::catalog::commands(s, t, list),
         Panel::Access => access(s, t, list),
         Panel::Settings => settings(s, t, list),
+        Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),
         Panel::Actions => actions(s, t, list),
         Panel::Palette => palette(s, t, list),
         Panel::Rewind => rewind(s, t, list),
         Panel::Quit => {
-            let saving = s.files.tabs.iter().any(|f| f.saving());
+            let saving = s.editors().any(|(_, f)| f.saving());
             let mut list = list.child(label(
                 if saving {
                     "Waiting for files to finish saving."
@@ -692,8 +713,9 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 450.,
                 t.muted,
             ));
-            for f in s.files.tabs.iter().filter(|f| f.dirty() || f.saving()) {
-                list = list.child(label(&f.path, 13., 520., t.ink).truncate());
+            for (host, f) in s.editors().filter(|(_, f)| f.dirty() || f.saving()) {
+                list =
+                    list.child(label(format!("{host} / {}", f.path), 13., 520., t.ink).truncate());
             }
             list.child(
                 row()
@@ -709,6 +731,18 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                     ),
             )
         }
+        Panel::Project if !s.local() => list
+            .child(
+                label(
+                    format!("Choose a folder on {}", s.environment_name()),
+                    13.,
+                    480.,
+                    t.muted,
+                )
+                .w_full()
+                .wrap(),
+            )
+            .child(t.primary("open", "Open project").on_press(submit)),
         Panel::Project => list
             .child(
                 t.button("choose-folder", "Browse folders")

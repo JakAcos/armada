@@ -47,15 +47,19 @@ pub(super) fn load(s: &mut State, directory: PathBuf) -> io::Result<Writer> {
     Writer::new(directory, owned)
 }
 
+pub(super) fn ensure_directory(directory: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.recursive(true).create(directory)
+}
+
 impl Snapshot {
     fn save(&self, directory: &Path, owned: &mut HashSet<PathBuf>) -> io::Result<()> {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.recursive(true).create(directory)?;
+        ensure_directory(directory)?;
         let mut retained = HashSet::new();
         for file in self.drafts.iter().flat_map(|d| &d.attachments) {
             if let SavedFile::Managed { id, source, .. } = file
@@ -164,6 +168,7 @@ mod tests {
         state.target.project = "one".into();
         state.draft.input.insert("pending");
         let other = Target {
+            environment: None,
             project: "two".into(),
             thread: Some("t".into()),
         };
