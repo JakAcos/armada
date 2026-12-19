@@ -6,6 +6,8 @@ import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
+import * as Rewind from "./rewind.ts";
+import * as Checkpoints from "./checkpoints.ts";
 import * as Queued from "./queue.ts";
 import * as Catalog from "./catalog.ts";
 import * as Completions from "./completions.ts";
@@ -75,6 +77,7 @@ function providers(config: ServerConfig) {
     id: provider.instanceId,
     name: provider.displayName ?? provider.driver,
     driver: provider.driver,
+    supportsRollback: provider.supportsConversationRollback !== false,
     enabled: provider.enabled,
     installed: provider.installed,
     status: provider.status,
@@ -116,7 +119,10 @@ export const session = Effect.fn("Armada.session")(function* (
           }),
           hasMore: shouldShowLoadEarlierControl(state.history),
           loading: state.history.loading,
-          patch: Option.match(state.data, { onSome: project, onNone: () => null }),
+          patch: Option.match(state.data, {
+            onSome: (data) => project(data, state.history),
+            onNone: () => null,
+          }),
         })),
       );
     }),
@@ -191,6 +197,19 @@ export const session = Effect.fn("Armada.session")(function* (
     }
     if (command.action === "catalog") {
       yield* clients.watch(id, catalog(id, command));
+      return;
+    }
+    if (command.action === "rewind") {
+      const job = Rewind.handle(clients, id, command);
+      if (command.confirm) yield* job.pipe(Effect.flatMap(send), Effect.forkScoped);
+      else yield* clients.watch(id, Stream.fromEffect(job));
+      return;
+    }
+    if (command.action === "checkpointDiff") {
+      yield* clients.watch(
+        id,
+        Stream.fromEffect(Checkpoints.read(environmentId, id, command.input)),
+      );
       return;
     }
     if (command.action === "review") {

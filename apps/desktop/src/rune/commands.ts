@@ -1,3 +1,5 @@
+import * as Rewind from "./rewind.ts";
+import * as Checkpoints from "./checkpoints.ts";
 import * as Queued from "./queue.ts";
 import * as Catalog from "./catalog.ts";
 import * as Completions from "./completions.ts";
@@ -83,6 +85,8 @@ const Command = Schema.Union([
   Review.Command,
   Catalog.Command,
   Queued.Command,
+  Checkpoints.Command,
+  Rewind.Command,
   Completions.Command,
   Schema.Struct({ action: Schema.Literal("openClient") }),
   Schema.Struct({ action: Schema.Literal("cancelPairing"), linkId: TrimmedNonEmptyString }),
@@ -162,6 +166,8 @@ const execute = Effect.fn("Armada.command")(function* (
         | "files"
         | "review"
         | "catalog"
+        | "rewind"
+        | "checkpointDiff"
         | "queue"
         | "complete"
         | "attachment"
