@@ -28,6 +28,7 @@ mod relations;
 mod requests;
 mod review;
 mod sidebar;
+mod tasks;
 mod terminal;
 
 use crate::files::Mode;

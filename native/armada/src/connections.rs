@@ -332,6 +332,7 @@ impl State {
         self.connections.page = Page::List;
         self.private_input = Default::default();
         self.peers = Default::default();
+        self.tasks = Default::default();
         self.moves = Default::default();
         self.projects_form = Default::default();
         self.capture.reset();

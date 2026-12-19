@@ -13,7 +13,6 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
-import { createEnvironmentShellAtoms } from "@t3tools/client-runtime/state/shell";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   createThreadSearchResultsAtomFamily,
@@ -149,7 +148,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const detail = createEnvironmentThreadDetailAtoms(
     createEnvironmentThreadStateAtoms(runtime).stateAtom,
   );
-  const shells = createEnvironmentShellAtoms(runtime);
+  const { shells } = clients;
   const session = createEnvironmentSessionAtoms(runtime).sessionStateValueAtom(environmentId);
   const writeSettings = clients.server.updateSettings.permissionAtom(environmentId);
   const writeFile = clients.writeFile.permissionAtom(environmentId);

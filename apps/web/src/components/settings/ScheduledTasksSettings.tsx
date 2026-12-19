@@ -26,24 +26,20 @@ import {
 import { type ReactNode, useRef, useState } from "react";
 import type {
   EnvironmentId,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
   ScheduledTask,
   ScheduledTaskId,
   ScheduledTaskThreadMode,
   ScheduledTaskSendMode,
-  ScheduledTaskUpsertInput,
   ScheduledTaskWebhookDeliverySummary,
   ThreadId,
 } from "@t3tools/contracts";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
-  parseWebhookFilterDrafts,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
-  cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
   nextLocalHour,
@@ -113,7 +109,7 @@ import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
-import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
@@ -125,22 +121,23 @@ import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { isConfigPending } from "./scopedSettings";
 import {
-  WEBHOOK_SIGNATURE_DEFAULTS,
+  EMPTY_TASK_DRAFT,
   changeDraftProject,
-  scheduleDraftErrors,
+  prepareScheduledTask,
   toDateTimeLocalValue,
-  webhookDeliveryLabel,
-  defaultScheduledTaskProjectId,
-  matchesScheduledTaskScope,
-  scheduleFromDraft,
-  scheduleLabel,
-  scheduledTaskDefaultModel,
-  weekdayShortLabel,
   taskToDraft,
   unbindDraftFromThread,
   type DraftState,
   type ScheduleMode,
   type WorkspaceMode,
+} from "@t3tools/client-runtime/scheduled-task-draft";
+import {
+  webhookDeliveryLabel,
+  defaultScheduledTaskProjectId,
+  matchesScheduledTaskScope,
+  scheduleLabel,
+  scheduledTaskDefaultModel,
+  weekdayShortLabel,
 } from "./scheduledTasksSettings.logic";
 import { Label } from "../ui/label";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
@@ -213,41 +210,6 @@ const SCOPE_SUMMARY_TEMPLATES: Record<string, (values: { environments: string })
     "No tasks on": ({ environments }: { environments: string }) =>
       msg`No tasks on ${{ environments }}`,
   };
-
-const EMPTY_DRAFT: DraftState = {
-  editingId: null,
-  title: "",
-  prompt: "",
-  enabled: true,
-  scheduleMode: "fixed",
-  intervalMinutes: "15",
-  timeOfDay: "09:00",
-  runAt: "",
-  savedRunAt: "",
-  weekdays: new Set([1, 2, 3, 4, 5]),
-  projectId: "",
-  threadId: "",
-  savedThreadId: "",
-  threadMode: "new_thread",
-  sendMode: "queue",
-  workspaceMode: "worktree",
-  baseRef: "",
-  startFromOrigin: true,
-  existingWorktreePath: "",
-  modelSelection: null,
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  gateScript: "",
-  signatureEnabled: false,
-  ...WEBHOOK_SIGNATURE_DEFAULTS,
-  signatureSecret: "",
-  maxDeliveryAgeMinutes: "",
-  replayKey: "",
-  coalesceKey: "",
-  coalesceWindowSeconds: "",
-  filters: [],
-  savedFilters: [],
-};
 
 /** Starting points offered while an environment has no tasks; each opens the editor prefilled. */
 const TASK_TEMPLATES = [
@@ -1711,7 +1673,7 @@ function ScheduledTaskEditorForm({
     task
       ? taskToDraft(task)
       : {
-          ...EMPTY_DRAFT,
+          ...EMPTY_TASK_DRAFT,
           ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         },
@@ -1818,81 +1780,26 @@ function ScheduledTaskEditorForm({
       reportFailure(gt`Scheduled task is incomplete`, gt`Add a title, prompt, project, and model.`);
       return;
     }
-    const parsedFilters = parseWebhookFilterDrafts(draft.filters, messages);
-    if (draft.scheduleMode === "webhook" && "error" in parsedFilters) {
-      reportFailure(gt`Invalid filter`, parsedFilters.error);
-      return;
-    }
-    const schedule = scheduleFromDraft(
+    const prepared = prepareScheduledTask(
       draft,
+      {
+        projectId: selectedProjectId as ProjectId,
+        selection,
+        task,
+        liveTask,
+        worktreeBaseRef,
+        offersThreadModes,
+        offersOnce,
+        offersGateScripts,
+        policy: environment?.serverConfig?.managedPolicy,
+      },
       messages,
-      cannotInheritWebhookSettings(task?.schedule.type, liveTask?.schedule.type),
     );
-    if (schedule === null) {
-      for (const error of scheduleDraftErrors(draft, messages))
-        reportFailure(error.title, error.description);
+    if ("errors" in prepared) {
+      for (const error of prepared.errors) reportFailure(error.title, error.description);
       return;
     }
-    if (
-      schedule.type === "webhook" &&
-      schedule.signature &&
-      (!schedule.signature.header ||
-        (!schedule.signature.secret &&
-          !(liveTask?.schedule.type === "webhook" && liveTask.webhook?.hasSecret)))
-    ) {
-      reportFailure(gt`Signing secret is required`, gt`Enter the signature header and secret.`);
-      return;
-    }
-    if (
-      schedule.type === "interval" &&
-      (!Number.isSafeInteger(schedule.everyMs) || schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS)
-    ) {
-      reportFailure(gt`Invalid interval`, gt`Enter an interval of at least one minute.`);
-      return;
-    }
-    if (schedule.type === "once" && !offersOnce) {
-      reportFailure(
-        gt`Once is not available here`,
-        gt`This environment runs an older T3 Code. Update it to schedule a one-time task, or pick another schedule.`,
-      );
-      return;
-    }
-    if (draft.workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim()) {
-      reportFailure(gt`Checkout path is required`, gt`Enter the path of the checkout to run in.`);
-      return;
-    }
-    const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
-      draft.workspaceMode === "root"
-        ? { type: "root" }
-        : draft.workspaceMode === "existing_worktree"
-          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath.trim() }
-          : {
-              type: "worktree",
-              baseRef: worktreeBaseRef,
-              startFromOrigin: draft.startFromOrigin,
-            };
-    const input: ScheduledTaskUpsertInput = {
-      ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
-      title: draft.title.trim(),
-      prompt: draft.prompt.trim(),
-      enabled: draft.enabled,
-      schedule,
-      projectId: selectedProjectId as ProjectId,
-      threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
-      ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
-      // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
-      ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
-      workspaceStrategy,
-      modelSelection: selection,
-      // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
-      runtimeMode:
-        clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
-        draft.runtimeMode,
-      interactionMode: draft.interactionMode,
-      ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
-      creationSource: "web",
-    };
+    const { input } = prepared;
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
     setSaving(true);

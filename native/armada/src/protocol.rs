@@ -279,6 +279,7 @@ pub enum Event {
         primary: bool,
     },
     Peers(Box<crate::peers::Reply>),
+    Tasks(Box<crate::tasks::Reply>),
     Move(Box<crate::moves::Reply>),
     Devices(Box<crate::devices::Reply>),
     PrivateInput(crate::private_input::Reply),

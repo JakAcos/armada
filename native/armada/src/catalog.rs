@@ -75,6 +75,8 @@ impl State {
     pub fn receive_catalog(&mut self, catalog: Catalog) {
         if catalog.id.is_some() && catalog.id == self.catalog.id {
             self.catalog = catalog;
+        } else if catalog.id.is_some() && catalog.id == self.tasks.catalog.id {
+            self.tasks.catalog = catalog;
         }
     }
 

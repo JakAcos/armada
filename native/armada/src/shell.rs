@@ -80,6 +80,7 @@ pub fn menu(app: App<State>, detached: bool) -> App<State> {
         command("File", "Save", 's', false),
         command("File", "Save As…", 's', true),
         MenuItem::separator().menu("File"),
+        shortcut("File", "Scheduled Tasks…", 't', "mod+alt"),
         command("File", "Settings…", ',', false),
         MenuItem::new("Close Window", |_, tx: &mut Tx| tx.request_user_close()).menu("File"),
     ];
