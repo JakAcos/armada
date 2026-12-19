@@ -41,6 +41,7 @@ const main = Effect.gen(function* () {
   const input = yield* Queue.bounded<string>(64);
   const output = yield* Queue.bounded<object>(64);
   const backend = yield* prepareBackend();
+  yield* Queue.offer(output, backend.carryOver);
   const native = (yield* HostProcess.Arguments).includes("--native");
   const runClient = Effect.gen(function* () {
     yield* backend.ready;

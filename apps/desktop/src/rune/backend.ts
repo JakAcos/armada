@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as CarryOver from "./carryOver.ts";
 import * as Desktop from "./desktop.ts";
 import { backendChildEnvPatch } from "../backend/backendEnvironment.ts";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
@@ -23,7 +24,8 @@ export class BackendStopped extends Schema.TaggedError<BackendStopped>()("Backen
 
 export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
   const path = yield* Path.Path;
-  const bundled = (yield* HostProcess.Arguments)[2] === "--bundled";
+  const args = yield* HostProcess.Arguments;
+  const bundled = args[2] === "--bundled";
   const root = bundled ? import.meta.dirname : path.resolve(import.meta.dirname, "../../../..");
   const entryPath = path.join(root, bundled ? "server/bin.mjs" : "apps/server/src/bin.ts");
   const home = yield* HostProcess.HomeDirectory;
@@ -34,6 +36,11 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
   }
   const t3Home =
     profile || (bundled ? path.join(home, ".armada") : path.join(root, ".t3", "armada"));
+  // Runs before the server starts: the copy replaces the database the server would open.
+  const carryOver = yield* CarryOver.prepare(
+    { home, armadaHome: t3Home, bootstrapRoot: bundled ? undefined : root },
+    args.includes("--carry-over"),
+  );
   const { exposure, cli, launcher } = yield* Desktop.prepare(
     home,
     root,
@@ -117,5 +124,6 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
     httpBaseUrl: httpBaseUrl.origin,
     webOrigin: webClient ? httpBaseUrl.origin : undefined,
     credential,
+    carryOver,
   };
 });

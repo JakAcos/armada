@@ -81,7 +81,7 @@ impl State {
         let Some(transport) = self.transport.as_mut() else {
             return;
         };
-        if let Err(error) = transport.spawn(environment) {
+        if let Err(error) = transport.spawn(environment, false) {
             let message = format!("Could not start Node. {error}");
             self.receive(Event::Fatal { message }, tx);
         }

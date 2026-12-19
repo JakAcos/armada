@@ -300,6 +300,7 @@ pub enum Event {
     },
     Peers(Box<crate::peers::Reply>),
     Imports(crate::imports::Reply),
+    CarryOver(crate::carry_over::Status),
     Preferences(crate::preferences::Reply),
     Tasks(Box<crate::tasks::Reply>),
     Workflows(Box<crate::workflows::Reply>),

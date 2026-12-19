@@ -220,9 +220,11 @@ fn read(
         message: "The local server disconnected.".into(),
     };
     let mut hub = lock(&hub);
-    if hub.generation == generation {
-        hub.writer = None;
+    // A bridge replaced on purpose must not report its exit, or recovery would restart over its successor.
+    if hub.generation != generation {
+        return;
     }
+    hub.writer = None;
     primary.dispatch(fatal.unwrap_or_else(stopped));
     for target in hub.windows.values_mut() {
         target.dispatch(stopped());
@@ -290,16 +292,28 @@ impl Transport {
         }
     }
 
-    pub fn spawn(&mut self, environment_id: Option<String>) -> io::Result<()> {
+    /// Starts a fresh bridge in place of the current one. `carry_over` has it copy the T3 app's
+    /// data into Armada's home before its server starts.
+    pub fn spawn(&mut self, environment_id: Option<String>, carry_over: bool) -> io::Result<()> {
         let Some(backend) = self.backend.as_mut() else {
             return Ok(());
+        };
+        let generation = {
+            let mut hub = lock(&self.hub);
+            hub.generation += 1;
+            hub.writer = None;
+            hub.generation
         };
         if let Some(mut old) = backend.child.take() {
             let _ = old.kill();
             let _ = old.wait();
         }
-        let mut child = runtime()?
-            .arg("--native")
+        let mut command = runtime()?;
+        command.arg("--native");
+        if carry_over {
+            command.arg("--carry-over");
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -309,9 +323,8 @@ impl Transport {
         let (writer, requests) = sync_channel::<Option<Wire>>(64);
         let document = backend.document.clone();
         thread::spawn(move || write(input, document, environment_id, requests));
-        let generation = {
+        {
             let mut hub = lock(&self.hub);
-            hub.generation += 1;
             for (&window_id, window) in &hub.windows {
                 let _ = writer.try_send(Some(Wire::Window {
                     window_id,
@@ -320,8 +333,7 @@ impl Transport {
                 }));
             }
             hub.writer = Some(writer);
-            hub.generation
-        };
+        }
         let (app, hub) = (self.app.clone(), self.hub.clone());
         let (save, document) = (backend.save.clone(), backend.document.clone());
         thread::spawn(move || read(output, app, hub, generation, save, document));
