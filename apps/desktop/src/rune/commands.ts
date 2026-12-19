@@ -36,6 +36,9 @@ import {
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import {
+  ProjectCreateFromThreadInput,
+  ProjectCreateNewInput,
+  ThreadWorkspaceDestination,
   type ChatAttachment,
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -130,6 +133,12 @@ const Command = Schema.Union([
   Checkpoints.Command,
   Rewind.Command,
   Completions.Command,
+  Schema.Struct({ action: Schema.Literal("createProject"), input: ProjectCreateNewInput }),
+  Schema.Struct({ action: Schema.Literal("promote"), input: ProjectCreateFromThreadInput }),
+  Schema.Struct({
+    action: Schema.Literal("relocate"),
+    input: Schema.Struct({ threadId: ThreadId, target: ThreadWorkspaceDestination }),
+  }),
   Schema.Struct({ action: Schema.Literal("ensureScratch") }),
   Schema.Struct({
     action: Schema.Literal("createThread"),
@@ -278,6 +287,9 @@ const execute = Effect.fn("Armada.command")(function* (
         | "complete"
         | "attachment"
         | "exportPlan"
+        | "createProject"
+        | "promote"
+        | "relocate"
         | "ensureScratch"
         | "openClient"
         | "cancelPairing";
@@ -474,9 +486,34 @@ export const run = Effect.fn("Armada.run")(function* (
   clients: Clients,
   command:
     | Parameters<typeof execute>[0]
-    | Extract<typeof Command.Type, { action: "snoozeOptions" | "groupsEnabled" | "ensureScratch" }>,
+    | Extract<
+        typeof Command.Type,
+        {
+          action:
+            | "snoozeOptions"
+            | "groupsEnabled"
+            | "ensureScratch"
+            | "createProject"
+            | "promote"
+            | "relocate";
+        }
+      >,
 ) {
   const { environmentId, registry, server } = clients;
+  if (command.action === "createProject") {
+    return yield* clients.projects.createNew.run(registry, { environmentId, input: command.input });
+  }
+  if (command.action === "promote") {
+    yield* clients.projects.createFromThread.run(registry, { environmentId, input: command.input });
+    return {};
+  }
+  if (command.action === "relocate") {
+    yield* clients.projects.moveThreadWorkspace.run(registry, {
+      environmentId,
+      input: command.input,
+    });
+    return {};
+  }
   if (command.action === "ensureScratch") {
     return yield* createEnsureScratchCommand(clients.runtime).run(registry, {
       environmentId,
