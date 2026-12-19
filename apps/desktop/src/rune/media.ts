@@ -4,6 +4,8 @@ import {
   type AssetResource,
   ChatAttachmentId,
   ThreadId,
+  TurnItemId,
+  NonNegativeInt,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   TrimmedNonEmptyString,
   WS_METHODS,
@@ -37,6 +39,14 @@ const FilePreview = Schema.Struct({
   mimeType: TrimmedNonEmptyString,
   destination: Schema.optionalKey(TrimmedNonEmptyString),
 });
+const ToolImage = Schema.Struct({
+  action: Schema.Literal("toolImage"),
+  threadId: ThreadId,
+  itemId: TurnItemId,
+  index: NonNegativeInt,
+  sizeBytes: Schema.optionalKey(NonNegativeInt),
+  destination: Schema.optionalKey(TrimmedNonEmptyString),
+});
 const InlineImage = Schema.Struct({
   action: Schema.Literal("inlineImage"),
   input: FileLinks.Location,
@@ -46,6 +56,7 @@ export const Command = Schema.Union([
   Attachment,
   FilePreview,
   InlineImage,
+  ToolImage,
   Schema.Struct({
     action: Schema.Literal("exportPlan"),
     destination: TrimmedNonEmptyString,
@@ -54,7 +65,8 @@ export const Command = Schema.Union([
 ]);
 
 export function preview(bytes: Uint8Array) {
-  if (imageMimeTypeFromBytes(bytes)) return { kind: "image" as const, data: bytes.toBase64() };
+  const mimeType = imageMimeTypeFromBytes(bytes);
+  if (mimeType) return { kind: "image" as const, mimeType, data: bytes.toBase64() };
   if (bytes.length > FILE_TEXT_PREVIEW_MAX_BYTES) return { kind: "binary" as const };
   const decoded = Option.liftThrowable(decodeFilePreviewText)(bytes);
   return Option.isSome(decoded)
@@ -97,10 +109,17 @@ export const saveDownload = Effect.fn("Armada.media.saveDownload")(function* <E>
 
 export const read = Effect.fn("Armada.media.read")(function* (
   { environmentId, httpBaseUrl, server, registry }: Clients,
-  request: typeof Attachment.Type | typeof FilePreview.Type | typeof InlineImage.Type,
+  request:
+    | typeof Attachment.Type
+    | typeof FilePreview.Type
+    | typeof InlineImage.Type
+    | typeof ToolImage.Type,
 ) {
   let resource: AssetResource;
-  if (request.action === "attachment") {
+  if (request.action === "toolImage") {
+    const { threadId, itemId, index } = request;
+    resource = { _tag: "tool-output-image", threadId, itemId, index };
+  } else if (request.action === "attachment") {
     const { attachmentId, fileName, mimeType } = request;
     resource = { _tag: "attachment", attachmentId, fileName, mimeType, disposition: "attachment" };
   } else {
@@ -132,7 +151,7 @@ export const read = Effect.fn("Armada.media.read")(function* (
     resource,
   });
   if (
-    request.action === "inlineImage" &&
+    (request.action === "inlineImage" || request.action === "toolImage") &&
     signed.imageDimensions &&
     signed.imageDimensions.width * signed.imageDimensions.height > 36_000_000
   )
@@ -142,10 +161,14 @@ export const read = Effect.fn("Armada.media.read")(function* (
   const response = yield* HttpClient.get(url).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
   );
-  if (request.action !== "inlineImage" && request.destination !== undefined)
+  if (request.action !== "inlineImage" && request.destination !== undefined) {
+    if (request.sizeBytes === undefined) return { kind: "failed" as const };
     return yield* saveDownload(request.destination, request.sizeBytes, response.stream);
+  }
   const limit =
-    request.action === "inlineImage" || request.mimeType.startsWith("image/")
+    request.action === "inlineImage" ||
+    request.action === "toolImage" ||
+    request.mimeType.startsWith("image/")
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
       : FILE_TEXT_PREVIEW_MAX_BYTES;
   let length = 0;
@@ -158,7 +181,10 @@ export const read = Effect.fn("Armada.media.read")(function* (
   );
   if (length > limit) return { kind: "binary" as const };
   const bytes = new Uint8Array(buffer);
-  if (request.action === "inlineImage" && !imageMimeTypeFromBytes(bytes))
+  if (
+    (request.action === "inlineImage" || request.action === "toolImage") &&
+    !imageMimeTypeFromBytes(bytes)
+  )
     return { kind: "binary" as const };
   return preview(bytes);
 });

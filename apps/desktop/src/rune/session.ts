@@ -385,6 +385,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     if (
       command.action === "attachment" ||
       command.action === "exportPlan" ||
+      command.action === "toolImage" ||
       command.action === "inlineImage" ||
       command.action === "filePreview"
     ) {

@@ -306,6 +306,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "prepareDrop"
         | "attachment"
         | "filePreview"
+        | "toolImage"
         | "inlineImage"
         | "openPath"
         | "exportPlan"
