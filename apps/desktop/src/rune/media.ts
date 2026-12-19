@@ -17,7 +17,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type { Clients } from "./clients.ts";
 
-export const Command = Schema.Struct({
+const Attachment = Schema.Struct({
   action: Schema.Literal("attachment"),
   attachmentId: ChatAttachmentId,
   fileName: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
@@ -25,6 +25,15 @@ export const Command = Schema.Struct({
   sizeBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   destination: Schema.optionalKey(TrimmedNonEmptyString),
 });
+
+export const Command = Schema.Union([
+  Attachment,
+  Schema.Struct({
+    action: Schema.Literal("exportPlan"),
+    destination: TrimmedNonEmptyString,
+    markdown: Schema.NonEmptyString,
+  }),
+]);
 
 export function preview(bytes: Uint8Array) {
   if (imageMimeTypeFromBytes(bytes)) return { kind: "image" as const, data: bytes.toBase64() };
@@ -47,6 +56,7 @@ export const saveDownload = Effect.fn("Armada.media.saveDownload")(function* <E>
     directory: path.dirname(destination),
     prefix: ".armada-",
   });
+  yield* fs.chmod(temporary, 0o600);
   let received = 0;
   yield* body.pipe(
     Stream.takeUntil((chunk) => {
@@ -69,7 +79,7 @@ export const saveDownload = Effect.fn("Armada.media.saveDownload")(function* <E>
 
 export const read = Effect.fn("Armada.media.read")(function* (
   { environmentId, httpBaseUrl }: Clients,
-  { attachmentId, fileName, mimeType, sizeBytes, destination }: typeof Command.Type,
+  { attachmentId, fileName, mimeType, sizeBytes, destination }: typeof Attachment.Type,
 ) {
   const signed = yield* runEnvironmentRpcCommand(environmentId, WS_METHODS.assetsCreateUrl, {
     resource: { _tag: "attachment", attachmentId, fileName, mimeType, disposition: "attachment" },
@@ -100,6 +110,15 @@ export const handle = Effect.fn("Armada.media.handle")(function* (
   id: number,
   request: typeof Command.Type,
 ) {
+  if (request.action === "exportPlan") {
+    const bytes = new TextEncoder().encode(request.markdown);
+    const result = yield* saveDownload(
+      request.destination,
+      bytes.byteLength,
+      Stream.make(bytes),
+    ).pipe(Effect.orElseSucceed(() => ({ kind: "failed" as const })));
+    return { type: "attachment", id, result };
+  }
   const result = yield* read(clients, request).pipe(
     Effect.scoped,
     Effect.orElseSucceed(() => ({ kind: "failed" as const })),

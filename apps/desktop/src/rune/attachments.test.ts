@@ -34,6 +34,7 @@ it.effect("a download publishes only complete bytes and never replaces an existi
     assert.equal((yield* saveDownload(target, 3, bytes)).kind, "saved");
     assert.equal((yield* saveDownload(target, 1, Stream.make(Uint8Array.of(7)))).kind, "exists");
     assert.deepEqual(Array.from(yield* fs.readFile(target)), [1, 2, 3]);
+    if (path.sep === "/") assert.equal((yield* fs.stat(target)).mode & 0o077, 0);
     assert.deepEqual(yield* fs.readDirectory(dir), ["photo.png"]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );

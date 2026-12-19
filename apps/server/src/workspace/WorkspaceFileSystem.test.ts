@@ -451,6 +451,25 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("creates an export once and preserves the file if another save claims its path", () =>
+      Effect.gen(function* () {
+        const workspace = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const destination = { cwd, relativePath: "docs/plan.md", createOnly: true };
+        yield* workspace.writeFile({ ...destination, contents: "# Original\n" });
+        const result = yield* workspace
+          .writeFile({ ...destination, contents: "# Replacement\n" })
+          .pipe(Effect.result);
+
+        expect(yield* fileSystem.readFileString(path.join(cwd, destination.relativePath))).toBe(
+          "# Original\n",
+        );
+        expect(result._tag).toBe("Failure");
+      }),
+    );
+
     it.effect("saves over an existing file without rescanning the workspace", () =>
       Effect.gen(function* () {
         const baseEntries = yield* WorkspaceEntries.WorkspaceEntries;

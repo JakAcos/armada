@@ -143,6 +143,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const shells = createEnvironmentShellAtoms(runtime);
   const session = createEnvironmentSessionAtoms(runtime).sessionStateValueAtom(environmentId);
   const writeSettings = clients.server.updateSettings.permissionAtom(environmentId);
+  const writeFile = clients.writeFile.permissionAtom(environmentId);
   const groups = clients.server.threadGroupsEnabledAtom(environmentId);
   const answer = clients.server.answerSecretRequest.permissionAtom(environmentId);
   const store = clients.server.storePastedSecret.permissionAtom(environmentId);
@@ -239,6 +240,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       groups: get(groups),
       privateInputs: get(privateInputs),
       configure: get(writeSettings),
+      writable: get(writeFile),
       authorizing: auth === null,
       operate: auth !== null && sessionGrantsScope(auth, AuthOrchestrationOperateScope),
     };

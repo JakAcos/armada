@@ -16,6 +16,7 @@ pub enum Panel {
     Attach,
     Attachment,
     SaveAttachment,
+    SavePlan,
     Rewind,
     Settings,
     Cli,
@@ -182,6 +183,7 @@ pub struct State {
     pub windows: crate::windows::Windows,
     pub alerts: crate::alerts::Alerts,
     pub preview: Option<crate::media::Preview>,
+    pub export: crate::plans::Export,
     pub downloads: HashSet<u64>,
     pub transport: Option<Transport>,
     pub checkpoints: crate::checkpoints::Checkpoints,
@@ -243,6 +245,7 @@ impl Default for State {
             windows: Default::default(),
             alerts: Default::default(),
             preview: None,
+            export: Default::default(),
             downloads: HashSet::new(),
             transport: None,
             checkpoints: Default::default(),
@@ -401,6 +404,7 @@ impl State {
             || self.network.saving.is_some()
             || self.cli.saving()
             || self.inbox.busy()
+            || self.export.pending.is_some()
             || self.opening_client.is_some()
             || !self.downloads.is_empty()
             || self.files.tabs.iter().any(crate::files::Editor::saving)
@@ -417,6 +421,7 @@ impl State {
                     | Panel::Network
                     | Panel::Cli
                     | Panel::Editors
+                    | Panel::SavePlan
                     | Panel::Providers
                     | Panel::Private
             )
@@ -460,6 +465,9 @@ impl State {
         self.cancel_rewind();
         if self.panel == Panel::Providers {
             self.hide_providers();
+        }
+        if self.panel == Panel::SavePlan {
+            self.export = Default::default();
         }
         if self.panel == Panel::Incoming {
             self.release(self.inbox.lookup);
@@ -718,6 +726,9 @@ impl State {
         self.queue_result(id, error.is_none(), tx);
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
+            if self.plan_finished(id, Some(message.clone())) {
+                return;
+            }
             self.browser.failed(id, &message);
             self.network.failed(id, &message);
             self.editor_reply(crate::editors::Reply {
@@ -1029,6 +1040,7 @@ impl State {
                 self.cli = Default::default();
                 self.editors = Default::default();
                 self.inbox.reset_host();
+                self.export = Default::default();
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
                 self.devices = Default::default();
@@ -1038,6 +1050,7 @@ impl State {
                         | Panel::Network
                         | Panel::Cli
                         | Panel::Editors
+                        | Panel::SavePlan
                         | Panel::Incoming
                         | Panel::OpenLink
                         | Panel::Providers

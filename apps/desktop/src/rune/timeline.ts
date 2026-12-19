@@ -16,6 +16,13 @@ import {
   historyGapSeamsByRow,
   type ThreadHistoryMeta,
 } from "@t3tools/client-runtime/state/threads";
+import {
+  buildProposedPlanMarkdownFilename,
+  canCollapseProposedPlan,
+  normalizePlanMarkdownForExport,
+  proposedPlanPreview,
+  proposedPlanTitle,
+} from "@t3tools/shared/proposedPlanText";
 import { checkpointProjection } from "./checkpoints.ts";
 import * as PrivateInput from "./privateInput.ts";
 import { queueProjection } from "./queue.ts";
@@ -71,7 +78,19 @@ function content(
     case "reasoning":
       return { text: item.text };
     case "proposed_plan":
-      return { text: item.markdown, planId: item.planId };
+      return {
+        text: item.streaming ? item.markdown : normalizePlanMarkdownForExport(item.markdown),
+        plan:
+          item.streaming || item.markdown.trim().length === 0
+            ? undefined
+            : {
+                title: proposedPlanTitle(item.markdown),
+                fileName: buildProposedPlanMarkdownFilename(item.markdown),
+                preview: canCollapseProposedPlan(item.markdown)
+                  ? proposedPlanPreview(item.markdown, 10)
+                  : undefined,
+              },
+      };
     case "todo_list":
       return { text: item.explanation ?? "", steps: item.steps };
     case "file_change":

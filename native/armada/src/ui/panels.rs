@@ -36,6 +36,7 @@ pub(super) fn line(
 
 fn close(s: &mut State, tx: &mut Tx) {
     if s.cli.saving()
+        || s.export.pending.is_some()
         || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
         || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
@@ -60,6 +61,10 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
         }
         Panel::RenameProject => {
             s.command(json!({"action":"project","projectId":s.target.project,"title":title}));
+        }
+        Panel::SavePlan => {
+            s.write_plan();
+            return;
         }
         Panel::SaveAttachment => {
             let path = std::path::PathBuf::from(title);
@@ -698,7 +703,8 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             ("palette-search", "Search in files", Mode::Search),
             ("palette-create", "Create file", Mode::New),
         ] {
-            if title.to_lowercase().contains(&query) {
+            if (mode != Mode::New || s.workspace.writable) && title.to_lowercase().contains(&query)
+            {
                 list = list.child(
                     line(t, key, title, false)
                         .on_press(move |s: &mut State, tx: &mut Tx| s.show_files(mode, tx)),
@@ -917,6 +923,14 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Attachment => ("Attachment", None),
         Panel::Rewind => ("Edit from here?", None),
         Panel::SaveAttachment => ("Save attachment", Some("Absolute path for a new file")),
+        Panel::SavePlan => (
+            "Save plan",
+            Some(if s.export.local {
+                "Absolute path for a new file"
+            } else {
+                "Path relative to the workspace"
+            }),
+        ),
         Panel::Attach => ("Attach a file", Some("Absolute path to a file")),
         Panel::Rename => ("Rename thread", Some("Thread title")),
         Panel::RenameProject => ("Project settings", Some("Project name")),
@@ -965,6 +979,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Cli
             | Panel::Editors
             | Panel::OpenLink
+            | Panel::SavePlan
             | Panel::Incoming
             | Panel::Organize
     ) {
@@ -1007,6 +1022,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Editors => super::editors::view(s, t, list),
         Panel::OpenLink => super::links::enter(s, t, list),
         Panel::Incoming => super::links::view(s, t, list),
+        Panel::SavePlan => super::plans::save(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),

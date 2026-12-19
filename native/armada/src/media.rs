@@ -153,6 +153,15 @@ impl State {
     }
 
     pub fn attachment_reply(&mut self, id: u64, reply: Reply) {
+        if self.export.pending == Some(id) {
+            let error = match reply {
+                Reply::Saved => None,
+                Reply::Exists => Some("That file already exists. Choose another name.".into()),
+                _ => Some("Could not save the plan. Check the folder and try again.".into()),
+            };
+            self.plan_finished(id, error);
+            return;
+        }
         if self.downloads.remove(&id) {
             let message = match reply {
                 Reply::Saved => "Saved",

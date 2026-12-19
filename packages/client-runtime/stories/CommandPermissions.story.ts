@@ -2,6 +2,7 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -57,6 +58,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       const target = Commands.host("target", { label: "Target Host" });
       const other = Commands.host("other", { label: "Other Host" });
       const staticCases = [
+        { method: WS_METHODS.projectsWriteFile, scope: AuthFilesystemWriteScope },
         { method: WS_METHODS.serverRefreshProviders, scope: AuthOrchestrationReadScope },
         { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
         { method: WS_METHODS.previewOpen, scope: AuthPreviewOperateScope },

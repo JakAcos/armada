@@ -458,12 +458,14 @@ mod tests {
         rt.update(|s, tx| {
             s.files.mode = crate::files::Mode::New;
             s.files.query = TextEdit::new("new.txt");
+            s.workspace.writable = true;
             s.submit_file(tx);
             s.files
                 .editor_mut()
                 .unwrap()
                 .code
                 .insert("keep this change");
+            s.workspace.writable = false;
             s.open_thread_window(tx);
             assert!(s.windows.owner.as_ref().unwrap().restore);
             assert!(matches!(s.close_requested(tx), CloseResponse::Defer));

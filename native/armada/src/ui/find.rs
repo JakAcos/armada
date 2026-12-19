@@ -111,6 +111,9 @@ pub(super) fn plain(s: &State, t: Theme, item: &Item, block: El) -> El {
 
 pub(super) fn markdown(s: &State, item: &Item) -> rune_kit::Markdown {
     use rune_kit::markdown::{self, Case, Highlight};
+    if let Some(preview) = super::plans::preview(s, item) {
+        return rune_kit::Markdown::new(preview);
+    }
     let block = rune_kit::Markdown::new(&item.text);
     let f = &s.library.find;
     let query = f.field.text.trim();
