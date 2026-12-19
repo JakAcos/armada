@@ -1,5 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Network from "./network.ts";
+import * as Desktop from "./desktop.ts";
 import { backendChildEnvPatch } from "../backend/backendEnvironment.ts";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import * as Clock from "effect/Clock";
@@ -34,7 +34,13 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
   }
   const t3Home =
     profile || (bundled ? path.join(home, ".armada") : path.join(root, ".t3", "armada"));
-  const exposure = yield* Network.prepare(home, root, t3Home, bundled);
+  const { exposure, cli, launcher } = yield* Desktop.prepare(
+    home,
+    root,
+    t3Home,
+    bundled,
+    entryPath,
+  );
   const {
     bindHost: host,
     port,
@@ -69,6 +75,7 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
     env: {
       ...backendChildEnvPatch(),
       T3CODE_HOME: t3Home,
+      T3CODE_CLI_PATH: Option.getOrUndefined(launcher),
       ...(bundled ? { T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "false" } : {}),
     },
     extendEnv: true,
@@ -102,6 +109,7 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
   return {
     run,
     exposure,
+    cli,
     t3Home,
     bundled,
     ready: Deferred.await(ready),

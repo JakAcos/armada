@@ -5,6 +5,7 @@ import {
   resolveCustomSnooze,
   resolveSnoozePresets,
 } from "@t3tools/client-runtime/state/thread-settled";
+import * as Cli from "./cli.ts";
 import * as PrivateInput from "./privateInput.ts";
 import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
@@ -107,6 +108,7 @@ const Send = Schema.Struct({
 const Command = Schema.Union([
   Connections.Command,
   Network.Command,
+  Cli.Command,
   Browser.Command,
   Providers.Command,
   Library.Command,
@@ -247,6 +249,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "browser"
         | "devices"
         | "network"
+        | "cli"
         | "providerSettings"
         | "library"
         | "privateInput"
