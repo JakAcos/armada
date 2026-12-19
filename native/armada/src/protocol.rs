@@ -202,6 +202,9 @@ pub enum Event {
     },
     Devices(Box<crate::devices::Reply>),
     Network(crate::network::Reply),
+    BrowserTabs(crate::browser::protocol::Tabs),
+    Browser(Box<crate::browser::protocol::Reply>),
+    BrowserFrame(crate::browser::protocol::Frame),
     Notification(crate::alerts::Alert),
     Attachment {
         id: u64,

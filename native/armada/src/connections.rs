@@ -349,6 +349,7 @@ impl State {
         self.tools.active = None;
         self.tools.maximized = false;
         self.checkpoints = Default::default();
+        self.browser = Default::default();
         self.preview = None;
         self.catalog = Default::default();
         self.catalog_target = None;

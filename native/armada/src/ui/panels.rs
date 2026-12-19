@@ -415,6 +415,14 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             line(t, "palette-network", "Network access", false).on_press(State::show_network),
         );
     }
+    if s.thread().is_some()
+        && s.browser.available
+        && "browser preview web page local server".contains(&query)
+    {
+        list = list.child(
+            line(t, "palette-preview", "Browser preview", false).on_press(State::show_browser),
+        );
+    }
     if s.local() && "open in browser".contains(&query) {
         list = list.child(
             line(t, "palette-browser", "Open in browser", false).on_press(State::open_client),

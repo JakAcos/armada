@@ -142,10 +142,7 @@ impl State {
         if self.target.thread.is_none() {
             return;
         }
-        self.close_panel();
-        self.release_files();
-        self.release_review();
-        self.tools.active = Some(Tool::Checkpoints);
+        self.activate_tool(Tool::Checkpoints);
         self.read_checkpoints(page);
     }
 

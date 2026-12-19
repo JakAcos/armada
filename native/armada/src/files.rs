@@ -1,4 +1,4 @@
-use crate::state::{Panel, State, Tool};
+use crate::state::{State, Tool};
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
 use serde_json::json;
@@ -262,11 +262,8 @@ impl State {
     }
 
     pub fn show_files(&mut self, mode: Mode, tx: &mut Tx) {
-        self.panel = Panel::Closed;
+        self.activate_tool(Tool::Files);
         self.release_files();
-        self.release_review();
-        self.release_checkpoints();
-        self.tools.active = Some(Tool::Files);
         let cwd = self.workspace_cwd().unwrap_or_default().to_owned();
         if self.files.cwd != cwd {
             self.files.cwd = cwd;
@@ -388,9 +385,7 @@ impl State {
 
     pub fn open_file(&mut self, path: String, line: Option<usize>, tx: &mut Tx) {
         self.switch_files();
-        self.release_review();
-        self.release_checkpoints();
-        self.tools.active = Some(Tool::Files);
+        self.activate_tool(Tool::Files);
         if let Some(index) = self.files.find(&path) {
             if let Some(n) = line {
                 self.files.tabs[index].goto(n);

@@ -36,7 +36,7 @@ impl Stored {
     }
 }
 
-fn suggested_name(name: &str) -> String {
+pub fn suggested_name(name: &str) -> String {
     let name = name
         .rsplit(['/', '\\'])
         .next()

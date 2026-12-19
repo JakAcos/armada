@@ -97,6 +97,7 @@ impl Transport {
             }
         });
         thread::spawn(move || {
+            let mut decoder = None;
             let mut reader = BufReader::new(output);
             let mut frame = Vec::new();
             loop {
@@ -106,6 +107,13 @@ impl Transport {
                     Ok(_) => {}
                 }
                 match serde_json::from_slice::<Event>(&frame) {
+                    Ok(Event::BrowserFrame(frame)) => {
+                        let worker = decoder
+                            .get_or_insert_with(|| crate::browser::frames::decoder(handle.clone()));
+                        if worker.send(frame).is_err() {
+                            break;
+                        }
+                    }
                     Ok(Event::SaveConnections { document }) => {
                         let _ = save.send(document);
                     }

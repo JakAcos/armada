@@ -1,3 +1,4 @@
+mod browser;
 mod catalog;
 mod checkpoints;
 mod composer;
@@ -222,6 +223,17 @@ fn header(s: &State, t: Theme) -> El {
                 .window_drag(),
         );
     if s.thread().is_some() {
+        if s.browser.available {
+            bar = bar.child(
+                t.tool("toggle-browser", "Browser preview", &browser::GLOBE)
+                    .fill(if s.tools.active == Some(Tool::Browser) {
+                        t.tint
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .on_press(State::toggle_browser),
+            );
+        }
         bar = bar.child(
             t.tool("thread-changes", "Thread changes", &ic::CLOCK)
                 .fill(if s.tools.active == Some(Tool::Checkpoints) {
@@ -334,6 +346,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
         let view = match tool {
+            Tool::Browser => browser::view(s, t),
             Tool::Files => files::view(s, t, height),
             Tool::Review => review::view(s, t),
             Tool::Checkpoints => checkpoints::view(s, t),
