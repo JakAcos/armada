@@ -17,10 +17,12 @@ import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { ProviderInstanceMutation } from "./providerInstance.ts";
 import { requiredScopesForServerSettingsPatch, ServerSettingsPatch } from "./settings.ts";
+import { SecretRequestAnswerInput } from "./secretRequest.ts";
 import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverUpdateProvider]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthStart]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRespond]: AuthProvidersManageScope,
@@ -138,6 +140,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
+const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
@@ -162,6 +165,14 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  // A provider reference reads a named credential. Typed fields can have the same names.
+  if (
+    method === WS_METHODS.secretsAnswerRequest &&
+    input !== undefined &&
+    decodeSecretRequestAnswer(input).answer.type === "reference"
+  ) {
+    return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
+  }
   if (method === WS_METHODS.serverUpdateSettings && input !== undefined)
     return requiredScopesForSettingsUpdate(input);
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {

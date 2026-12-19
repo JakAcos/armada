@@ -27,6 +27,7 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   sessionGrantsScope,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
@@ -43,6 +44,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { Clients } from "./clients.ts";
+import * as PrivateInput from "./privateInput.ts";
 import * as Relationships from "./relationships.ts";
 import { timeline } from "./timeline.ts";
 
@@ -135,6 +137,20 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const session = createEnvironmentSessionAtoms(runtime).sessionStateValueAtom(environmentId);
   const writeSettings = clients.server.updateSettings.permissionAtom(environmentId);
   const groups = clients.server.threadGroupsEnabledAtom(environmentId);
+  const answer = clients.server.answerSecretRequest.permissionAtom(environmentId);
+  const store = clients.server.storePastedSecret.permissionAtom(environmentId);
+  const privateInputs = Atom.make((get) => {
+    const config = get(clients.server.configValueAtom(environmentId));
+    const auth = get(session);
+    return {
+      answer: get(answer),
+      store: config?.pastedSecretFiles === true && get(store),
+      sources:
+        auth && sessionGrantsScope(auth, AuthProvidersManageScope)
+          ? PrivateInput.references(config)
+          : [],
+    };
+  });
   const queries = createOrchestrationEnvironmentAtoms(runtime, {
     shellState: shells.stateValueAtom,
   });
@@ -209,6 +225,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       paging: page.status,
       removed: get(removal),
       groups: get(groups),
+      privateInputs: get(privateInputs),
       configure: get(writeSettings),
       authorizing: auth === null,
       operate: auth !== null && sessionGrantsScope(auth, AuthOrchestrationOperateScope),

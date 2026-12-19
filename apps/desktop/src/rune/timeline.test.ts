@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { decode } from "./commands.ts";
+import { inspect } from "./privateInput.ts";
 import { approvalText, splice } from "./timeline.ts";
 
 describe("Rune desktop protocol", () => {
@@ -26,6 +27,28 @@ describe("Rune desktop protocol", () => {
     assert.deepEqual(apply(["older", "request"]), { start: 2, remove: 0, insert: [] });
     apply([]);
     apply(["new"]);
+  });
+
+  it("keeps key values out of clipboard replies and accounts for previously stored names", () => {
+    const token = "sk-or-v1-" + "b0".repeat(32);
+    const draft =
+      "CALLS (saved in `/home/test/secrets/files/" +
+      "a".repeat(32) +
+      "`; read it inside commands and never print it)";
+    assert.deepEqual(inspect("first\nCALLS=" + token + "\nlast", draft), {
+      names: ["CALLS"],
+      remaining: "first\nlast",
+      reserved: ["CALLS"],
+    });
+    const single = "\u2002CALLS=" + token;
+    const start = Buffer.byteLength("\u2002CALLS=");
+    assert.deepEqual(inspect(single, ""), {
+      names: ["CALLS"],
+      remaining: "",
+      reserved: [],
+      single: [start, start + token.length],
+    });
+    assert.deepEqual(inspect("regular clipboard text", draft), { names: [] });
   });
 
   it("shows hidden controls and both ends of oversized approval commands", () => {

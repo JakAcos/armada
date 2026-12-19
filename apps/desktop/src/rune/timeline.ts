@@ -17,6 +17,7 @@ import {
   type ThreadHistoryMeta,
 } from "@t3tools/client-runtime/state/threads";
 import { checkpointProjection } from "./checkpoints.ts";
+import * as PrivateInput from "./privateInput.ts";
 import { queueProjection } from "./queue.ts";
 
 export function approvalText(text: string | undefined) {
@@ -48,7 +49,10 @@ function requests(data: OrchestrationV2ThreadProjection) {
   };
 }
 
-function content(item: OrchestrationV2TurnItem) {
+function content(
+  item: OrchestrationV2TurnItem,
+  visibility: OrchestrationV2ProjectedTurnItem["visibility"],
+) {
   switch (item.type) {
     case "user_message":
     case "assistant_message":
@@ -118,7 +122,7 @@ function content(item: OrchestrationV2TurnItem) {
         detail: typeof item.output === "string" ? item.output : undefined,
       };
     case "secret_request":
-      return { text: item.label, detail: item.reason };
+      return PrivateInput.card(item, visibility);
     case "link_request":
       return { text: item.reason };
     default:
@@ -147,7 +151,7 @@ function present(
     kind: item.type,
     ...(forkable ? { forkable } : {}),
     status: item.status,
-    ...content(item),
+    ...content(item, projectedItem.visibility),
   };
 }
 

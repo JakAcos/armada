@@ -12,6 +12,7 @@ mod messages;
 mod network;
 mod organize;
 mod panels;
+mod private_input;
 mod providers;
 mod queue;
 mod relations;

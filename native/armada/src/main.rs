@@ -12,6 +12,7 @@ mod files;
 mod library;
 mod media;
 mod network;
+mod private_input;
 mod profile;
 mod protocol;
 mod providers;
@@ -40,6 +41,16 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return false;
+    }
+    if s.panel == Panel::Private {
+        if key.key == Key::Escape || key.is_command('q') {
+            s.dismiss_private(tx);
+            if key.is_command('q') && !s.private_input.saving() {
+                tx.request_quit();
+            }
+            return true;
+        }
+        return s.private_input.saving();
     }
     if s.panel == Panel::Providers && key.key == Key::Escape {
         s.provider_back(tx);
@@ -221,10 +232,13 @@ fn main() {
         });
     })
     .on_quit_request(|s, _| {
-        if s.pending_rewind.is_some() {
+        if s.private_input.saving() {
+            rune::QuitResponse::Defer
+        } else if s.pending_rewind.is_some() {
             s.error = Some("Wait for the conversation to finish rewinding before quitting.".into());
             rune::QuitResponse::Defer
         } else if s.editors().any(|(_, f)| f.dirty() || f.saving()) {
+            s.close_panel();
             s.panel = Panel::Quit;
             rune::QuitResponse::Defer
         } else {

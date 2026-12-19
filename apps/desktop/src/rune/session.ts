@@ -6,6 +6,7 @@ import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
 import { DesktopServerExposure } from "../backend/DesktopServerExposure.ts";
+import * as PrivateInput from "./privateInput.ts";
 import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
 import * as Browser from "./browser.ts";
@@ -209,6 +210,13 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       )
         yield* action.pipe(Effect.forkScoped);
       else yield* action;
+      return;
+    }
+    if (command.action === "privateInput") {
+      yield* clients.watch(
+        id,
+        Stream.fromEffect(PrivateInput.handle(clients, id, command.request)),
+      );
       return;
     }
     if (command.action === "library") return yield* library.handle(id, command.request);

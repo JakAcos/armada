@@ -128,6 +128,14 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       const providerInstanceMutation = { operation: "remove", instanceId: "codex_work" };
       const providerOnly = { patch: {}, providerInstanceMutation };
       const combined = { patch: { hideTaggedThreads: true }, providerInstanceMutation };
+      const secretRequest = { threadId, turnItemId: "item" };
+      const referenceAnswer = {
+        ...secretRequest,
+        answer: {
+          type: "reference",
+          reference: { provider: "personal", reference: "op://vault/item/field" },
+        },
+      };
       const prepareInput = { cwd: "/repo", reference: "123", mode: "worktree", threadId };
       const stackedActions = [
         "commit",
@@ -144,6 +152,25 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         Commands.expectDenied(target, WS_METHODS.vcsInit, {
           requiredPermission: AuthSourceControlWriteScope,
         }),
+        Commands.expectAllowed(target, WS_METHODS.secretsStorePasted),
+        Commands.expectAllowed(target, WS_METHODS.secretsAnswerRequest, {
+          input: {
+            ...secretRequest,
+            answer: { type: "save", values: { provider: "x", reference: "text" } },
+          },
+        }),
+        Commands.expectDenied(target, WS_METHODS.secretsAnswerRequest, {
+          input: referenceAnswer,
+          requiredPermission: AuthProvidersManageScope,
+        }),
+        Commands.grant(target, [AuthProvidersManageScope]),
+        Commands.expectDenied(target, WS_METHODS.secretsStorePasted),
+        Commands.expectDenied(target, WS_METHODS.secretsAnswerRequest, {
+          input: referenceAnswer,
+          requiredPermission: AuthOrchestrationOperateScope,
+        }),
+        Commands.grant(target, [AuthOrchestrationOperateScope, AuthProvidersManageScope]),
+        Commands.expectAllowed(target, WS_METHODS.secretsAnswerRequest, { input: referenceAnswer }),
 
         Commands.grant(target, [AuthSourceControlWriteScope]),
         Commands.expectAllowed(target, WS_METHODS.vcsInit),

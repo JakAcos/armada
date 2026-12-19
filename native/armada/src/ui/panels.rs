@@ -35,7 +35,9 @@ pub(super) fn line(
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
-    if s.panel == Panel::Network && s.network.saving.is_some() {
+    if (s.panel == Panel::Network && s.network.saving.is_some())
+        || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
+    {
         return;
     }
     if s.connections.login.is_some() {
@@ -751,6 +753,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         s.panel
     };
     let (title, placeholder) = match panel {
+        Panel::Private => (super::private_input::title(s), None),
         Panel::SshLogin => ("SSH authentication", None),
         Panel::Models => ("Choose a model", Some("Search providers and models")),
         Panel::Traits => ("Model options", None),
@@ -805,7 +808,12 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         );
     if matches!(
         panel,
-        Panel::SshLogin | Panel::Connections | Panel::Devices | Panel::Network | Panel::Organize
+        Panel::Private
+            | Panel::SshLogin
+            | Panel::Connections
+            | Panel::Devices
+            | Panel::Network
+            | Panel::Organize
     ) {
         content = content.modal_tx(true, close).on_escape(close);
     } else if panel == Panel::Providers {
@@ -833,6 +841,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     }
     let list = col().w_full().gap(3.);
     let list = match panel {
+        Panel::Private => super::private_input::view(s, t, list),
         Panel::SshLogin => super::connections::login(s, t, list),
         Panel::Models => models(s, t, list),
         Panel::Traits => super::catalog::traits(s, t, list),

@@ -104,6 +104,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .pt(6.)
         .wrap()
         .on_edit(|s: &mut State| &mut s.draft.input)
+        .on_input_paste(State::paste_draft)
         .on_key_preview(State::composer_key)
         .on_submit(State::send);
     let mut controls = row()
