@@ -327,6 +327,7 @@ impl State {
         self.peers = Default::default();
         self.moves = Default::default();
         self.projects_form = Default::default();
+        self.capture.reset();
         self.panel = Panel::Closed;
         if self.target.environment == id {
             return;

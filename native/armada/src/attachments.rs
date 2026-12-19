@@ -13,6 +13,8 @@ pub struct Attachment {
     #[serde(skip)]
     pub id: Uuid,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<crate::capture::Info>,
     pub path: Option<PathBuf>,
     #[serde(skip)]
     temporary: Option<Arc<TempDir>>,
@@ -31,6 +33,7 @@ impl Attachment {
         Some(Self {
             id: Uuid::new_v4(),
             name,
+            capture: None,
             path: Some(path.to_owned()),
             managed: false,
             thumbnail: None,
@@ -42,6 +45,7 @@ impl Attachment {
         Self {
             id,
             name,
+            capture: None,
             managed: true,
             thumbnail: None,
             path: Some(directory.path().join(id.to_string())),
@@ -58,6 +62,8 @@ pub enum SavedFile {
         id: Uuid,
         #[serde(default = "pasted_image")]
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture: Option<crate::capture::Info>,
         #[serde(skip)]
         source: Option<Arc<TempDir>>,
     },
@@ -92,6 +98,7 @@ impl SavedFile {
                 name: file.name.clone(),
                 id: file.id,
                 source: file.temporary.clone(),
+                capture: file.capture.clone(),
             }
         } else {
             Self::Local(path.clone())
@@ -101,8 +108,11 @@ impl SavedFile {
     pub fn restore(self, directory: &Path) -> Option<Attachment> {
         match self {
             Self::Local(path) => Attachment::path(&path),
-            Self::Managed { id, name, .. } => Some(Attachment {
+            Self::Managed {
+                id, name, capture, ..
+            } => Some(Attachment {
                 id,
+                capture,
                 path: Some(directory.join(managed_name(id, &name))),
                 name,
                 temporary: None,
@@ -284,6 +294,7 @@ impl State {
         self.draft.attachments.push(Attachment {
             id,
             name: pasted_image(),
+            capture: None,
             path: None,
             managed: true,
             thumbnail: Some(transport.images.load_scaled(image.png().to_vec(), 24., 2.)),

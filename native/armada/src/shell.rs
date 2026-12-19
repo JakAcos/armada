@@ -70,6 +70,7 @@ fn shortcut(menu: &str, title: &str, letter: char, chord: &str) -> MenuItem<Stat
 pub fn menu(app: App<State>, detached: bool) -> App<State> {
     let mut items = vec![
         command("File", "New Thread", 'n', false),
+        shortcut("File", "Capture a Window…", 'u', "mod+alt"),
         shortcut("File", "New Project…", 'n', "mod+alt"),
         shortcut("File", "Change Workspace…", 'o', "mod+alt"),
         command("File", "Open Project…", 'o', false),

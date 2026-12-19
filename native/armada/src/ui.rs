@@ -1,4 +1,5 @@
 mod browser;
+mod capture;
 mod catalog;
 mod checkpoints;
 mod cli;
