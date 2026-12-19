@@ -15,6 +15,7 @@ import * as Browser from "./browserInput.ts";
 import * as Network from "./network.ts";
 import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
+import * as Linked from "./linked.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
@@ -123,6 +124,7 @@ const Command = Schema.Union([
   PrivateInput.Command,
   Moves.Command,
   Peers.Command,
+  Linked.Command,
   Devices.Command,
   Terminal.Command,
   Media.Command,

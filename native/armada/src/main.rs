@@ -280,6 +280,13 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     } else if key.is_command('q') {
         tx.request_quit();
     } else if key.key == Key::Escape {
+        if s.panel == Panel::Closed
+            && s.tools.active == Some(Tool::Relations)
+            && s.library.links.peer.is_some()
+        {
+            s.close_linked(tx);
+            return true;
+        }
         if s.panel == Panel::Closed && s.tools.active == Some(Tool::Relations) && s.related_back() {
             return true;
         }

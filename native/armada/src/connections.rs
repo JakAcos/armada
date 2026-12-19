@@ -83,6 +83,7 @@ pub struct Connections {
     pub host: TextEdit,
     pub secret: TextEdit,
     pub method: Method,
+    pub expected: Option<String>,
     pub discovered: Vec<Host>,
     pub login: Option<Login>,
     pub password: TextEdit,
@@ -104,6 +105,7 @@ impl Default for Connections {
             host: TextEdit::new(""),
             secret: TextEdit::new("").secure(),
             method: Method::Link,
+            expected: None,
             discovered: Vec::new(),
             login: None,
             password: TextEdit::new("").secure(),
@@ -134,6 +136,7 @@ impl Connections {
     }
 
     pub fn clear_form(&mut self) {
+        self.expected = None;
         self.secret = TextEdit::new("").secure();
         self.host = TextEdit::new("");
         self.error = None;
@@ -246,7 +249,11 @@ impl State {
         let request = match c.method {
             Method::Link if !secret.is_empty() => json!({"type":"pair","pairingUrl":secret}),
             Method::Code if !secret.is_empty() && !host.is_empty() => {
-                json!({"type":"pair","host":host,"pairingCode":secret})
+                let mut body = json!({"type":"pair","host":host,"pairingCode":secret});
+                if let Some(id) = &c.expected {
+                    body["expectedEnvironmentId"] = json!(id);
+                }
+                body
             }
             Method::Ssh if !host.is_empty() => json!({"type":"ssh","host":host}),
             _ => return,

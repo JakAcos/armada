@@ -110,7 +110,7 @@ fn pairing(s: &State, t: Theme, mut list: El) -> El {
     }
     list = list.child(
         label(
-            "Use a link or code from the T3 server you want to control.",
+            if c.expected.is_some(){"Enter a pairing code from the linked machine. Armada will verify its identity before using the code."}else{"Use a link or code from the T3 server you want to control."},
             13.,
             450.,
             t.muted,

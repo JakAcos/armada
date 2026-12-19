@@ -153,6 +153,12 @@ pub(super) fn banner(s: &State, t: Theme, pad: f32) -> El {
                     .disabled(blocked)
                     .on_press(State::follow_move),
             );
+        } else if s.workspace.peer_support {
+            bar = bar.child(
+                t.primary("read-departure", "Read conversation")
+                    .disabled(blocked)
+                    .on_press(State::read_departure),
+            );
         } else {
             bar = bar.child(
                 t.button("pair-move", "Connect to machine")

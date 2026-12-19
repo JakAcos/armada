@@ -32,6 +32,7 @@ export const Command = Schema.Struct({
       type: Schema.Literal("pair"),
       host: TrimmedNonEmptyString,
       pairingCode: TrimmedNonEmptyString,
+      expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
     }),
     Schema.Struct({
       type: Schema.Literals(["switch", "retry", "forget"]),

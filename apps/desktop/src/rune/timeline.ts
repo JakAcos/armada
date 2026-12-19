@@ -58,7 +58,7 @@ function requests(data: OrchestrationV2ThreadProjection) {
   };
 }
 
-function content(
+export function content(
   item: OrchestrationV2TurnItem,
   visibility: OrchestrationV2ProjectedTurnItem["visibility"],
 ) {
@@ -200,11 +200,9 @@ export function splice<T>(
   };
 }
 
-export function timeline() {
-  const queue = queueProjection();
-  const checkpoints = checkpointProjection();
+export function projectItems() {
   let previous: OrchestrationV2ThreadProjection["visibleTurnItems"] | undefined;
-  return (data: OrchestrationV2ThreadProjection, history: ThreadHistoryMeta) => {
+  return (data: OrchestrationV2ThreadProjection) => {
     const next = data.visibleTurnItems;
     const patch = splice(
       previous ?? [],
@@ -222,6 +220,18 @@ export function timeline() {
       start: patch.start,
       remove: patch.remove,
       insert: patch.insert.map((item) => present(item, data)),
+    };
+  };
+}
+
+export function timeline() {
+  const queue = queueProjection();
+  const checkpoints = checkpointProjection();
+  const items = projectItems();
+  return (data: OrchestrationV2ThreadProjection, history: ThreadHistoryMeta) => {
+    const next = data.visibleTurnItems;
+    return {
+      ...items(data),
       gaps: history.gaps?.length
         ? Object.fromEntries(
             [

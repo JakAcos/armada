@@ -1,4 +1,5 @@
 mod find;
+pub mod linked;
 mod organize;
 mod relations;
 pub(super) use find::Find;
