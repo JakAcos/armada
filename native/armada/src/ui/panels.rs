@@ -37,6 +37,7 @@ pub(super) fn line(
 fn close(s: &mut State, tx: &mut Tx) {
     if s.cli.saving()
         || s.export.pending.is_some()
+        || s.peers.pending.is_some()
         || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
         || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
@@ -234,6 +235,10 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
         .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
         .child(line(t, "open-links", "Open link", false).on_press(State::open_link_panel))
         .child(line(t, "settings-devices", "Device access", false).on_press(State::show_devices));
+    if s.workspace.peer_support {
+        list = list
+            .child(line(t, "settings-peers", "Linked machines", false).on_press(State::show_peers));
+    }
     if s.local() {
         list = list
             .child(
@@ -587,6 +592,10 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             .on_press(State::open_thread_window),
         );
     }
+    if s.workspace.peer_support && "linked machines link environment agent peer".contains(&query) {
+        list = list
+            .child(line(t, "palette-peers", "Linked machines", false).on_press(State::show_peers));
+    }
     if "device access pair permissions authorized clients revoke".contains(&query) {
         list = list.child(
             line(t, "palette-devices", "Device access", false).on_press(State::show_devices),
@@ -917,6 +926,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Editors => ("Open in", None),
         Panel::OpenLink => ("Open link", None),
         Panel::Incoming => ("Review link", None),
+        Panel::Peers => (super::peers::title(s), None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -946,7 +956,9 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         .role("dialog")
         .a11y_modal()
         .label(title)
-        .w(if panel == Panel::Providers {
+        .w(if panel == Panel::Peers {
+            538f32
+        } else if panel == Panel::Providers {
             632f32
         } else if panel == Panel::Attachment {
             760f32
@@ -975,6 +987,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::SshLogin
             | Panel::Connections
             | Panel::Devices
+            | Panel::Peers
             | Panel::Network
             | Panel::Cli
             | Panel::Editors
@@ -1023,6 +1036,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::OpenLink => super::links::enter(s, t, list),
         Panel::Incoming => super::links::view(s, t, list),
         Panel::SavePlan => super::plans::save(s, t, list),
+        Panel::Peers => super::peers::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),
@@ -1130,6 +1144,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 s.provider_settings.scroll_key()
             } else if panel == Panel::Organize {
                 s.library.organizer.page.title()
+            } else if panel == Panel::Peers {
+                super::peers::title(s)
             } else if panel == Panel::Devices {
                 super::devices::scroll_key(&s.devices.page)
             } else if panel == Panel::Network && s.network.change.is_some() {

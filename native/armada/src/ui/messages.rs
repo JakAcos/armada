@@ -195,6 +195,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
             }
             block = super::media::links(block.pt(5.).child(rendered), item, t).child(tools);
         }
+        "link_request" => return super::peers::card(s, t, item, block),
         "secret_request" => return super::private_input::card(s, t, item, block),
         "todo_list" => {
             block = block.padding(12.).radius(10.).border(1., t.line);

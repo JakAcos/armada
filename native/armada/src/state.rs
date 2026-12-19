@@ -26,6 +26,7 @@ pub enum Panel {
     Connections,
     SshLogin,
     Devices,
+    Peers,
     Providers,
     Network,
     Private,
@@ -194,6 +195,7 @@ pub struct State {
     pub connection: String,
     pub connections: crate::connections::Connections,
     pub browser: crate::browser::Browser,
+    pub peers: crate::peers::Peers,
     pub devices: crate::devices::Devices,
     pub network: crate::network::Network,
     pub cli: crate::cli::Cli,
@@ -257,6 +259,7 @@ impl Default for State {
             connections: Default::default(),
             browser: Default::default(),
             devices: Default::default(),
+            peers: Default::default(),
             network: Default::default(),
             cli: Default::default(),
             editors: Default::default(),
@@ -400,6 +403,7 @@ impl State {
             || self.queue_edits.values().any(crate::queue::Edit::saving)
             || self.review.busy()
             || self.private_input.pending.is_some()
+            || self.peers.pending.is_some()
             || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
             || self.cli.saving()
@@ -418,6 +422,7 @@ impl State {
                 self.panel,
                 Panel::Connections
                     | Panel::Devices
+                    | Panel::Peers
                     | Panel::Network
                     | Panel::Cli
                     | Panel::Editors
@@ -485,6 +490,10 @@ impl State {
         }
         if self.panel == Panel::Network {
             self.close_network();
+        }
+        if self.panel == Panel::Peers {
+            let peers = std::mem::take(&mut self.peers);
+            self.release(peers.watch);
         }
         if self.panel == Panel::Devices {
             self.hide_devices();
@@ -742,6 +751,7 @@ impl State {
                 error: Some(message.clone()),
             });
             self.provider_settings.failed(id, &message);
+            self.peers.failed(id, &message);
             self.devices.failed(id, &message);
             self.files.failed(Some(id), &message);
             self.review.failed(Some(id), &message);
@@ -831,6 +841,7 @@ impl State {
             }
             Event::Relations(reply) => self.relations_reply(reply, tx),
             Event::RelatedPreview(reply) => self.related_preview(*reply, tx),
+            Event::Peers(reply) => self.peer_reply(*reply, tx),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
@@ -891,6 +902,7 @@ impl State {
                     let gained_access = !self.workspace.operate && data.operate;
                     self.workspace = data;
                     self.validate_private(tx);
+                    self.validate_peers();
                     self.check_popout(tx);
                     if self.live {
                         if gained_access {
@@ -988,6 +1000,7 @@ impl State {
                     }
                 }
                 self.validate_private(tx);
+                self.validate_peers();
                 self.reveal_hit(tx);
             }
             Event::Result {
@@ -1043,10 +1056,12 @@ impl State {
                 self.export = Default::default();
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
+                self.peers = Default::default();
                 self.devices = Default::default();
                 if matches!(
                     self.panel,
                     Panel::Devices
+                        | Panel::Peers
                         | Panel::Network
                         | Panel::Cli
                         | Panel::Editors

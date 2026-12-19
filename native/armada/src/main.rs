@@ -15,6 +15,7 @@ mod library;
 mod links;
 mod media;
 mod network;
+mod peers;
 mod plans;
 mod private_input;
 mod profile;
@@ -66,8 +67,11 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return s.private_input.saving();
     }
-    if matches!(s.panel, Panel::Incoming | Panel::OpenLink | Panel::SavePlan) {
-        if s.export.pending.is_some() {
+    if matches!(
+        s.panel,
+        Panel::Incoming | Panel::OpenLink | Panel::SavePlan | Panel::Peers
+    ) {
+        if s.export.pending.is_some() || s.peers.pending.is_some() {
             return true;
         }
         if key.key == Key::Escape && !s.inbox.busy() && !s.connections.switching() {
@@ -155,6 +159,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_browser(tx);
     } else if key.mods.alt && key.is_command('p') {
         s.show_providers();
+    } else if key.mods.alt && key.mods.shift && key.is_command('l') {
+        s.show_peers();
     } else if key.mods.alt && key.is_command('l') {
         s.show_devices();
     } else if key.mods.shift && key.is_command('l') {

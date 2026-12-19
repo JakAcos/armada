@@ -108,6 +108,10 @@ pub struct Group {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Workspace {
+    #[serde(rename = "peerSupport")]
+    pub peer_support: bool,
+    #[serde(rename = "peerAnswer")]
+    pub peer_answer: bool,
     pub authorizing: bool,
     pub operate: bool,
     #[serde(rename = "privateInputs")]
@@ -142,6 +146,7 @@ pub struct Item {
     pub deletions: Option<u64>,
     pub exit_code: Option<i32>,
     pub child_thread_id: Option<String>,
+    pub link_request: Option<crate::peers::Card>,
     pub secret: Option<crate::private_input::Card>,
     pub plan: Option<crate::plans::Plan>,
     #[serde(default)]
@@ -252,6 +257,7 @@ pub enum Event {
         environment_id: String,
         primary: bool,
     },
+    Peers(Box<crate::peers::Reply>),
     Devices(Box<crate::devices::Reply>),
     PrivateInput(crate::private_input::Reply),
     Network(crate::network::Reply),

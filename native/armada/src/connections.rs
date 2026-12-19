@@ -324,6 +324,7 @@ impl State {
         self.connections.clear_form();
         self.connections.page = Page::List;
         self.private_input = Default::default();
+        self.peers = Default::default();
         self.panel = Panel::Closed;
         if self.target.environment == id {
             return;
