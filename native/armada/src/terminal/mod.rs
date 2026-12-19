@@ -1,3 +1,4 @@
+mod find;
 pub(crate) mod input;
 pub mod links;
 pub mod screen;
@@ -38,6 +39,7 @@ pub struct Pane {
     pub id: String,
     pub screen: Screen,
     pub links: links::Links,
+    pub find: find::Find,
     pub status: String,
     pub focused: bool,
     pub confirm_close: bool,
@@ -111,6 +113,7 @@ impl Pane {
             id,
             thread,
             links: Default::default(),
+            find: Default::default(),
             screen: Screen::new(Grid::new(80, 16)),
             status: "starting".into(),
             focused: false,
@@ -358,6 +361,11 @@ impl State {
             pane.paste = None;
             pane.confirm_close = false;
         }
+        if pane.find.open
+            && (frame.grid != Some(pane.screen.size) || !frame.data.is_empty() || frame.reset)
+        {
+            pane.find.stale = true;
+        }
         pane.status = frame.status;
         pane.pid = frame.pid;
         pane.error = frame.error;
@@ -484,6 +492,17 @@ impl State {
             }
             return true;
         }
+        if find::shortcut(key, 'f') {
+            self.show_terminal_find(tx);
+            return true;
+        }
+        if pane.find.open && (key.key == Key::Escape || key.is_command('g')) {
+            return self.terminal_find_key(key, tx);
+        }
+        if find::shortcut(key, 'a') {
+            pane.screen.select_all();
+            return true;
+        }
         if key.is_command('c')
             && (key.mods.shift || key.mods.logo || pane.screen.term.selection.is_some())
             && let Some(text) = pane
@@ -493,6 +512,7 @@ impl State {
                 .filter(|s| !s.is_empty())
         {
             tx.copy(text);
+            pane.screen.term.selection = None;
         } else if key.is_command('v') || (key.key == Key::Insert && key.mods.shift) {
             let watch = pane.watch;
             tx.read_clipboard(move |s: &mut State, data, _| {

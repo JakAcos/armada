@@ -182,6 +182,47 @@ pub(super) fn cells(
     body
 }
 
+fn search(pane: &Pane, index: usize, t: Theme) -> El {
+    row()
+        .key("terminal-find-bar")
+        .w_full()
+        .h(38.)
+        .center_y()
+        .px(12.)
+        .gap(6.)
+        .child(
+            text_input(&pane.find.field, TextStyle::new(13.5, 440.))
+                .key("terminal-find")
+                .label("Find in terminal")
+                .single_line()
+                .w(0.)
+                .min_w(0.)
+                .grow(1.)
+                .h(30.)
+                .px(8.)
+                .radius(6.)
+                .fill(t.bg)
+                .color(t.ink)
+                .placeholder("Find in terminal", t.muted)
+                .on_edit(move |s: &mut State| &mut s.terminal.panes[index].find.field)
+                .on_input_change(|_: &mut State, tx| tx.request_poll())
+                .on_key_preview(State::terminal_find_key),
+        )
+        .child(label(pane.find.label(), 12., 470., t.muted))
+        .child(
+            t.tool("terminal-previous", "Previous match", &ic::CHEVRON_UP)
+                .on_press(|s: &mut State, tx: &mut Tx| s.step_terminal_find(true, tx)),
+        )
+        .child(
+            t.tool("terminal-next", "Next match", &ic::CHEVRON_DOWN)
+                .on_press(|s: &mut State, tx: &mut Tx| s.step_terminal_find(false, tx)),
+        )
+        .child(
+            t.tool("close-terminal-find", "Close search", &ic::CLOSE)
+                .on_press(State::close_terminal_find),
+        )
+}
+
 fn toolbar(s: &State, pane: &Pane, t: Theme) -> El {
     let mut tabs = row()
         .key("shell-tabs")
@@ -256,6 +297,18 @@ fn toolbar(s: &State, pane: &Pane, t: Theme) -> El {
     }
     bar = bar
         .child(
+            t.tool(
+                "find-terminal",
+                if cfg!(target_os = "macos") {
+                    "Find in terminal (Cmd+F)"
+                } else {
+                    "Find in terminal (Ctrl+Shift+F)"
+                },
+                &ic::SEARCH,
+            )
+            .on_press(State::show_terminal_find),
+        )
+        .child(
             t.tool("split-terminal", "Split right", &SIDE)
                 .on_press(|s: &mut State, tx: &mut Tx| s.split_terminal(false, tx)),
         )
@@ -321,6 +374,9 @@ pub(super) fn view(s: &State, pane: &Pane, t: Theme, height: f32) -> El {
         );
     }
     panel = panel.child(toolbar(s, pane, t));
+    if pane.find.open {
+        panel = panel.child(search(pane, s.terminal.active, t));
+    }
     if let Some(text) = pane.links.url.as_ref().or(pane.links.error.as_ref()) {
         let mut actions = row()
             .key("shell-link")
