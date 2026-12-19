@@ -3,16 +3,12 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  type ModelCapabilities,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared/model";
+export { getProviderModelCapabilities } from "@t3tools/shared/model";
 
-const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
-  optionDescriptors: [],
-});
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
   "codex",
@@ -83,42 +79,6 @@ export function resolveSelectableProvider(
     return requestedEntry.driver;
   }
   return providers.find((candidate) => candidate.enabled)?.driver ?? DEFAULT_DRIVER_KIND;
-}
-
-export function getProviderModelCapabilities(
-  models: ReadonlyArray<ServerProviderModel>,
-  model: string | null | undefined,
-  provider: ProviderDriverKind,
-  includePlanAgent = false,
-): ModelCapabilities {
-  const slug = resolveSelectableModel(provider, model, models);
-  const selectedModel = models.find((candidate) => candidate.slug === slug);
-  const caps = selectedModel?.capabilities ?? EMPTY_CAPABILITIES;
-  if (includePlanAgent) {
-    return caps;
-  }
-  return withoutPlanAgentOption(caps);
-}
-
-function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
-  return {
-    ...caps,
-    optionDescriptors: (caps.optionDescriptors ?? []).flatMap((descriptor) => {
-      if (descriptor.type !== "select" || descriptor.id !== "agent") {
-        return [descriptor];
-      }
-      const options = descriptor.options.filter((option) => option.id !== "plan");
-      if (options.length === 0) {
-        return [];
-      }
-      const { currentValue: storedValue, ...rest } = descriptor;
-      const currentValue =
-        storedValue && options.some((option) => option.id === storedValue)
-          ? storedValue
-          : options.find((option) => option.isDefault)?.id;
-      return [{ ...rest, options, ...(currentValue ? { currentValue } : {}) }];
-    }),
-  };
 }
 
 export function getDefaultServerModel(

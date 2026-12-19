@@ -10,6 +10,8 @@ pub enum Panel {
     #[default]
     Closed,
     Models,
+    Traits,
+    Commands,
     Access,
     Attach,
     Attachment,
@@ -35,6 +37,7 @@ pub struct Draft {
     pub input: TextEdit,
     pub attachments: Vec<Attachment>,
     pub model: Option<Model>,
+    pub fresh: Option<uuid::Uuid>,
     pub access: String,
     pub interaction: String,
     pub worktree: bool,
@@ -49,6 +52,7 @@ impl Default for Draft {
             input: TextEdit::new(""),
             attachments: Vec::new(),
             model: None,
+            fresh: None,
             access: String::new(),
             interaction: "default".into(),
             worktree: false,
@@ -62,6 +66,7 @@ struct PendingSend {
     id: u64,
     target: Target,
     text: String,
+    fresh: Option<uuid::Uuid>,
     attachments: Vec<Attachment>,
 }
 
@@ -71,6 +76,7 @@ pub struct Details {
     pub approvals: Vec<Approval>,
     pub questions: Vec<Questionnaire>,
     pub queue: Vec<QueuedRun>,
+    pending_fork_runs: Vec<String>,
     pub loading: bool,
     pub has_more: bool,
     pub expanded: HashSet<String>,
@@ -79,6 +85,23 @@ pub struct Details {
 }
 
 impl Details {
+    pub fn fork_source<'a>(&self, item: &'a Item) -> Option<(&'a str, &'a str)> {
+        let run = item.run_id.as_ref()?;
+        if !item.forkable || self.pending_fork_runs.contains(run) {
+            return None;
+        }
+        Some((item.source_thread_id.as_deref()?, run))
+    }
+
+    pub fn latest_fork(&self) -> Option<(&str, &str)> {
+        let item = self
+            .items
+            .iter()
+            .rev()
+            .find(|item| item.kind == "assistant_message" && item.status == "completed")?;
+        self.fork_source(item)
+    }
+
     fn apply(&mut self, patch: Patch) -> bool {
         if patch.reset {
             self.items.clear();
@@ -104,6 +127,7 @@ impl Details {
         self.approvals = patch.approvals;
         self.questions = patch.user_inputs;
         self.queue = patch.queued;
+        self.pending_fork_runs = patch.pending_fork_runs;
         true
     }
 }
@@ -136,6 +160,11 @@ pub struct State {
     pub error: Option<String>,
     pub workspace: Workspace,
     pub providers: Vec<Provider>,
+    pub catalog: crate::catalog::Catalog,
+    pub catalog_target: Option<(String, Model)>,
+    pub suggestion: crate::completion::Suggestion,
+    pub hide_skills: bool,
+    pub fresh_context: bool,
     pub target: Target,
     pub details: Details,
     pub draft: Draft,
@@ -174,6 +203,11 @@ impl Default for State {
             error: None,
             workspace: Workspace::default(),
             providers: Vec::new(),
+            catalog: Default::default(),
+            catalog_target: None,
+            suggestion: Default::default(),
+            hide_skills: false,
+            fresh_context: false,
             target: Target::default(),
             details: Details::default(),
             draft: Draft::default(),
@@ -256,7 +290,7 @@ impl State {
                 Some(Model {
                     instance_id: p.id.clone(),
                     model: m.slug.clone(),
-                    options: None,
+                    options: Vec::new(),
                 })
             })
     }
@@ -355,6 +389,8 @@ impl State {
                     file.load_thumbnail(&transport.images);
                 }
             }
+            self.cancel_completions();
+            self.sync_catalog();
             self.switch_terminal(tx);
             self.switch_files();
             self.switch_review();
@@ -420,8 +456,11 @@ impl State {
             },
         );
     }
-    pub fn send(&mut self, _tx: &mut Tx) {
+    pub fn send(&mut self, tx: &mut Tx) {
         if !self.can_send() {
+            return;
+        }
+        if self.local_command(tx) {
             return;
         }
         let Some(model) = self.model() else {
@@ -430,9 +469,12 @@ impl State {
             return;
         };
         let text = self.draft.input.text.clone();
-        let mut request = json!({"action":"send","projectId":self.target.project, "threadId": self.target.thread,
+        let mut request = json!({"action":"send","cwd":self.workspace_cwd(),"projectId":self.target.project, "threadId": self.target.thread,
             "draftId":self.draft.id,"text":text,"attachments":self.draft.attachments,"modelSelection":model,"runtimeMode":self.access(),
             "interactionMode":self.draft.interaction,"dispatch":self.dispatch});
+        if self.draft.fresh.is_some() {
+            request["freshContext"] = json!(true);
+        }
         if self.target.thread.is_none()
             && self.draft.worktree
             && let Some(project) = self.project()
@@ -454,6 +496,7 @@ impl State {
                 target: self.target.clone(),
                 text,
                 attachments: self.draft.attachments.clone(),
+                fresh: self.draft.fresh,
             });
             self.close_panel();
             self.error = None;
@@ -481,6 +524,9 @@ impl State {
                 draft
                     .attachments
                     .retain(|item| !pending.attachments.iter().any(|sent| sent.id == item.id));
+                if draft.fresh == pending.fresh {
+                    draft.fresh = None;
+                }
                 if draft.input.text == pending.text {
                     draft.input.clear();
                 }
@@ -536,6 +582,8 @@ impl State {
             }
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
             Event::Review(reply) => self.review_reply(reply),
+            Event::Catalog(catalog) => self.receive_catalog(catalog),
+            Event::Completion(reply) => self.complete(reply, tx),
             Event::Files(reply) => self.file_reply(reply, tx),
             Event::Terminal(frame) => self.terminal_output(frame, tx),
             Event::Connection { status, error } => {
@@ -570,14 +618,18 @@ impl State {
                     self.switch_files();
                     self.switch_review();
                 }
+                self.sync_catalog();
             }
             Event::Providers {
                 providers,
+                fresh_context,
                 default_model_selection,
                 default_runtime_mode,
             } => {
+                self.fresh_context = fresh_context;
                 self.providers = providers;
                 self.default_model = default_model_selection;
+                self.sync_catalog();
                 if let Some(mode) = default_runtime_mode {
                     self.default_access = mode;
                 }
@@ -625,6 +677,7 @@ impl State {
                 self.review.failed(None, &message);
                 self.error = Some(message);
                 self.opening_client = None;
+                self.suggestion = Default::default();
                 self.connection = "offline".into();
                 self.live = false;
                 self.pending = None;
@@ -662,6 +715,7 @@ mod tests {
                 target: s.target.clone(),
                 text: "first".into(),
                 attachments: s.draft.attachments.clone(),
+                fresh: s.draft.fresh,
             });
             s.new_thread("second".into(), tx);
             s.draft.input.insert("still typing");
@@ -682,12 +736,14 @@ mod tests {
         rt.update(|s, tx| {
             for error in [None, Some("denied".to_owned())] {
                 s.draft.input = TextEdit::new("text");
+                s.draft.fresh = Some(uuid::Uuid::new_v4());
                 s.attach_paths(&[std::env::temp_dir().join("queued.md")], tx);
                 s.pending = Some(PendingSend {
                     id: 2,
                     target: s.target.clone(),
                     text: "text".into(),
                     attachments: s.draft.attachments.clone(),
+                    fresh: s.draft.fresh,
                 });
                 if error.is_none() {
                     s.draft.input.insert(" and more");
@@ -698,6 +754,7 @@ mod tests {
                 let expected = s.draft.input.text.clone();
                 s.finish(2, None, None, error, tx);
                 assert_eq!(s.draft.input.text, expected);
+                assert_eq!(s.draft.fresh.is_some(), failed);
                 assert_eq!(
                     s.draft.attachments.iter().any(|a| a.id == submitted),
                     failed
@@ -802,5 +859,88 @@ mod tests {
         let model = rt.state.model().unwrap();
         assert_eq!(model.instance_id, "my-instance");
         assert_eq!(model.model, "other");
+        rt.update(|s, tx| {
+            s.catalog.id = Some(21);
+            for (id, choice) in [(21,"High"),(20,"Old")]{
+                s.receive(serde_json::from_value(json!({
+                    "type":"catalog","id":id,"scanning":false,"models":{},
+                    "traits":[{"id":"depth","name":"Reasoning","mode":false,"reasoning":true,"choices":[{"id":choice,"label":choice}]}],
+                    "commands":[{"insert":"$check"},{"insert":"$check-all"}],
+                })).unwrap(),tx);
+            }
+            s.select_option("fastMode",Some(json!(false)));
+        });
+        for key in ["traits", "option-depth-0"] {
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.);
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+        }
+        assert_eq!(
+            json!(rt.state.model().unwrap().options),
+            json!([{"id":"fastMode","value":false},{"id":"depth","value":"High"}])
+        );
+        rt.update(|s, _| s.select_option("depth", None));
+        assert_eq!(
+            json!(rt.state.model().unwrap().options),
+            json!([{"id":"fastMode","value":false}])
+        );
+    }
+
+    #[test]
+    fn inherited_replies_fork_from_the_source_and_must_finish_first() {
+        let mut details = Details::default();
+        let row=serde_json::from_value(json!({"id":"item","runId":"reply","sourceThreadId":"original","kind":"assistant_message","status":"completed","text":"done","forkable":true})).unwrap();
+        assert!(details.apply(Patch {
+            reset: true,
+            insert: vec![row],
+            pending_fork_runs: vec!["reply".into()],
+            ..Default::default()
+        }));
+        assert!(details.latest_fork().is_none());
+        assert!(details.apply(Patch {
+            start: 1,
+            ..Default::default()
+        }));
+        assert_eq!(details.latest_fork(), Some(("original", "reply")));
+    }
+
+    #[test]
+    fn skill_picker_replaces_only_the_completed_token_and_ignores_paths() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.catalog.commands =
+                serde_json::from_value(json!([{"insert":"$check"},{"insert":"$check-all"}]))
+                    .unwrap();
+            let input = &mut s.draft.input;
+            input.insert("Δ /ch 词");
+            input.set_caret("Δ /ch".len());
+            input.focused = true;
+            for key in [rune::Key::Down, rune::Key::Tab] {
+                assert!(s.suggestion_key(
+                    &rune::KeyEvent {
+                        key,
+                        mods: Default::default()
+                    },
+                    tx
+                ));
+            }
+            assert_eq!(s.draft.input.text, "Δ $check-all 词");
+            s.hide_skills = true;
+            assert_eq!(s.commands("/check").count(), 0);
+            assert_eq!(s.commands("$check").count(), 2);
+            s.draft.input.clear();
+            s.draft.input.insert("/model");
+            assert!(s.local_command(tx));
+            assert!(s.panel == Panel::Models && s.draft.input.text.is_empty());
+            s.close_panel();
+            s.draft.input.insert("hello");
+            s.draft.input.set_caret(usize::MAX);
+            s.draft.input.insert(" /dir/ch");
+            assert!(s.suggestions().is_empty());
+        });
     }
 }

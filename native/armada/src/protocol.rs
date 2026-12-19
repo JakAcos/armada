@@ -6,8 +6,14 @@ use serde_json::Value;
 pub struct Model {
     pub instance_id: String,
     pub model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub options: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<Selection>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Hash)]
+pub struct Selection {
+    pub id: String,
+    pub value: Value,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +82,11 @@ pub struct Workspace {
 pub struct Item {
     pub id: String,
     pub run_id: Option<String>,
+    pub source_thread_id: Option<String>,
+    #[serde(default)]
+    pub forkable: bool,
+    #[serde(default)]
+    pub fresh_context: bool,
     pub kind: String,
     pub status: String,
     pub text: String,
@@ -161,6 +172,8 @@ pub struct Patch {
     pub approvals: Vec<Approval>,
     pub user_inputs: Vec<Questionnaire>,
     pub queued: Vec<QueuedRun>,
+    #[serde(default)]
+    pub pending_fork_runs: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +194,8 @@ pub enum Event {
     },
     Files(crate::files::Reply),
     Review(crate::review::Reply),
+    Catalog(crate::catalog::Catalog),
+    Completion(crate::completion::Reply),
     Terminals {
         terminals: Vec<crate::terminal::Tab>,
     },
@@ -196,6 +211,8 @@ pub enum Event {
     },
     Providers {
         providers: Vec<Provider>,
+        #[serde(default)]
+        fresh_context: bool,
         default_model_selection: Option<Model>,
         default_runtime_mode: Option<String>,
     },

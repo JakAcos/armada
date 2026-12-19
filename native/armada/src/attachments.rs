@@ -116,6 +116,7 @@ impl State {
     pub fn can_send(&self) -> bool {
         self.live
             && !self.sending()
+            && !self.suggestion.expanding()
             && self.can_attach()
             && (!self.draft.input.text.trim().is_empty() || !self.draft.attachments.is_empty())
             && self
@@ -182,6 +183,9 @@ impl State {
     }
 
     pub fn composer_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.suggestion_key(key, tx) {
+            return true;
+        }
         if !(key.is_command('v') || (key.mods.shift && key.key == Key::Insert)) {
             return false;
         }

@@ -5,7 +5,9 @@ import {
 import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
-import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import { AtomRegistry } from "effect/reactivity";
+import * as Catalog from "./catalog.ts";
+import * as Completions from "./completions.ts";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -76,7 +78,7 @@ function providers(config: ServerConfig) {
     installed: provider.installed,
     status: provider.status,
     message: provider.message,
-    models: provider.models.map(({ slug, name, isDefault }) => ({ slug, name, isDefault })),
+    models: Catalog.modelSummaries(provider),
     runtimeModes: provider.supportedRuntimeModes,
   }));
 }
@@ -96,7 +98,7 @@ export const session = Effect.fn("Armada.session")(function* (
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
-  const servers = yield* EnvironmentServers.EnvironmentServers;
+  const catalog = Catalog.make(clients);
   const send = (event: object) => Queue.offer(output, event);
   const details = SubscriptionRef.changes(selected).pipe(
     Stream.switchMap((threadId) => {
@@ -180,6 +182,14 @@ export const session = Effect.fn("Armada.session")(function* (
     }
     if (command.action === "release") {
       yield* clients.release(command.watchId);
+      return;
+    }
+    if (command.action === "complete") {
+      yield* clients.watch(id, Stream.fromEffect(Completions.handle(clients, id, command)));
+      return;
+    }
+    if (command.action === "catalog") {
+      yield* clients.watch(id, catalog(id, command));
       return;
     }
     if (command.action === "review") {
@@ -283,13 +293,17 @@ export const session = Effect.fn("Armada.session")(function* (
       }),
     ),
   );
-  const serverEvents = servers.config(environmentId).pipe(
+  const serverEvents = AtomRegistry.toStream(
+    clients.registry,
+    clients.server.configValueAtom(environmentId),
+  ).pipe(
     Stream.runForEach((config) =>
       config === null
         ? Effect.void
         : send({
             type: "providers",
             providers: providers(config),
+            freshContext: config.environment.capabilities.freshContext === true,
             defaultModelSelection: config.settings.defaultModelSelection,
             defaultRuntimeMode: config.settings.defaultRuntimeMode,
           }),

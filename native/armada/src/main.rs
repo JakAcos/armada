@@ -2,6 +2,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod alerts;
 mod attachments;
+mod catalog;
+mod completion;
 mod files;
 mod media;
 mod profile;
@@ -63,6 +65,11 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         } else {
             s.hide_tools(tx);
         }
+    } else if key.is_command('/') && s.project().is_some() {
+        s.toggle(Panel::Commands);
+        tx.focus("panel-field", false);
+    } else if key.is_command('m') && key.mods.shift && s.project().is_some() {
+        s.toggle(Panel::Traits);
     } else if key.is_command('n') {
         s.new_thread(s.target.project.clone(), tx);
     } else if key.is_command('o') {
@@ -111,6 +118,7 @@ fn spec() -> AppSpec<State> {
     spec.min_size = Some((720., 510.));
     spec.on_key = Some(shortcuts);
     spec.poll = Some(|s, now, tx| {
+        s.sync_paths();
         s.save_if_changed(now, tx);
         s.alerts.expire(now)
     });

@@ -1,3 +1,4 @@
+mod catalog;
 mod composer;
 mod files;
 mod media;
