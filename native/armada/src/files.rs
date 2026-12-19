@@ -115,7 +115,7 @@ impl Editor {
         self.saving.is_some()
     }
 
-    pub fn goto(&mut self, line: usize) {
+    fn goto(&mut self, Location { line, column }: Location) {
         let start = if line < 2 {
             0
         } else {
@@ -129,14 +129,33 @@ impl Editor {
             + self.code.text[start..]
                 .find('\n')
                 .unwrap_or(self.code.text.len() - start);
-        self.code.set_selection(start, end);
+        let Some(column) = column else {
+            self.code.set_selection(end, start);
+            return;
+        };
+        let mut remaining = column.saturating_sub(1);
+        let mut offset = start;
+        for c in self.code.text[start..end].trim_end_matches('\r').chars() {
+            if remaining < c.len_utf16() {
+                break;
+            }
+            remaining -= c.len_utf16();
+            offset += c.len_utf8();
+        }
+        self.code.set_caret(offset);
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct Location {
+    pub line: usize,
+    pub column: Option<usize>,
 }
 
 struct Read {
     id: u64,
     cwd: String,
-    line: Option<usize>,
+    location: Option<Location>,
     reload: Option<(String, String)>,
 }
 
@@ -342,7 +361,14 @@ impl State {
                 self.open_file(entry.path.clone(), None, tx);
             }
         } else if let Some(hit) = self.files.hits.get(index) {
-            self.open_file(hit.path.clone(), Some(hit.line_number), tx);
+            self.open_file(
+                hit.path.clone(),
+                Some(Location {
+                    line: hit.line_number,
+                    column: None,
+                }),
+                tx,
+            );
         }
     }
 
@@ -390,20 +416,25 @@ impl State {
         self.show_files(Mode::Edit, tx);
     }
 
-    pub fn open_file(&mut self, path: String, line: Option<usize>, tx: &mut Tx) {
+    pub fn open_file(&mut self, path: String, location: Option<Location>, tx: &mut Tx) {
         self.switch_files();
         self.activate_tool(Tool::Files);
         if let Some(index) = self.files.find(&path) {
-            if let Some(n) = line {
-                self.files.tabs[index].goto(n);
+            if let Some(position) = location {
+                self.files.tabs[index].goto(position);
             }
             self.select_editor(index, tx);
             return;
         }
-        self.read_file(path, line, None);
+        self.read_file(path, location, None);
     }
 
-    fn read_file(&mut self, path: String, line: Option<usize>, reload: Option<(String, String)>) {
+    fn read_file(
+        &mut self,
+        path: String,
+        location: Option<Location>,
+        reload: Option<(String, String)>,
+    ) {
         self.release_files();
         let cwd = self.files.cwd.clone();
         self.files.error = None;
@@ -413,7 +444,7 @@ impl State {
             self.files.read = Some(Read {
                 id,
                 cwd,
-                line,
+                location,
                 reload,
             });
         }
@@ -558,8 +589,8 @@ impl State {
             let mut tab = Editor::new(read.cwd, file.relative_path, Some(file.contents));
             tab.truncated = file.truncated;
             tab.readonly = file.read_only || tab.truncated || tab.code.text.contains('\0');
-            if let Some(line) = read.line {
-                tab.goto(line);
+            if let Some(position) = read.location {
+                tab.goto(position);
             }
             let index = if let Some((key, before)) = read.reload {
                 let Some(i) = self
@@ -633,6 +664,30 @@ mod tests {
     }
 
     #[test]
+    fn jumps_use_utf16_columns_and_stop_at_the_requested_line() {
+        let mut tab = Editor::new(
+            "cwd".into(),
+            "main.ts".into(),
+            Some("first\n📦 ok\r\nend".into()),
+        );
+        let location = |column| Location {
+            line: 2,
+            column: Some(column),
+        };
+        tab.goto(Location {
+            line: 2,
+            column: None,
+        });
+        assert_eq!(tab.code.focus, "first\n".len());
+        tab.goto(location(4));
+        assert_eq!(&tab.code.text[tab.code.focus..], "ok\r\nend");
+        tab.goto(location(2));
+        assert_eq!(&tab.code.text[tab.code.focus..], "📦 ok\r\nend");
+        tab.goto(location(64));
+        assert_eq!(&tab.code.text[tab.code.focus..], "\r\nend");
+    }
+
+    #[test]
     fn save_reply_tracks_the_snapshot_even_after_editing_and_switching_tabs() {
         runtime().update(|s,tx|{
             let first=&mut s.files.tabs[0];
@@ -665,7 +720,7 @@ mod tests {
             s.files.read = Some(Read {
                 id: 8,
                 cwd: "/work".into(),
-                line: None,
+                location: None,
                 reload: Some(reload),
             });
             s.file_reply(reply(), tx);
@@ -673,7 +728,7 @@ mod tests {
             s.files.read = Some(Read {
                 id: 8,
                 cwd: "/work".into(),
-                line: None,
+                location: None,
                 reload: None,
             });
             s.new_thread("other".into(), tx);

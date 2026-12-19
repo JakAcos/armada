@@ -1,4 +1,5 @@
 pub(crate) mod input;
+pub mod links;
 pub mod screen;
 
 use crate::state::{Panel, State};
@@ -36,6 +37,7 @@ pub struct Pane {
     pub thread: String,
     pub id: String,
     pub screen: Screen,
+    pub links: links::Links,
     pub status: String,
     pub focused: bool,
     pub confirm_close: bool,
@@ -108,6 +110,7 @@ impl Pane {
         Self {
             id,
             thread,
+            links: Default::default(),
             screen: Screen::new(Grid::new(80, 16)),
             status: "starting".into(),
             focused: false,
@@ -351,6 +354,7 @@ impl State {
         }
         let pane = &mut self.terminal.panes[index];
         if frame.reset || pane.pid != frame.pid {
+            pane.links = Default::default();
             pane.paste = None;
             pane.confirm_close = false;
         }
@@ -469,6 +473,10 @@ impl State {
         if key.is_command('`') || key.is_command('q') && !key.mods.ctrl {
             return false;
         }
+        if key.key == Key::Escape && (pane.links.url.is_some() || pane.links.error.is_some()) {
+            self.dismiss_terminal_link(tx);
+            return true;
+        }
         if pane.paste.is_some() || pane.confirm_close {
             if key.key == Key::Escape {
                 pane.paste = None;
@@ -542,6 +550,12 @@ impl State {
         }
         let x = drag.x / width;
         let row = (drag.y / height) as usize;
+        if pane.link_gesture(drag, tx, x, row) {
+            if drag.phase == Phase::Up {
+                self.request_terminal_link(index);
+            }
+            return;
+        }
         if pane.screen.mode(TermMode::MOUSE_MODE)
             && pane.screen.mode(TermMode::SGR_MOUSE)
             && !tx.mods().shift

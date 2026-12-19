@@ -235,7 +235,15 @@ fn toolbar(s: &State, pane: &Pane, t: Theme) -> El {
         .center_y()
         .px(12.)
         .gap(4.)
-        .child(icon(&ICON, 16.).color(t.muted))
+        .child(
+            icon(&ICON, 16.)
+                .color(t.muted)
+                .help(if cfg!(target_os = "macos") {
+                    "Cmd-click a path or web address"
+                } else {
+                    "Ctrl-click a path or web address"
+                }),
+        )
         .child(tabs);
     if pane.status == "error" || pane.status == "exited" {
         let id = pane.id.clone();
@@ -313,6 +321,56 @@ pub(super) fn view(s: &State, pane: &Pane, t: Theme, height: f32) -> El {
         );
     }
     panel = panel.child(toolbar(s, pane, t));
+    if let Some(text) = pane.links.url.as_ref().or(pane.links.error.as_ref()) {
+        let mut actions = row()
+            .key("shell-link")
+            .w_full()
+            .px(12.)
+            .gap(6.)
+            .center_y()
+            .h(36.)
+            .child(
+                label(
+                    text,
+                    13.,
+                    500.,
+                    if pane.links.error.is_some() {
+                        t.warning
+                    } else {
+                        t.ink
+                    },
+                )
+                .grow(1.)
+                .shrink()
+                .truncate()
+                .help(text.clone())
+                .selectable(true),
+            );
+        if let Some(url) = &pane.links.url {
+            let copy = url.clone();
+            actions = actions.child(
+                t.button("copy-terminal-url", "Copy")
+                    .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
+            );
+            if s.target.thread.is_some() && s.browser.allowed {
+                actions =
+                    actions
+                        .child(t.button("preview-terminal-url", "Preview").on_press(
+                            |s: &mut State, tx: &mut Tx| s.launch_terminal_url(true, tx),
+                        ));
+            }
+            actions = actions.child(
+                t.button("visit-terminal-url", "Open in browser")
+                    .on_press(|s: &mut State, tx: &mut Tx| s.launch_terminal_url(false, tx)),
+            );
+        }
+        panel = panel.child(
+            actions.child(
+                t.tool("dismiss-terminal-url", "Dismiss", &ic::CLOSE)
+                    .on_press(State::dismiss_terminal_link),
+            ),
+        );
+    }
     if let Some(message) = &pane.error {
         panel = panel.child(
             label(message, 12., 450., t.error)

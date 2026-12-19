@@ -335,6 +335,7 @@ pub enum Event {
         terminals: Vec<crate::terminal::Tab>,
     },
     Terminal(crate::terminal::Frame),
+    TerminalLink(crate::terminal::links::Reply),
     Connection {
         status: String,
         error: Option<String>,

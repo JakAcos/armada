@@ -991,6 +991,7 @@ impl State {
             Event::Completion(reply) => self.complete(reply, tx),
             Event::Files(reply) => self.file_reply(reply, tx),
             Event::Terminal(frame) => self.terminal_output(frame, tx),
+            Event::TerminalLink(link) => self.terminal_link(link, tx),
             Event::Connection { status, error } => {
                 if status != "connected" {
                     self.live = false;
