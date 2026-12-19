@@ -17,6 +17,8 @@ import {
   threadTitleMatchesQuery,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
+  createEnvironmentThreadStateAtoms,
+  createEnvironmentThreadDetailAtoms,
   createOlderSettledThreadAtoms,
   createThreadFamilyAtoms,
   hiddenThreadKeys,
@@ -41,6 +43,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { Clients } from "./clients.ts";
+import * as Relationships from "./relationships.ts";
+import { timeline } from "./timeline.ts";
 
 export const Command = Schema.Struct({
   action: Schema.Literal("library"),
@@ -49,7 +53,10 @@ export const Command = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("older") }),
     Schema.Struct({ type: Schema.Literal("search"), query: TrimmedNonEmptyString }),
     Schema.Struct({ type: Schema.Literal("find"), input: OrchestrationV2SearchThreadInput }),
-    Schema.Struct({ type: Schema.Literal("family"), threadId: ThreadId }),
+    Schema.Struct({
+      type: Schema.Literals(["family", "relations", "preview"]),
+      threadId: ThreadId,
+    }),
   ]),
 });
 
@@ -121,6 +128,9 @@ function rows(
 
 export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const { environmentId, runtime, registry } = clients;
+  const detail = createEnvironmentThreadDetailAtoms(
+    createEnvironmentThreadStateAtoms(runtime).stateAtom,
+  );
   const shells = createEnvironmentShellAtoms(runtime);
   const session = createEnvironmentSessionAtoms(runtime).sessionStateValueAtom(environmentId);
   const writeSettings = clients.server.updateSettings.permissionAtom(environmentId);
@@ -326,6 +336,53 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
                 error: thrownErrorMessage(error) ?? "Could not search this conversation.",
               }),
             ),
+          ),
+        );
+      }
+      case "relations": {
+        const ref = { environmentId, threadId: request.threadId };
+        const linked = Atom.make((get) => {
+          const current = get(snapshot);
+          const projection = get(detail.quietThreadAtom(ref))?.projection;
+          const past = get(archive);
+          const extra = AsyncResult.getOrElse(past, () => null);
+          const status = get(detail.statusAtom(ref));
+          const error = get(detail.errorAtom(ref))?.message;
+          const hidden = get(hiddenTags);
+          const threads =
+            current && extra ? [...current.threads, ...extra.threads] : (current?.threads ?? []);
+          return {
+            type: "relations",
+            id,
+            threadId: ref.threadId,
+            rows: projection
+              ? Relationships.describe(environmentId, projection, threads, hidden)
+              : [],
+            loading: (!projection && !error && status !== "deleted") || past.waiting,
+            error:
+              error ??
+              (AsyncResult.isFailure(past) ? "Archived conversations are unavailable." : undefined),
+          };
+        });
+        return yield* clients.watch(id, AtomRegistry.toStream(registry, linked));
+      }
+      case "preview": {
+        const ref = { environmentId, threadId: request.threadId };
+        const project = timeline();
+        return yield* clients.watch(
+          id,
+          AtomRegistry.toStream(registry, detail.stateAtom(ref)).pipe(
+            Stream.map((state) => ({
+              type: "relatedPreview",
+              id,
+              threadId: ref.threadId,
+              status: state.status,
+              error: Option.getOrNull(state.error)?.message ?? state.history.error,
+              patch: Option.match(state.data, {
+                onSome: (data) => project(data, state.history),
+                onNone: () => null,
+              }),
+            })),
           ),
         );
       }

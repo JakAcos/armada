@@ -23,7 +23,12 @@ import * as Media from "./media.ts";
 import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
 import * as Operations from "@t3tools/client-runtime/operations";
-import { runEnvironmentCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  runEnvironmentCommand,
+  runEnvironmentRpcCommand,
+} from "@t3tools/client-runtime/state/runtime";
+import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
+import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import {
   type ChatAttachment,
   EnvironmentId,
@@ -32,6 +37,8 @@ import {
   GitRefName,
   MessageId,
   ModelSelection,
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   ProviderApprovalDecision,
   ProviderInteractionMode,
@@ -128,6 +135,13 @@ const Command = Schema.Union([
     archived: Schema.optionalKey(Schema.Boolean),
   }),
   ThreadCommand,
+  Schema.Struct({
+    action: Schema.Literal("mergeBack"),
+    threadId: ThreadId,
+    targetThreadId: ThreadId,
+    runId: RunId,
+  }),
+  Schema.Struct({ action: Schema.Literal("stopChild"), threadId: ThreadId, subagentId: NodeId }),
   Schema.Struct({ action: Schema.Literal("branch"), threadId: ThreadId, branch: GitRefName }),
   Schema.Struct({
     action: Schema.Literal("history"),
@@ -348,6 +362,15 @@ const execute = Effect.fn("Armada.command")(function* (
     case "restartSession":
       yield* Operations.stopThreadSession(command);
       break;
+    case "mergeBack": {
+      yield* Operations.mergeThreadBack({
+        sourceThreadId: command.threadId,
+        targetThreadId: command.targetThreadId,
+        runId: command.runId,
+      });
+      break;
+    }
+    case "stopChild":
     case "stop":
       yield* Operations.interruptThreadTurn(command);
       break;
@@ -421,6 +444,19 @@ export const run = Effect.fn("Armada.run")(function* (
     | Extract<typeof Command.Type, { action: "snoozeOptions" | "groupsEnabled" }>,
 ) {
   const { environmentId, registry, server } = clients;
+  if (command.action === "mergeBack") {
+    const current = yield* runEnvironmentRpcCommand(
+      clients.environmentId,
+      ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+      { threadId: command.threadId, fields: ["runs"], acceptPrunedOffWindowMessages: true },
+    );
+    if (
+      resolveMergeBackTargetThreadId(current) !== command.targetThreadId ||
+      resolveLatestMergeBackRun(current)?.id !== command.runId
+    ) {
+      return { error: "The conversation changed. Review the latest reply before merging." };
+    }
+  }
   if (command.action === "snoozeOptions") {
     const settings = registry.get(server.settingsValueAtom(environmentId));
     const now = DateTime.toDateUtc(yield* DateTime.now);
