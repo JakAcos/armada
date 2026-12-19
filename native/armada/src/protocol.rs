@@ -264,6 +264,10 @@ pub enum Event {
     SaveConnections {
         document: String,
     },
+    Activation(crate::activation::Activation),
+    ActivationCancelled {
+        id: u64,
+    },
     StorageUnavailable,
     SshPrompt(crate::connections::Login),
     SshPromptClosed {

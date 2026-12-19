@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
@@ -7,6 +7,16 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Commands from "./commands.ts";
 import * as Cause from "effect/Cause";
+
+const activation = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      activationId: Schema.Int,
+      threadId: Schema.NullOr(ThreadId),
+      windowId: Schema.optionalKey(Schema.Never),
+    }),
+  ),
+);
 
 const control = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -32,6 +42,7 @@ export const serve = Effect.fn("Armada.windows")(function* <E, R>(
     environmentId: EnvironmentId | null | undefined,
     popout: boolean,
   ) => Effect.Effect<never, E, R>,
+  acknowledge?: (activationId: number, threadId: ThreadId | null) => void,
 ) {
   const main = yield* Queue.bounded<Commands.Request>(64);
   const windows = new Map<number, Queue.Queue<Commands.Request>>();
@@ -73,6 +84,13 @@ export const serve = Effect.fn("Armada.windows")(function* <E, R>(
       const mailbox = windowId === undefined ? main : windows.get(windowId);
       if (mailbox) yield* Queue.offer(mailbox, request.value);
       return;
+    }
+    if (acknowledge) {
+      const reply = activation(line);
+      if (Option.isSome(reply)) {
+        acknowledge(reply.value.activationId, reply.value.threadId);
+        return;
+      }
     }
     const action = control(line);
     if (Option.isSome(action)) {

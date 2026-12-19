@@ -232,6 +232,7 @@ pub struct State {
     pub cli: crate::cli::Cli,
     pub editors: crate::editors::Picker,
     pub inbox: crate::links::Inbox,
+    pub activation: Option<crate::activation::Activation>,
     pub preferred_editor: Option<String>,
     pub private_input: crate::private_input::PrivateInput,
     pub provider_settings: crate::providers::Settings,
@@ -300,6 +301,7 @@ impl Default for State {
             cli: Default::default(),
             editors: Default::default(),
             inbox: Default::default(),
+            activation: None,
             preferred_editor: None,
             private_input: Default::default(),
             provider_settings: Default::default(),
@@ -893,6 +895,10 @@ impl State {
                     self.connections.password = TextEdit::new("").secure();
                 }
             }
+            Event::Activation(request) => self.activate(request),
+            Event::ActivationCancelled { id } => {
+                self.activation.take_if(|p| p.id == id);
+            }
             Event::StorageUnavailable => self.connections.temporary = true,
             Event::Environments { environments } => self.connections.update(environments),
             Event::EnvironmentStatus(status) => {
@@ -1140,6 +1146,7 @@ impl State {
             }
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
+                self.activation = None;
                 self.queue_failed();
                 self.browser = Default::default();
                 self.network = Default::default();
@@ -1211,6 +1218,39 @@ mod tests {
         }],"threads":[]}))
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
+    }
+
+    #[test]
+    fn workspace_requests_wait_for_dialogs_and_preserve_the_draft_returned_to_the_cli() {
+        let mut rt = runtime();
+        let open = |id| {
+            serde_json::from_value(
+                json!({"type":"activation","id":id,"environmentId":"local","projectId":"second"}),
+            )
+            .unwrap()
+        };
+        rt.update(|s, tx| {
+            s.draft.input.insert("Save my first project draft");
+            s.toggle(Panel::Settings);
+            s.receive(open(1), tx);
+            assert!(!s.open_requested_workspace(tx));
+            s.receive(Event::ActivationCancelled { id: 1 }, tx);
+            s.close_panel();
+            assert!(!s.open_requested_workspace(tx));
+            assert_eq!(s.target.project, "project");
+            s.receive(open(2), tx);
+            s.receive(Event::ActivationCancelled { id: 1 }, tx);
+            assert!(s.open_requested_workspace(tx));
+            assert_eq!(s.target.project, "second");
+            let draft = s.draft.id.clone();
+            s.draft.input.insert("Keep this one too");
+            s.new_thread("project".into(), tx);
+            assert_eq!(s.draft.input.text, "Save my first project draft");
+            s.receive(open(3), tx);
+            assert!(s.open_requested_workspace(tx));
+            assert_eq!(s.draft.id, draft);
+            assert_eq!(s.draft.input.text, "Keep this one too");
+        });
     }
 
     #[test]

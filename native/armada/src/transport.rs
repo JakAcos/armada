@@ -47,6 +47,10 @@ struct Bootstrap {
 #[derive(serde::Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 enum Wire {
+    Acknowledge {
+        activation_id: u64,
+        thread_id: Option<String>,
+    },
     Request {
         #[serde(skip_serializing_if = "Option::is_none")]
         window_id: Option<u64>,
@@ -264,6 +268,17 @@ impl Transport {
         self.writer
             .try_send(Some(packet))
             .map_err(|_| "The server is busy or disconnected. Try again.")
+    }
+
+    pub fn acknowledge(
+        &self,
+        activation_id: u64,
+        thread_id: Option<String>,
+    ) -> Result<(), &'static str> {
+        self.enqueue(Wire::Acknowledge {
+            activation_id,
+            thread_id,
+        })
     }
 
     pub fn send(&self, request: Request) -> Result<(), &'static str> {

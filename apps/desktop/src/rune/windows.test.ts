@@ -7,11 +7,19 @@ it.effect("isolates matching request IDs and drops late requests after a window 
   Effect.gen(function* () {
     const input = yield* Queue.unbounded<string>();
     const output = yield* Queue.unbounded<object>();
-    yield* serve(input, output, null, (commands, events, environmentId) =>
-      Queue.take(commands).pipe(
-        Effect.flatMap(({ id, command }) => Queue.offer(events, { id, command, environmentId })),
-        Effect.forever,
-      ),
+    const activations: Array<[number, string | null]> = [];
+    yield* serve(
+      input,
+      output,
+      null,
+      (commands, events, environmentId) =>
+        Queue.take(commands).pipe(
+          Effect.flatMap(({ id, command }) => Queue.offer(events, { id, command, environmentId })),
+          Effect.forever,
+        ),
+      (id, thread) => {
+        activations.push([id, thread]);
+      },
     ).pipe(Effect.forkScoped);
 
     const command = { action: "select", threadId: "same-thread-id" };
@@ -21,12 +29,20 @@ it.effect("isolates matching request IDs and drops late requests after a window 
       input,
       JSON.stringify({ ...child, windowAction: "open", environmentId: "remote" }),
     );
+    const response = { activationId: 12, threadId: "draft" };
+    yield* Queue.offer(input, JSON.stringify({ ...child, ...response }));
+    assert.deepStrictEqual(yield* Queue.take(output), {
+      type: "error",
+      message: "The desktop request was invalid.",
+    });
+    yield* Queue.offer(input, JSON.stringify(response));
     yield* Queue.offer(input, JSON.stringify({ ...child, ...request }));
     assert.deepStrictEqual(yield* Queue.take(output), {
       ...child,
       type: "window",
       event: { ...request, environmentId: "remote" },
     });
+    assert.deepStrictEqual(activations, [[12, "draft"]]);
     yield* Queue.offer(input, JSON.stringify({ ...child, id: 1, command: { action: "invalid" } }));
     assert.deepStrictEqual(yield* Queue.take(output), {
       ...child,

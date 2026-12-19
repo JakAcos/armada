@@ -17,6 +17,7 @@ import { initializeGT } from "gt-i18n";
 
 import { BackendStopped, prepareBackend } from "./backend.ts";
 import { connect } from "./platform.ts";
+import * as Activation from "./activation.ts";
 import { serve } from "./windows.ts";
 import { session } from "./session.ts";
 import * as Storage from "./storage.ts";
@@ -49,13 +50,19 @@ const main = Effect.gen(function* () {
       output,
       Storage.layer(initial?.document ?? undefined, output),
     );
-    return yield* serve(
-      input,
-      output,
-      initial?.environmentId,
-      (commands, events, environmentId, popout) =>
-        session(target, commands, events, backend.webOrigin, environmentId, popout),
-    ).pipe(Effect.provide(layer));
+    return yield* Effect.gen(function* () {
+      const acknowledge = native
+        ? yield* Activation.listen(backend.t3Home, target.environmentId, output)
+        : undefined;
+      return yield* serve(
+        input,
+        output,
+        initial?.environmentId,
+        (commands, events, environmentId, popout) =>
+          session(target, commands, events, backend.webOrigin, environmentId, popout),
+        acknowledge,
+      );
+    }).pipe(Effect.provide(layer));
   });
   // EOF also cancels a server that is still starting up.
   yield* Effect.raceAllFirst([
