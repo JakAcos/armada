@@ -414,7 +414,10 @@ fn spec() -> AppSpec<State> {
     spec
 }
 
+const APP_ID: &str = "com.jakacos.armada";
+
 fn main() {
+    rune::set_app_id(APP_ID);
     rune::url_schemes([
         "armada",
         "t3code",
@@ -424,7 +427,7 @@ fn main() {
         "http",
         "https",
     ]);
-    if !cfg!(debug_assertions) && !rune::single_instance("com.jakacos.armada") {
+    if !cfg!(debug_assertions) && !rune::single_instance(APP_ID) {
         return;
     }
     let mut state = State::load_profile();
