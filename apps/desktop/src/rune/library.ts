@@ -1,3 +1,11 @@
+import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  isIndefiniteSnooze,
+  isThreadWokeUnseen,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
@@ -16,6 +24,8 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  AuthOrchestrationOperateScope,
+  sessionGrantsScope,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   OrchestrationV2SearchThreadInput,
@@ -45,7 +55,12 @@ export const Command = Schema.Struct({
 
 type Rows = Pick<OrchestrationV2ShellSnapshot, "projects" | "threads">;
 
-function rows(environmentId: EnvironmentId, snapshot: Rows, hidden: ReadonlySet<string>) {
+function rows(
+  environmentId: EnvironmentId,
+  snapshot: Rows,
+  hidden: ReadonlySet<string>,
+  now?: string,
+) {
   return {
     projects: snapshot.projects.map(
       ({ id, title, workspaceRoot, defaultModelSelection, pinnedAt, archivedAt }) => ({
@@ -57,40 +72,59 @@ function rows(environmentId: EnvironmentId, snapshot: Rows, hidden: ReadonlySet<
         archived: archivedAt != null,
       }),
     ),
-    threads: snapshot.threads.map((thread) => ({
-      id: thread.id,
-      title: thread.title,
-      projectId: thread.projectId,
-      modelSelection: thread.modelSelection,
-      runtimeMode: thread.runtimeMode,
-      interactionMode: thread.interactionMode,
-      status: thread.status,
-      branch: thread.branch,
-      worktreePath: thread.worktreePath,
-      activeRunId: thread.activeRunId,
-      updatedAt: DateTime.toEpochMillis(thread.updatedAt),
-      archived: thread.archivedAt !== null,
-      pinned: thread.pinnedAt != null,
-      settled: thread.settledAt !== null,
-      snoozedUntil: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
-      attention: thread.pendingRuntimeRequest !== null,
-      unread: hasUnseenCompletion(presentThreadShell(environmentId, thread, null)),
-      hidden: hidden.has(threadKey({ environmentId, threadId: thread.id })),
-      listed:
-        isListedThreadLineage(thread.lineage) &&
-        thread.delegatedFrom == null &&
-        thread.handoff?.state !== "departed",
-      parent: thread.lineage.parentThreadId,
-      tags: thread.tags,
-      group: thread.group,
-      error: thread.lastError,
-    })),
+    threads: snapshot.threads.map((thread) => {
+      const shell = presentThreadShell(environmentId, thread, null);
+      const snoozed = now && effectiveSnoozed(shell, { now });
+      const woke =
+        now !== undefined &&
+        shell.lastVisitedAt !== undefined &&
+        isThreadWokeUnseen({
+          wokeAt: threadWokeAt(shell, { now }),
+          settled: shell.settledOverride === "settled",
+          lastVisitedAt: shell.lastVisitedAt,
+          latestRunCompletedAt: shell.latestRun?.completedAt ?? null,
+        });
+      return {
+        id: thread.id,
+        title: thread.title,
+        projectId: thread.projectId,
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        status: thread.status,
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
+        activeRunId: thread.activeRunId,
+        updatedAt: DateTime.toEpochMillis(thread.updatedAt),
+        archived: thread.archivedAt !== null,
+        pinned: thread.pinnedAt != null,
+        settled: thread.settledAt !== null,
+        canSnooze: now !== undefined && canSnooze(shell, { now }),
+        snoozedUntil:
+          snoozed && thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
+        woke,
+        attention: thread.pendingRuntimeRequest !== null,
+        unread: woke || hasUnseenCompletion(shell),
+        hidden: hidden.has(threadKey({ environmentId, threadId: thread.id })),
+        listed:
+          isListedThreadLineage(thread.lineage) &&
+          thread.delegatedFrom == null &&
+          thread.handoff?.state !== "departed",
+        parent: thread.lineage.parentThreadId,
+        tags: thread.tags,
+        group: thread.group,
+        error: thread.lastError,
+      };
+    }),
   };
 }
 
 export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const { environmentId, runtime, registry } = clients;
   const shells = createEnvironmentShellAtoms(runtime);
+  const session = createEnvironmentSessionAtoms(runtime).sessionStateValueAtom(environmentId);
+  const writeSettings = clients.server.updateSettings.permissionAtom(environmentId);
+  const groups = clients.server.threadGroupsEnabledAtom(environmentId);
   const queries = createOrchestrationEnvironmentAtoms(runtime, {
     shellState: shells.stateValueAtom,
   });
@@ -146,7 +180,8 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
     const page = get(shelf);
     const status = get(statusAtom);
     const error = get(errorAtom);
-    if (!current) return { type: "shell", status, environmentId, error, data: null };
+    const header = { type: "shell", status, environmentId, error };
+    if (!current) return () => ({ ...header, data: null });
     const hidden = hiddenThreadKeys([
       { environmentId, threads: current.threads, hiddenTags: get(hiddenTags) },
     ]);
@@ -158,19 +193,44 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
           scopes: [scope],
           threads: current.threads.map((source) => ({ environmentId, source })),
         });
-    return {
-      type: "shell",
-      status,
-      environmentId,
-      error,
-      data: {
-        ...rows(environmentId, current, hidden),
-        older: count,
-        paging: page.status,
-        removed: get(removal),
-      },
+    const auth = get(session);
+    const flags = {
+      older: count,
+      paging: page.status,
+      removed: get(removal),
+      groups: get(groups),
+      configure: get(writeSettings),
+      authorizing: auth === null,
+      operate: auth !== null && sessionGrantsScope(auth, AuthOrchestrationOperateScope),
     };
+    return (now: string) => ({
+      ...header,
+      data: { ...rows(environmentId, current, hidden, now), ...flags },
+    });
   });
+  const events = AtomRegistry.toStream(registry, view).pipe(
+    Stream.switchMap((render) =>
+      Stream.paginate(
+        0,
+        Effect.fn("Armada.library.wake")(function* (delay: number) {
+          if (delay > 0) yield* Effect.sleep(delay);
+          const now = yield* DateTime.now;
+          const event = render(DateTime.formatIso(now));
+          let next = Infinity;
+          for (const row of event.data?.threads ?? []) {
+            if (row.snoozedUntil !== null && row.snoozedUntil < next) next = row.snoozedUntil;
+          }
+          // Node clamps timers above 2^31 milliseconds to a single millisecond.
+          const wake =
+            Number.isFinite(next) &&
+            !isIndefiniteSnooze(DateTime.formatIso(DateTime.makeUnsafe(next)))
+              ? Option.some(Math.min(2_147_483_647, next - DateTime.toEpochMillis(now)))
+              : Option.none<number>();
+          return [[event], wake] as const;
+        }),
+      ),
+    ),
+  );
 
   const archives = Atom.make((get) => {
     const result = get(archive);
@@ -293,5 +353,5 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
     }
   });
   const select = (threadId: ThreadId | null) => registry.set(selected, threadId);
-  return { events: AtomRegistry.toStream(registry, view), handle, select };
+  return { events, handle, select };
 });

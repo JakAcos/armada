@@ -28,6 +28,7 @@ import {
   type RuntimeMode,
   type RuntimeRequestId,
   type ThreadGroup,
+  type ThreadTag,
   type ThreadId,
   type ThreadToolOverrides,
   type ThreadEnvMode,
@@ -860,6 +861,18 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
     });
   },
 );
+
+export const setThreadTag = Effect.fn("EnvironmentCommands.setThreadTag")(function* (
+  input: ThreadCommandInput & { readonly tag: ThreadTag; readonly tagged: boolean },
+) {
+  return yield* dispatch({
+    type: "thread.tag.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    tag: input.tag,
+    tagged: input.tagged,
+  });
+});
 
 export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
   input: SetThreadGroupInput,

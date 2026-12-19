@@ -1,6 +1,8 @@
 mod find;
+mod organize;
 pub(super) use find::Find;
 pub use find::Found;
+pub use organize::{Options, Organizer, Page};
 
 use crate::protocol::{Project, Thread, Workspace};
 use crate::state::{State, Target};
@@ -24,12 +26,15 @@ pub struct Library {
     pub find: Find,
     pub filter: Filter,
     pub filters_open: bool,
+    pub organizer: organize::Organizer,
+    pub folded: HashSet<(String, String, &'static str)>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Filter {
     #[default]
     All,
+    Active,
     Unread,
     Working,
     Snoozed,
@@ -37,10 +42,25 @@ pub enum Filter {
     Starred,
 }
 
+impl Thread {
+    pub fn section(&self) -> &'static str {
+        if self.archived {
+            ""
+        } else if self.snoozed_until.is_some() {
+            "Snoozed"
+        } else if self.settled {
+            "Settled"
+        } else {
+            ""
+        }
+    }
+}
+
 impl Filter {
     pub fn includes(self, t: &Thread) -> bool {
         match self {
             Self::All => true,
+            Self::Active => !t.settled && t.snoozed_until.is_none(),
             Self::Unread => t.unread || t.attention,
             Self::Working => t.active_run_id.is_some() || t.attention,
             Self::Snoozed => t.snoozed_until.is_some(),
@@ -52,6 +72,7 @@ impl Filter {
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All threads",
+            Self::Active => "Active",
             Self::Unread => "Unread",
             Self::Working => "Working",
             Self::Snoozed => "Snoozed",

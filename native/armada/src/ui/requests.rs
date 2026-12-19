@@ -196,6 +196,9 @@ fn questionnaire(s: &State, t: Theme, request: &Questionnaire) -> El {
 }
 
 pub(super) fn view(s: &State, t: Theme, pad: f32, height: f32) -> El {
+    if s.live && !s.workspace.operate {
+        return el();
+    }
     let content = if let Some(a) = s.details.approvals.first() {
         let mut card = col().w_full().padding(15.).gap(9.).child(label(
             format!("Approval required · {}", a.request_kind),

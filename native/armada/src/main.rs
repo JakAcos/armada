@@ -113,6 +113,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle(Panel::Traits);
     } else if key.is_command('n') {
         s.new_thread(s.target.project.clone(), tx);
+    } else if key.mods.shift && key.is_command('o') && s.thread().is_some() {
+        s.organize();
+    } else if key.mods.shift && key.is_command('s') && s.thread().is_some() {
+        s.snooze_menu();
     } else if key.is_command('o') {
         s.pick_project(tx);
     } else if key.is_command('k') {
