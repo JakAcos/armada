@@ -915,6 +915,39 @@ function extractUnframedLinks(
     .toSorted((a, b) => a.start - b.start);
 }
 
+export interface TerminalLinkReading {
+  text: string;
+  start: number;
+  end: number;
+  fallback?: TerminalLinkReading;
+}
+
+/** Try shorter readings only under the same character and only if the longer path is missing. */
+export function terminalLinkAtOffset(
+  line: string,
+  offset: number,
+  folder?: string,
+  continues = false,
+): TerminalLinkReading | null {
+  const contains = (match: { start: number; end: number }) =>
+    offset >= match.start && offset < match.end;
+  const read = (match: TerminalLinkMatch): TerminalLinkReading => {
+    const shorter = match.fallback
+      ? { ...match.fallback, start: match.start }
+      : match.inner?.find(contains);
+    const fallback = shorter && contains(shorter) ? read({ kind: "path", ...shorter }) : null;
+    return {
+      text: match.text,
+      start: match.start,
+      end: match.end,
+      ...(fallback ? { fallback } : {}),
+    };
+  };
+  const match = extractTerminalLinks(line, folder, continues).find(contains);
+  if (!match || (match.end === line.length && continues)) return null;
+  return read(match);
+}
+
 export function isTerminalUrl(value: string): boolean {
   return /^https?:\/\//iu.test(value);
 }

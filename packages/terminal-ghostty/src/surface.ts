@@ -7,8 +7,8 @@ import {
 import { defaultGhosttyHost, type GhosttyHost, resolveGhosttyHost } from "./host";
 import {
   collectWrappedTerminalLinkLine,
-  extractTerminalLinks,
-  type TerminalLinkMatch,
+  terminalLinkAtOffset,
+  type TerminalLinkReading,
 } from "./links";
 import {
   GHOSTTY_CELL_WIDE,
@@ -369,21 +369,14 @@ export function terminalLinkAtPositionWithRange(
       },
     };
   };
-  const contains = (match: { start: number; end: number }) =>
-    offset >= match.start && offset < match.end;
-  const linkOf = (match: TerminalLinkMatch): TerminalLinkWithRange | null => {
+  const linkOf = (match: TerminalLinkReading): TerminalLinkWithRange | null => {
     const range = rangeOf(match.start, match.end);
     if (!range) return null;
-    const shorter = match.fallback
-      ? { ...match.fallback, start: match.start }
-      : match.inner?.find(contains);
-    const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
+    const fallback = match.fallback ? linkOf(match.fallback) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
   };
-  const match = extractTerminalLinks(wrappedLine.text, folder, continuesBelowViewport).find(
-    contains,
-  );
-  if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
+  const match = terminalLinkAtOffset(wrappedLine.text, offset, folder, continuesBelowViewport);
+  if (!match) return null;
   return linkOf(match);
 }
 
