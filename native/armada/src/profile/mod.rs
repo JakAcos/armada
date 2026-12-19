@@ -58,8 +58,7 @@ impl SavedDraft {
             prompt: draft.input.text.clone(),
             context: draft.context(),
             attachments: draft
-                .attachments
-                .iter()
+                .files_for_prompt()
                 .filter_map(SavedFile::capture)
                 .collect(),
             model: draft.model.clone(),

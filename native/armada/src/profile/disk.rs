@@ -161,6 +161,65 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
+    fn screenshots_follow_live_notes_across_restart_removal_and_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let mut writer = HashSet::new();
+        let mut original = State::default();
+        original.target.project = "demo".into();
+        let folder = Arc::new(tempfile::tempdir().unwrap());
+        let id = Uuid::new_v4();
+        fs::write(folder.path().join(id.to_string()), b"selected pixels").unwrap();
+        let screenshot =
+            crate::attachments::Attachment::staged(id, "Browser annotation.png".into(), folder);
+        let note=Arc::new(serde_json::from_value(serde_json::json!({"kind":"preview-annotation","label":"Mark","contextId":"a","screenshotContextId":"img"})).unwrap());
+        let image=Arc::new(serde_json::from_value(serde_json::json!({"kind":"image","label":"Frame","contextId":"img","attachmentId":id})).unwrap());
+        original.draft.input.insert("Look");
+        original.draft.screenshots.insert("img".into(), screenshot);
+        original.draft.records.insert("img".into(), image);
+        original.draft.insert_reference(note, "Mark");
+        Snapshot::capture(&original)
+            .save(root.path(), &mut writer)
+            .unwrap();
+        let file = root.path().join(format!("{id}.bin"));
+        assert_eq!(fs::read(&file).unwrap(), b"selected pixels");
+        let saved: Snapshot =
+            serde_json::from_slice(&fs::read(root.path().join(FILE)).unwrap()).unwrap();
+        let mut restored = State::default();
+        saved.apply(&mut restored, root.path());
+        let draft = restored.drafts.get_mut(&original.target).unwrap();
+        assert!(draft.attachments.is_empty());
+        assert_eq!(draft.context().unwrap().records.len(), 2);
+        let note = draft.records["a"].clone();
+        draft.change_reference(&note, None);
+        assert!(draft.context().is_none());
+        assert_eq!(draft.file_count(), 0);
+        Snapshot::capture(&restored)
+            .save(root.path(), &mut writer)
+            .unwrap();
+        assert!(!file.exists());
+        let draft = restored.drafts.get_mut(&original.target).unwrap();
+        draft.input.undo();
+        assert_eq!(draft.file_count(), 1);
+        assert_eq!(
+            fs::read(
+                draft
+                    .files_for_prompt()
+                    .next()
+                    .unwrap()
+                    .path
+                    .as_ref()
+                    .unwrap()
+            )
+            .unwrap(),
+            b"selected pixels"
+        );
+        Snapshot::capture(&restored)
+            .save(root.path(), &mut writer)
+            .unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"selected pixels");
+    }
+
+    #[test]
     fn restored_drafts_keep_their_files_until_the_last_send_releases_them() {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path();

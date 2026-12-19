@@ -16,6 +16,15 @@ pub struct Record {
     pub data: Value,
 }
 
+impl Record {
+    pub fn screenshot_id(&self) -> Option<&str> {
+        if self.kind != "preview-annotation" {
+            return None;
+        }
+        self.data["screenshotContextId"].as_str()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Span {
@@ -36,6 +45,7 @@ pub type Records = HashMap<String, Arc<Record>>;
 pub struct Reply {
     id: u64,
     record: Option<Arc<Record>>,
+    image: Option<Arc<Record>>,
     label: Option<String>,
     error: Option<String>,
 }
@@ -44,6 +54,7 @@ pub struct Reply {
 pub struct References {
     pending: Option<(u64, Position)>,
     pub preview: Option<Arc<Record>>,
+    pub image: Option<rune::Image>,
 }
 
 impl References {
@@ -56,6 +67,50 @@ impl References {
 }
 
 impl Draft {
+    pub fn files_for_prompt(&self) -> impl Iterator<Item = &crate::attachments::Attachment> {
+        let mut seen = HashSet::new();
+        let linked = self.input.pills().filter_map(move |(_, id)| {
+            let screenshot = self.records.get(id)?.screenshot_id()?;
+            if !seen.insert(screenshot) {
+                return None;
+            }
+            self.screenshots.get(screenshot)
+        });
+        self.attachments.iter().chain(linked)
+    }
+    pub fn file_count(&self) -> usize {
+        if self.screenshots.is_empty() {
+            self.attachments.len()
+        } else {
+            self.files_for_prompt().count()
+        }
+    }
+
+    fn bind_screenshots(&mut self, bundle: &Bundle) {
+        for record in &bundle.records {
+            let Some(id) = record.screenshot_id() else {
+                continue;
+            };
+            let Some(image) = bundle
+                .records
+                .iter()
+                .find(|candidate| candidate.kind == "image" && candidate.context_id == id)
+            else {
+                continue;
+            };
+            let Some(index) = self
+                .attachments
+                .iter()
+                .position(|file| image.data["attachmentId"] == file.id.to_string())
+            else {
+                continue;
+            };
+            let mut file = self.attachments.remove(index);
+            file.retain_for_undo();
+            self.screenshots.insert(id.to_owned(), file);
+        }
+    }
+
     pub fn change_reference(&mut self, old: &Record, update: Option<(Arc<Record>, &str)>) {
         let ranges = self
             .input
@@ -99,15 +154,25 @@ impl Draft {
             return None;
         }
         let mut seen = HashSet::new();
-        let records = spans
-            .iter()
-            .filter(|span| seen.insert(&span.context_id))
-            .filter_map(|span| self.records.get(&span.context_id).cloned())
-            .collect();
+        let mut records = Vec::new();
+        for span in &spans {
+            if let Some(record) = self.records.get(&span.context_id)
+                && seen.insert(record.context_id.as_str())
+            {
+                records.push(record.clone());
+                if let Some(id) = record.screenshot_id()
+                    && let Some(image) = self.records.get(id)
+                    && seen.insert(id)
+                {
+                    records.push(image.clone());
+                }
+            }
+        }
         Some(Bundle { records, spans })
     }
 
     pub fn restore_context(&mut self, bundle: Bundle, offset: usize) {
+        self.bind_screenshots(&bundle);
         let mut marks = self.input.marks().to_vec();
         for record in bundle.records {
             self.records.insert(record.context_id.clone(), record);
@@ -193,13 +258,19 @@ impl State {
             return;
         };
         if !self.can_attach()
-            || !matches!(self.panel, Panel::Closed | Panel::Comment)
+            || !matches!(self.panel, Panel::Closed | Panel::Comment | Panel::Markup)
             || origin != Position::from(&self.draft.input)
         {
             self.error = Some("The draft changed. Attach the reference again.".into());
             return;
         }
         if let (Some(record), Some(label)) = (reply.record, reply.label) {
+            if self.panel == Panel::Markup && !self.link_image(&record, reply.image) {
+                if let Some(form) = self.markup.as_mut() {
+                    form.error = Some("This screenshot changed. Try adding the note again.".into());
+                }
+                return;
+            }
             self.cancel_completions();
             if let Some(crate::annotations::Source::Editing(old)) =
                 self.comment.as_ref().map(|form| &form.source)
@@ -208,11 +279,15 @@ impl State {
             } else {
                 self.draft.insert_reference(record, &label);
             }
-            if self.panel == Panel::Comment {
+            if matches!(self.panel, Panel::Comment | Panel::Markup) {
                 self.close_panel();
             }
             self.error = None;
             self.reveal_prompt(tx);
+        } else if let Some(form) = self.markup.as_mut() {
+            form.staged = None;
+            form.error = reply.error;
+            tx.focus("page-comment", false);
         } else if let Some(form) = self.comment.as_mut() {
             form.error = reply.error;
             tx.focus("review-note", false);
@@ -229,6 +304,15 @@ impl State {
 
     pub fn inspect_reference(&mut self, record: Arc<Record>) {
         self.close_panel();
+        self.references.image = record.screenshot_id().and_then(|id| {
+            let file = self.draft.screenshots.get(id)?;
+            Some(
+                self.transport
+                    .as_ref()?
+                    .images
+                    .file_scaled(file.path.as_ref()?, 440., 2.),
+            )
+        });
         self.references.preview = Some(record);
         self.panel = Panel::Reference;
     }

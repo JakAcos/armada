@@ -34,7 +34,14 @@ pub(super) fn view(s: &State, t: Theme, mut list: El, height: f32) -> El {
             text_input(&form.input, TextStyle::new(14., 440.).lh(20.))
                 .key("review-note")
                 .label("Review comment")
-                .placeholder("Add a note, or leave blank to quote the selection", t.muted)
+                .placeholder(
+                    if editing {
+                        "Edit the note"
+                    } else {
+                        "Add a note, or leave blank to quote the selection"
+                    },
+                    t.muted,
+                )
                 .color(t.ink)
                 .fill(t.bg)
                 .border(1., t.line)

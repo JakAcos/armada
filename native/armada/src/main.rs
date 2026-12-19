@@ -75,6 +75,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return s.private_input.saving();
     }
+    if s.panel == Panel::Markup && key.mods.primary() && key.key == Key::Enter {
+        s.submit_page();
+        return true;
+    }
     if s.panel == Panel::Comment && key.mods.primary() && key.key == Key::Enter {
         s.submit_comment();
         return true;
@@ -106,6 +110,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             | Panel::OpenLink
             | Panel::SavePlan
             | Panel::Comment
+            | Panel::Markup
             | Panel::Peers
             | Panel::Move
             | Panel::Projects
@@ -368,6 +373,8 @@ fn spec() -> AppSpec<State> {
             | s.devices.expire(now)
             | s.alerts.expire(now)
             | s.browser.tick(now, tx)
+            | s.refresh_resized_view(now)
+            | s.markup.as_mut().is_some_and(|note| note.expire(now))
             | s.terminal.search_tick(now, tx)
     });
     spec

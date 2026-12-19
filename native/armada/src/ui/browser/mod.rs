@@ -1,3 +1,4 @@
+pub(super) mod markup;
 mod sheets;
 
 use super::*;
@@ -340,7 +341,8 @@ fn welcome(b: &Browser, t: Theme) -> El {
     body
 }
 
-fn status(b: &Browser, t: Theme) -> El {
+fn status(s: &State, t: Theme) -> El {
+    let b = &s.browser;
     let v = &b.view;
     let control = v.control.as_ref();
     let owned = v.owned();
@@ -381,6 +383,19 @@ fn status(b: &Browser, t: Theme) -> El {
             470.,
             t.muted,
         ));
+    }
+    if v.connected
+        && v.image.is_some()
+        && s.can_attach()
+        && v.control.as_ref().is_some_and(|c| c.dialog.is_none())
+    {
+        bar = bar.child(
+            t.button("mark-browser", "Annotate")
+                .h(26.)
+                .border(1., t.line)
+                .disabled(s.sending() || s.references.busy() || v.stale_frame())
+                .on_press(State::open_markup),
+        );
     }
     if v.connected && claim {
         bar = bar.child(
@@ -437,7 +452,7 @@ pub(super) fn view(s: &State, t: Theme) -> El {
         pane = pane.child(page(s, t));
     }
     if b.active.is_some() {
-        pane = pane.child(t.separator()).child(status(b, t));
+        pane = pane.child(t.separator()).child(status(s, t));
     }
     pane
 }

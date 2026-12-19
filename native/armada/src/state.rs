@@ -38,6 +38,7 @@ pub enum Panel {
     Capture,
     Reference,
     Comment,
+    Markup,
     Rename,
     RenameProject,
     Workspace,
@@ -83,6 +84,7 @@ pub struct Draft {
     pub id: String,
     pub input: TextEdit,
     pub records: crate::context::Records,
+    pub screenshots: HashMap<String, Attachment>,
     pub attachments: Vec<Attachment>,
     pub model: Option<Model>,
     pub fresh: Option<uuid::Uuid>,
@@ -99,6 +101,7 @@ impl Default for Draft {
             id: uuid::Uuid::new_v4().to_string(),
             input: TextEdit::new(""),
             records: Default::default(),
+            screenshots: Default::default(),
             attachments: Vec::new(),
             model: None,
             fresh: None,
@@ -246,6 +249,7 @@ pub struct State {
     pub private_input: crate::private_input::PrivateInput,
     pub references: crate::context::References,
     pub comment: Option<crate::annotations::Comment>,
+    pub markup: Option<crate::browser::markup::Markup>,
     pub provider_settings: crate::providers::Settings,
     pub live: bool,
     pub error: Option<String>,
@@ -321,6 +325,7 @@ impl Default for State {
             private_input: Default::default(),
             references: Default::default(),
             comment: None,
+            markup: None,
             provider_settings: Default::default(),
             live: false,
             error: None,
@@ -543,7 +548,9 @@ impl State {
             self.cancel_reference();
             self.comment = None;
         }
+        self.dismiss_markup();
         self.references.preview = None;
+        self.references.image = None;
         self.library.organizer = Default::default();
         self.cancel_rewind();
         if self.panel == Panel::Providers {
@@ -800,8 +807,9 @@ impl State {
             return;
         }
         let text = self.draft.input.text.clone();
+        let files = self.draft.files_for_prompt().cloned().collect::<Vec<_>>();
         let mut request = json!({"action":"send","cwd":self.workspace_cwd(),"projectId":self.target.project, "threadId": self.target.thread,
-            "draftId":self.draft.id,"text":text,"attachments":self.draft.attachments,"modelSelection":model,"runtimeMode":self.access(),
+            "draftId":self.draft.id,"text":text,"attachments":files,"modelSelection":model,"runtimeMode":self.access(),
             "interactionMode":self.draft.interaction,"dispatch":self.dispatch});
         let mut spans = vec![];
         if let Some(context) = self.draft.context() {
@@ -832,7 +840,7 @@ impl State {
                 target: self.target.clone(),
                 text,
                 spans,
-                attachments: self.draft.attachments.clone(),
+                attachments: files,
                 fresh: self.draft.fresh,
             });
             self.close_panel();
@@ -896,6 +904,7 @@ impl State {
                 if draft.input.text == pending.text && draft.spans() == pending.spans {
                     draft.input.clear();
                     draft.records.clear();
+                    draft.screenshots.clear();
                 }
                 if thread_id.as_deref() == Some(&draft.id) {
                     draft.id = uuid::Uuid::new_v4().to_string();

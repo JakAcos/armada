@@ -265,13 +265,21 @@ impl State {
         let Some(form) = self.comment.as_mut() else {
             return;
         };
+        let page =
+            matches!(&form.source,Source::Editing(record) if record.kind=="preview-annotation");
+        if page && form.input.text.encode_utf16().count() > 8_000 {
+            form.error = Some("Shorten the note to 8,000 characters.".into());
+            return;
+        }
         if form.input.text.encode_utf16().count() > 16_000 {
             form.error = Some("Shorten the comment to 16,000 characters.".into());
             return;
         }
         let mut request: Value = match &form.source {
             Source::Selected(target) => json!({"kind":"excerpt","target":target}),
-            Source::Editing(record) => json!({"kind":"revise","record":record}),
+            Source::Editing(record) => {
+                json!({"kind":if page{"revisePage"}else{"revise"},"record":record})
+            }
         };
         request["comment"] = json!(form.input.text);
         self.request_reference(request);
@@ -282,19 +290,33 @@ impl State {
     pub fn revise_comment(&mut self, tx: &mut Tx) {
         let Some(record) = self
             .draft_reference()
-            .filter(|r| r.kind == "review-comment")
+            .filter(|r| matches!(r.kind.as_str(), "review-comment" | "preview-annotation"))
             .cloned()
         else {
             return;
         };
+        let page = record.kind == "preview-annotation";
+        let (comment, excerpt, location) = if page {
+            (
+                "comment",
+                "targetSummary",
+                record.data["pageUrl"].as_str().unwrap_or("").to_owned(),
+            )
+        } else {
+            (
+                "text",
+                "diff",
+                format!(
+                    "{} · {}",
+                    record.data["filePath"].as_str().unwrap_or(""),
+                    record.data["rangeLabel"].as_str().unwrap_or("")
+                ),
+            )
+        };
         let form = Comment {
-            input: TextEdit::new(record.data["text"].as_str().unwrap_or("")),
-            excerpt: record.data["diff"].as_str().unwrap_or("").to_owned(),
-            location: format!(
-                "{} · {}",
-                record.data["filePath"].as_str().unwrap_or(""),
-                record.data["rangeLabel"].as_str().unwrap_or("")
-            ),
+            input: TextEdit::new(record.data[comment].as_str().unwrap_or("")),
+            excerpt: record.data[excerpt].as_str().unwrap_or("").to_owned(),
+            location,
             source: Source::Editing(record),
             error: None,
         };

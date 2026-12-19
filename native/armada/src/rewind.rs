@@ -123,7 +123,7 @@ impl State {
         if !self.can_rewind(&request.message) {
             return Some("This conversation changed. Select a message again.");
         }
-        if preview.files.len() + self.draft.attachments.len() > ATTACHMENT_LIMIT {
+        if preview.files.len() + self.draft.file_count() > ATTACHMENT_LIMIT {
             return Some(
                 "Remove attachments from your draft to make room for the recovered files.",
             );
