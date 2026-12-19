@@ -4,27 +4,20 @@ import {
   responseSubagents,
   terminalContextRecord,
 } from "@t3tools/client-runtime/composer-context-records";
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { detectPastedSecrets } from "@t3tools/client-runtime/secret-request";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import {
   ComposerContextRecord,
-  EnvironmentId,
   NonNegativeInt,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
 } from "@t3tools/contracts";
-import {
-  environmentContextRecord,
-  threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { Clients } from "./clients.ts";
 import { label } from "./composerContext.ts";
 
@@ -40,8 +33,6 @@ export const Command = Schema.Struct({
       text: Schema.String,
     }),
     Schema.Struct({ kind: Schema.Literal("response"), threadId: ThreadId, itemId: TurnItemId }),
-    Schema.Struct({ kind: Schema.Literal("thread"), threadId: ThreadId }),
-    Schema.Struct({ kind: Schema.Literal("environment"), environmentId: EnvironmentId }),
   ]),
 });
 
@@ -73,20 +64,6 @@ export const resolve = Effect.fn("Armada.references.resolve")(function* (
         };
       const random = yield* SecureRandom.SecureRandom;
       return reply(terminalContextRecord({ ...request, id: yield* random.uuidV4() }));
-    }
-    case "thread": {
-      const { threadId } = request;
-      const name = title(threadId);
-      return name === undefined
-        ? unavailable
-        : reply(threadContextRecord({ environmentId, threadId }, name));
-    }
-    case "environment": {
-      const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const entry = (yield* SubscriptionRef.get(environments.entries)).get(request.environmentId);
-      return entry?.enabled
-        ? reply(environmentContextRecord(request.environmentId, entry.target.label))
-        : unavailable;
     }
     case "response": {
       const { threadId, itemId } = request;

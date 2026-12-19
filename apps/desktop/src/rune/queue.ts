@@ -33,6 +33,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Composer from "./composerContext.ts";
+import * as ReferenceChoices from "./referenceChoices.ts";
 import * as Attachments from "./attachments.ts";
 import type { Clients } from "./clients.ts";
 import * as Catalog from "./catalog.ts";
@@ -205,6 +206,8 @@ const prepare = Effect.fn("Armada.queue.prepare")(function* (
       const message = queued && data.messages.find((item) => item.id === queued.userMessageId);
       const update = prepareEdit(message, request, added);
       if (isEditError(update)) return yield* update;
+      if (update.edit?.context)
+        yield* ReferenceChoices.check(clients, { text: update.text, context: update.edit.context });
       const providers =
         clients.registry.get(clients.server.providersValueAtom(environmentId)) ?? [];
       return Operations.editQueuedRun({

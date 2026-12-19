@@ -26,6 +26,7 @@ import * as Checkpoints from "./checkpoints.ts";
 import * as Queued from "./queue.ts";
 import * as Catalog from "./catalog.ts";
 import * as Composer from "./composerContext.ts";
+import * as ReferenceChoices from "./referenceChoices.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import * as Completions from "./completions.ts";
 import * as Attachments from "./attachments.ts";
@@ -578,6 +579,7 @@ export const run = Effect.fn("Armada.run")(function* (
   const message =
     command.action === "send" ? Composer.compose(command.text, command.context) : undefined;
   if (Composer.isInvalid(message)) return yield* message;
+  if (message?.context) yield* ReferenceChoices.check(clients, message);
   const attachments =
     command.action === "send" && command.attachments?.length
       ? yield* Attachments.upload(clients, command.attachments)
