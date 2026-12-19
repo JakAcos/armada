@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod activation;
 mod alerts;
 mod attachments;
 mod browser;
@@ -342,6 +343,7 @@ fn spec() -> AppSpec<State> {
         s.sync_paths();
         s.save_if_changed(now, tx);
         s.update_library(now, tx)
+            | s.open_requested_workspace(tx)
             | s.next_link(tx)
             | s.devices.expire(now)
             | s.alerts.expire(now)

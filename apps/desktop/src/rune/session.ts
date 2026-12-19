@@ -50,6 +50,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { makeClients } from "./clients.ts";
 import * as Review from "./review.ts";
+import * as Attachments from "./attachments.ts";
 import * as Media from "./media.ts";
 import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
@@ -327,6 +328,17 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }
     if (command.action === "release") {
       yield* clients.release(command.watchId);
+      return;
+    }
+    if (command.action === "prepareDrop") {
+      yield* clients.watch(
+        id,
+        Stream.fromEffect(
+          Attachments.prepareDrop(command.paths, environmentId === primary).pipe(
+            Effect.map((paths) => ({ type: "droppedPaths", id, ...paths })),
+          ),
+        ),
+      );
       return;
     }
     if (command.action === "complete") {

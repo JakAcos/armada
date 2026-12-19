@@ -141,6 +141,10 @@
       "types": "./src/userMessage.ts",
       "default": "./src/userMessage.ts"
     },
+    "./desktop-app-activation": {
+      "types": "./src/desktopAppActivation.ts",
+      "default": "./src/desktopAppActivation.ts"
+    },
     "./prompt-links": {
       "types": "./src/promptLinks.ts",
       "default": "./src/promptLinks.ts"

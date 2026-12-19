@@ -85,7 +85,7 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
             return;
         }
         Panel::Project => s.submit_project(tx),
-        Panel::Attach => s.attach_paths(&[title.into()], tx),
+        Panel::Attach => s.drop_paths(&[title.into()], tx),
         _ => return,
     }
     close(s, tx);

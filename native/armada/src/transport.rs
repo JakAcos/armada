@@ -47,6 +47,13 @@ struct Bootstrap {
 #[derive(serde::Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 enum Wire {
+    OpenFolders {
+        open_folders: Vec<String>,
+    },
+    Acknowledge {
+        activation_id: u64,
+        thread_id: Option<String>,
+    },
     Request {
         #[serde(skip_serializing_if = "Option::is_none")]
         window_id: Option<u64>,
@@ -109,6 +116,27 @@ impl Transport {
                 .with_max_source_pixels(32 * 1024 * 1024)
                 .with_max_source_alloc(160 * 1024 * 1024),
         )
+    }
+
+    #[cfg(test)]
+    pub fn recorded() -> (Self, impl Fn() -> Option<serde_json::Value>) {
+        let app = rune::App::new(crate::spec()).handle();
+        let (writer, receiver) = sync_channel(64);
+        let transport = Self {
+            images: Self::image_cache(app.clone()),
+            app,
+            writer,
+            window_id: None,
+            windows: Receivers::default(),
+            backend: None,
+        };
+        (transport, move || {
+            receiver
+                .try_recv()
+                .ok()
+                .flatten()
+                .map(|wire| serde_json::to_value(wire).unwrap())
+        })
     }
 
     pub fn start(handle: AppHandle<State>, environment_id: Option<String>) -> io::Result<Self> {
@@ -264,6 +292,21 @@ impl Transport {
         self.writer
             .try_send(Some(packet))
             .map_err(|_| "The server is busy or disconnected. Try again.")
+    }
+
+    pub fn open_folders(&self, open_folders: Vec<String>) -> Result<(), &'static str> {
+        self.enqueue(Wire::OpenFolders { open_folders })
+    }
+
+    pub fn acknowledge(
+        &self,
+        activation_id: u64,
+        thread_id: Option<String>,
+    ) -> Result<(), &'static str> {
+        self.enqueue(Wire::Acknowledge {
+            activation_id,
+            thread_id,
+        })
     }
 
     pub fn send(&self, request: Request) -> Result<(), &'static str> {

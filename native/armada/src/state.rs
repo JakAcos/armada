@@ -232,6 +232,9 @@ pub struct State {
     pub cli: crate::cli::Cli,
     pub editors: crate::editors::Picker,
     pub inbox: crate::links::Inbox,
+    pub activation: Option<crate::activation::Activation>,
+    pub folder_drag: bool,
+    pub sidebar_drag: Option<(rune::FileDragId, u64)>,
     pub preferred_editor: Option<String>,
     pub private_input: crate::private_input::PrivateInput,
     pub provider_settings: crate::providers::Settings,
@@ -246,6 +249,7 @@ pub struct State {
     pub fresh_context: bool,
     pub target: Target,
     pub details: Details,
+    pub checking_paths: HashMap<u64, String>,
     pub draft: Draft,
     pub queue_edits: HashMap<Target, crate::queue::Edit>,
     pub queue_busy: Option<u64>,
@@ -300,6 +304,9 @@ impl Default for State {
             cli: Default::default(),
             editors: Default::default(),
             inbox: Default::default(),
+            activation: None,
+            folder_drag: false,
+            sidebar_drag: None,
             preferred_editor: None,
             private_input: Default::default(),
             provider_settings: Default::default(),
@@ -314,6 +321,7 @@ impl Default for State {
             fresh_context: false,
             target: Target::default(),
             details: Details::default(),
+            checking_paths: Default::default(),
             draft: Draft::default(),
             queue_edits: HashMap::new(),
             queue_busy: None,
@@ -619,6 +627,9 @@ impl State {
             return;
         }
         if changed {
+            for id in std::mem::take(&mut self.checking_paths).into_keys() {
+                self.release(Some(id));
+            }
             let old = std::mem::take(&mut self.draft);
             if !self.target.project.is_empty() {
                 self.drafts.insert(self.target.clone(), old);
@@ -631,6 +642,10 @@ impl State {
                 }
                 draft
             });
+            // A crash can leave a saved draft whose first send already created the thread.
+            if self.target.thread.is_none() && self.lookup_thread(&self.draft.id).is_some() {
+                self.draft.id = uuid::Uuid::new_v4().to_string();
+            }
             if let Some(transport) = &self.transport {
                 for file in &mut self.draft.attachments {
                     file.load_thumbnail(&transport.images);
@@ -696,9 +711,13 @@ impl State {
             tx,
         );
     }
-    pub fn submit_project(&mut self, _tx: &mut Tx) {
+    pub fn submit_project(&mut self, tx: &mut Tx) {
         let path = self.field.text.trim();
-        if !path.is_empty() {
+        if self.local() && std::path::Path::new(path).is_absolute() {
+            let folder = path.into();
+            self.close_panel();
+            self.open_local_folders(&[folder], tx);
+        } else if !path.is_empty() {
             self.command(json!({"action":"addProject","path":path}));
         }
     }
@@ -708,6 +727,7 @@ impl State {
             tx.focus("panel-field", false);
             return;
         }
+        self.close_panel();
         tx.open_folder(
             rune::FileDialogOptions {
                 title: "Open project".into(),
@@ -715,10 +735,7 @@ impl State {
             },
             |s: &mut Self, answer, tx| match answer {
                 _ if !s.local() => {}
-                Ok(Some(folder)) => {
-                    s.field = TextEdit::new(folder.to_string_lossy());
-                    s.submit_project(tx);
-                }
+                Ok(Some(folder)) => s.open_local_folders(&[folder], tx),
                 Ok(None) => {}
                 Err(_) => {
                     s.toggle(Panel::Project);
@@ -799,6 +816,7 @@ impl State {
         error: Option<String>,
         tx: &mut Tx,
     ) {
+        self.checking_paths.remove(&id);
         self.opening_client.take_if(|request| *request == id);
         self.queue_result(id, error.is_none(), tx);
         let pending = self.pending.take_if(|p| p.id == id);
@@ -893,6 +911,10 @@ impl State {
                     self.connections.password = TextEdit::new("").secure();
                 }
             }
+            Event::Activation(request) => self.activate(request),
+            Event::ActivationCancelled { id } => {
+                self.activation.take_if(|p| p.id == id);
+            }
             Event::StorageUnavailable => self.connections.temporary = true,
             Event::Environments { environments } => self.connections.update(environments),
             Event::EnvironmentStatus(status) => {
@@ -953,6 +975,7 @@ impl State {
             Event::CheckpointDiff(reply) => self.checkpoint_reply(reply),
             Event::Rewind(reply) => self.rewind_reply(*reply, tx),
             Event::Catalog(catalog) => self.receive_catalog(catalog),
+            Event::DroppedPaths(result) => self.dropped_paths(result, tx),
             Event::Completion(reply) => self.complete(reply, tx),
             Event::Files(reply) => self.file_reply(reply, tx),
             Event::Terminal(frame) => self.terminal_output(frame, tx),
@@ -1140,6 +1163,7 @@ impl State {
             }
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
+                self.activation = None;
                 self.queue_failed();
                 self.browser = Default::default();
                 self.network = Default::default();
@@ -1186,6 +1210,7 @@ impl State {
                 }
                 self.error = Some(message);
                 self.opening_client = None;
+                self.checking_paths.clear();
                 self.suggestion = Default::default();
                 self.connection = "offline".into();
                 self.live = false;
@@ -1211,6 +1236,53 @@ mod tests {
         }],"threads":[]}))
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
+    }
+
+    #[test]
+    fn workspace_requests_wait_for_dialogs_and_preserve_the_draft_returned_to_the_cli() {
+        let mut rt = runtime();
+        let open = |id| {
+            serde_json::from_value(
+                json!({"type":"activation","id":id,"environmentId":"local","projectId":"second"}),
+            )
+            .unwrap()
+        };
+        rt.update(|s, tx| {
+            s.draft.input.insert("Save my first project draft");
+            s.toggle(Panel::Settings);
+            s.receive(open(1), tx);
+            assert!(!s.open_requested_workspace(tx));
+            s.receive(Event::ActivationCancelled { id: 1 }, tx);
+            s.close_panel();
+            assert!(!s.open_requested_workspace(tx));
+            assert_eq!(s.target.project, "project");
+            s.receive(open(2), tx);
+            s.receive(Event::ActivationCancelled { id: 1 }, tx);
+            assert!(s.open_requested_workspace(tx));
+            assert_eq!(s.target.project, "second");
+            let draft = s.draft.id.clone();
+            s.draft.input.insert("Keep this one too");
+            s.new_thread("project".into(), tx);
+            assert_eq!(s.draft.input.text, "Save my first project draft");
+            s.receive(open(3), tx);
+            assert!(s.open_requested_workspace(tx));
+            assert_eq!(s.draft.id, draft);
+            assert_eq!(s.draft.input.text, "Keep this one too");
+
+            s.new_thread("project".into(), tx);
+            s.workspace.threads = serde_json::from_value(json!([{
+                "id":draft, "projectId":"second", "title":"Already sent",
+                "runtimeMode":"approval-required", "interactionMode":"default",
+                "status":"completed", "updatedAt":50,
+                "modelSelection":{"instanceId":"test","model":"test"},
+                "archived":false,"pinned":false,"settled":false,"attention":false
+            }]))
+            .unwrap();
+            s.receive(open(4), tx);
+            assert!(s.open_requested_workspace(tx));
+            assert_ne!(s.draft.id, draft);
+            assert_eq!(s.draft.input.text, "Keep this one too");
+        });
     }
 
     #[test]
@@ -1407,10 +1479,41 @@ mod tests {
     fn dropping_and_removing_the_only_file_changes_whether_a_draft_can_be_sent() {
         let mut rt = runtime();
         rt.frame(0.);
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
         let file = std::env::temp_dir().join("example.md");
         let at = rt.find("composer").expect("composer");
-        rt.drop_files(vec![file.clone(), file], Some(at));
+        let sidebar = rt.find("project-drop").expect("sidebar");
+        let folder = std::env::temp_dir().join("project");
+        rt.drag_files(vec![folder.clone()], Some(sidebar));
         rt.frame(0.);
+        assert!(rt.state.folder_drag);
+        rt.drag_files_to(Some(at));
+        rt.drop_files(vec![folder.clone()], Some(at));
+        rt.frame(0.);
+        assert!(rt.state.draft.attachments.is_empty());
+        assert_eq!(receive().unwrap()["openFolders"], json!([folder]));
+
+        rt.drag_files(vec![file.clone()], Some(sidebar));
+        rt.frame(0.);
+        rt.drag_files_to(Some(at));
+        rt.frame(0.);
+        rt.drop_files(vec![file.clone(), file.clone()], Some(at));
+        rt.frame(0.);
+        let request = receive().expect("classify files in conversation");
+        assert_eq!(request["command"]["action"], "prepareDrop");
+        rt.update(|s, tx| {
+            s.draft.input.insert("Read it");
+            assert!(!s.can_send());
+            s.draft.input.clear();
+            s.receive(
+                serde_json::from_value(json!({
+                    "type":"droppedPaths","id":request["id"],"files":[file,file],"links":[]
+                }))
+                .unwrap(),
+                tx,
+            );
+        });
         rt.settle_all();
         rt.frame(0.);
         assert!(rt.state.can_send());
@@ -1429,6 +1532,24 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.draft.attachments.is_empty());
         assert!(!rt.state.can_send());
+        rt.update(|s, tx| {
+            s.draft.input.insert("Look in");
+            let reply = |id: &Value| {
+                serde_json::from_value(json!({
+                    "type":"droppedPaths", "id":id, "files":[], "links":["[folder](/work/folder)"]
+                }))
+                .unwrap()
+            };
+            s.drop_paths(std::slice::from_ref(&folder), tx);
+            let request = receive().unwrap();
+            s.receive(reply(&request["id"]), tx);
+            assert_eq!(s.draft.input.text, "Look in [folder](/work/folder) ");
+            s.drop_paths(&[folder], tx);
+            let stale = receive().unwrap();
+            s.new_thread("second".into(), tx);
+            s.receive(reply(&stale["id"]), tx);
+            assert!(s.draft.input.text.is_empty());
+        });
     }
 
     #[test]

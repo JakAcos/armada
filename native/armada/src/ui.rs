@@ -478,8 +478,14 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
     let mut body = col()
         .key("workspace-main")
         .on_drop_files(|s: &mut State, paths, tx| {
-            if s.panel == Panel::Closed {
-                s.attach_paths(paths, tx);
+            // X11 may sample the pointer after release. Use the last visible target for this drag.
+            if let Some((id, left)) = s.sidebar_drag.take()
+                && tx.drag_id() == Some(id)
+                && tx.frame_id() == left
+            {
+                s.open_local_folders(paths, tx);
+            } else if s.panel == Panel::Closed {
+                s.drop_paths(paths, tx);
             }
         })
         .w(0.)
