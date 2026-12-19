@@ -66,7 +66,7 @@ import {
   resolveOnboardingProjectId,
   type OnboardingProjectGroup,
   splitOnboardingProjectPath,
-} from "../../onboarding/projectImport.logic";
+} from "@t3tools/client-runtime/project-import";
 import { resolveOnboardingProviderLoginCommand } from "../../onboarding/providerReadiness.logic";
 import {
   groupWelcomeAgents,
@@ -1684,15 +1684,17 @@ function useProjectImport({
     };
   }, []);
 
-  const { available: candidates, recent: recentActive } = partitionOnboardingProjects(
-    scans.flatMap((scan) =>
-      (scan.data?.candidates ?? []).map((candidate) => ({
-        ...candidate,
-        environmentId: scan.environmentId,
-        key: onboardingProjectKey(scan.environmentId, candidate.path),
-      })),
-    ),
-  );
+  const partitions = scans.flatMap(({ environmentId, data }) => {
+    if (!data) return [];
+    const rows = data.candidates.map((candidate) => ({
+      ...candidate,
+      environmentId,
+      key: onboardingProjectKey(environmentId, candidate.path),
+    }));
+    return [partitionOnboardingProjects(rows, Date.parse(data.scannedAt))];
+  });
+  const candidates = partitions.flatMap(({ available }) => available);
+  const recentActive = partitions.flatMap(({ recent }) => recent);
   // Projects already in T3 Code stay in the list, but reopening the page does not import their
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.
   const projects = useProjects();
