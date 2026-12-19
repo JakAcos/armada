@@ -1,7 +1,7 @@
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workflowInboxNext, workflowInboxRows } from "./workflowInbox.logic";
+import { workflowInboxNext, workflowInboxRows } from "./workflowInbox.ts";
 
 const run = (runId: string, title: string, url: string) => ({
   runId,

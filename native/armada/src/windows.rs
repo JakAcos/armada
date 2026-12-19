@@ -381,7 +381,18 @@ impl State {
     }
 
     fn allow_close(&mut self, local: bool) -> bool {
-        if self.private_input.saving()
+        if self.workflows.dirty() && !self.workflows.busy() {
+            self.windows.cancel_close();
+            self.workflows.confirm = Some(crate::workflows::Confirm::Leave(
+                crate::workflows::Destination::Quit(local),
+            ));
+            if let Some(transport) = &self.transport {
+                transport.app.focus();
+            }
+            return false;
+        }
+        if self.workflows.busy()
+            || self.private_input.saving()
             || self.peers.pending.is_some()
             || self.tasks.pending.is_some()
             || self.moves.pending.is_some()

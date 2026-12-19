@@ -33,6 +33,7 @@ mod review;
 mod sidebar;
 mod tasks;
 mod terminal;
+mod workflows;
 
 use crate::files::Mode;
 use crate::state::Tool;

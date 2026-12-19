@@ -35,6 +35,7 @@ mod terminal;
 mod transport;
 mod ui;
 mod windows;
+mod workflows;
 
 use files::Mode;
 use rune::{App, AppSpec, Key, KeyEvent, Tx};
@@ -71,6 +72,9 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return s.private_input.saving();
+    }
+    if s.panel == Panel::Workflows {
+        return s.workflow_keys(key, tx);
     }
     if s.panel == Panel::Tasks {
         if s.tasks.pending.is_some() {
@@ -165,7 +169,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             || key.is_command(',')
             || key.is_command('b') && !key.mods.shift && !key.mods.alt
             || key.is_command('o') && !key.mods.shift && !key.mods.alt
-            || key.mods.alt && key.is_command('n')
+            || key.mods.alt && (key.is_command('n') || key.is_command('w'))
             || (key.mods.alt && key.is_command('f'))
             || (key.is_command('l') && (key.mods.shift || key.mods.alt))
             || (key.mods.alt && key.is_command('p'))
@@ -194,6 +198,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_browser(tx);
     } else if key.mods.alt && !key.mods.shift && key.is_command('u') {
         s.show_capture();
+    } else if key.mods.alt && key.is_command('w') {
+        s.show_workflows();
     } else if key.mods.alt && key.is_command('t') {
         s.show_tasks();
     } else if key.mods.alt && key.is_command('n') {

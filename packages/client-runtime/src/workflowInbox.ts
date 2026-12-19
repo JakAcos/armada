@@ -6,7 +6,7 @@ import {
   workflowReferencePullRequest,
   workflowReferenceThreadId,
   type WorkflowQuestionView,
-} from "@t3tools/client-runtime/workflows";
+} from "./workflows.ts";
 import {
   workflowQuestionKey,
   type WorkflowQuestion,
@@ -132,7 +132,7 @@ export function workflowInboxQueue(
   const direction = filter.sort === "oldest" ? 1 : -1;
   return rows
     .filter(matches)
-    .toSorted(
+    .sort(
       (left, right) =>
         direction *
           (left.ask?.question.askedAt ?? "").localeCompare(right.ask?.question.askedAt ?? "") ||

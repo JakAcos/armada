@@ -284,6 +284,7 @@ pub enum Event {
     },
     Peers(Box<crate::peers::Reply>),
     Tasks(Box<crate::tasks::Reply>),
+    Workflows(Box<crate::workflows::Reply>),
     Move(Box<crate::moves::Reply>),
     Devices(Box<crate::devices::Reply>),
     PrivateInput(crate::private_input::Reply),

@@ -175,6 +175,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         Run(State::open_search),
     );
     add(
+        "palette-workflows",
+        "Workflows",
+        "runs inbox questions definitions",
+        Run(|s, _| s.show_workflows()),
+    );
+    add(
         "palette-tasks",
         "Scheduled tasks",
         "automations webhooks",
