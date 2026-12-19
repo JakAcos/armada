@@ -254,6 +254,7 @@ pub struct State {
     pub library: crate::library::Library,
     pub search: TextEdit,
     pub field: TextEdit,
+    pub palette_key: Option<String>,
     pub feedback: TextEdit,
     pub answer: TextEdit,
     pub panel: Panel,
@@ -321,6 +322,7 @@ impl Default for State {
             library: Default::default(),
             search: TextEdit::new(""),
             field: TextEdit::new(""),
+            palette_key: None,
             feedback: TextEdit::new(""),
             answer: TextEdit::new(""),
             panel: Panel::Closed,
@@ -460,6 +462,7 @@ impl State {
             || self.suggestion.expanding()
     }
     pub fn toggle(&mut self, panel: Panel) {
+        self.palette_key = None;
         if self.preview.is_some()
             || self.rewind.is_some()
             || matches!(
@@ -1206,6 +1209,70 @@ mod tests {
         }],"threads":[]}))
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
+    }
+
+    #[test]
+    fn the_palette_activates_the_visible_command_and_tracks_the_selection_by_identity() {
+        let mut rt = runtime();
+        fn open(rt: &mut Runtime<State>, query: &str) {
+            rt.update(|s, tx| {
+                s.toggle(Panel::Palette);
+                tx.focus("panel-field", false)
+            });
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.);
+            rt.key(rune::KeyEvent::from(rune::Key::Text(query.into())));
+            rt.frame(0.);
+            assert_eq!(rt.state.field.text, query);
+        }
+        open(&mut rt, "settings");
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert!(rt.state.panel == Panel::Settings);
+        open(&mut rt, "zoom");
+        rt.key(rune::KeyEvent::from(rune::Key::Down));
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert_eq!(rt.state.zoom_level, -1);
+        open(&mut rt, "zoom");
+        rt.key(rune::KeyEvent::from(rune::Key::Up));
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert_eq!(rt.state.zoom_level, 0);
+        rt.update(|s, _| {
+            s.workspace.threads = ["one", "two"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id":id, "projectId":"project", "title":format!("Deploy {id}"),
+                        "runtimeMode":"approval-required", "interactionMode":"default",
+                        "status":"completed", "updatedAt":50,
+                        "modelSelection":{"instanceId":"test", "model":"test"},
+                        "archived":false, "pinned":false, "settled":false, "attention":false
+                    }))
+                    .unwrap()
+                })
+                .into();
+        });
+        open(&mut rt, "deploy");
+        rt.key(rune::KeyEvent::from(rune::Key::Down));
+        rt.frame(0.);
+        rt.update(|s, _| {
+            assert_eq!(s.palette_key.as_deref(), Some("jump-two"));
+            s.workspace.threads.pop();
+        });
+        rt.frame(0.);
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert!(rt.state.panel == Panel::Palette && rt.state.thread().is_none());
+        rt.key(rune::KeyEvent::from(rune::Key::Down));
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert_eq!(rt.state.target.thread.as_deref(), Some("one"));
+        open(&mut rt, "unavailable action");
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert!(rt.state.panel == Panel::Palette);
     }
 
     #[test]

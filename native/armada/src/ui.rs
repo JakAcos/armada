@@ -17,6 +17,7 @@ mod messages;
 mod moves;
 mod network;
 mod organize;
+mod palette;
 mod panels;
 mod peers;
 mod plans;
