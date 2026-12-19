@@ -38,12 +38,17 @@ fn close(s: &mut State, tx: &mut Tx) {
     if s.cli.saving()
         || s.export.pending.is_some()
         || s.peers.pending.is_some()
+        || s.tasks.pending.is_some()
         || s.moves.pending.is_some()
         || s.projects_form.pending.is_some()
         || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
         || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
     {
+        return;
+    }
+    if s.panel == Panel::Tasks {
+        s.task_back(tx);
         return;
     }
     if s.connections.login.is_some() {
@@ -101,15 +106,28 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
     close(s, tx);
 }
 
-fn models(s: &State, t: Theme, mut list: El) -> El {
-    let selected = s.model();
-    let query = s.field.text.to_lowercase();
+pub(super) fn models(s: &State, t: Theme, mut list: El) -> El {
+    let task = s.panel == Panel::Tasks;
+    let (selected, query, project, catalog) = if task {
+        (
+            s.tasks.form.model_selection.clone(),
+            s.tasks.query.text.to_lowercase(),
+            &s.tasks.form.project_id,
+            &s.tasks.catalog,
+        )
+    } else {
+        (
+            s.model(),
+            s.field.text.to_lowercase(),
+            &s.target.project,
+            &s.catalog,
+        )
+    };
     for provider in &s.providers {
-        if !provider.enabled_for(&s.target.project) {
+        if !provider.enabled_for(project) {
             continue;
         }
-        let models = s
-            .catalog
+        let models = catalog
             .models(provider)
             .iter()
             .filter(|m| {
@@ -136,7 +154,7 @@ fn models(s: &State, t: Theme, mut list: El) -> El {
                 }))
                 .child(label(&provider.name, 12.5, 620., t.muted)),
         );
-        if !provider.installed || provider.status != "ready" {
+        if !task && (!provider.installed || provider.status != "ready") {
             let id = provider.id.clone();
             list = list.child(
                 t.button(format!("setup-{id}"), format!("Set up {}", provider.name))
@@ -179,10 +197,17 @@ fn models(s: &State, t: Theme, mut list: El) -> El {
                     active,
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    if !active {
-                        s.pick_model(pick.clone());
+                    if task {
+                        if !active {
+                            s.task_model(pick.clone())
+                        }
+                        s.task_back(tx);
+                    } else {
+                        if !active {
+                            s.pick_model(pick.clone())
+                        }
+                        close(s, tx);
                     }
-                    close(s, tx);
                 }),
             );
         }
@@ -234,6 +259,7 @@ fn access(s: &State, t: Theme, mut list: El) -> El {
 fn settings(s: &State, t: Theme, mut list: El) -> El {
     list = list
         .child(line(t, "settings-providers", "Providers", false).on_press(State::show_providers))
+        .child(line(t, "settings-tasks", "Scheduled tasks", false).on_press(State::show_tasks))
         .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
         .child(line(t, "capture-settings", "Window capture", false).on_press(State::show_capture))
         .child(line(t, "open-links", "Open link", false).on_press(State::open_link_panel))
@@ -388,7 +414,11 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
             list.child(line(t, "thread-window", title, false).on_press(State::open_thread_window));
     }
     list = list
-        .child(line(t, "copy-link", "Copy thread link", false).on_press(State::copy_thread_link));
+        .child(line(t, "copy-link", "Copy thread link", false).on_press(State::copy_thread_link))
+        .child(
+            line(t, "thread-tasks", "Scheduled tasks for this thread", false)
+                .on_press(|s: &mut State| s.open_tasks(true)),
+        );
     list = list
         .child(line(t, "find-in-thread", "Find in conversation", false).on_press(State::show_find));
     list = list.child(
@@ -569,6 +599,10 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         list = list.child(
             line(t, "palette-find", "Find in conversation", false).on_press(State::show_find),
         );
+    }
+    if "scheduled tasks automations webhooks".contains(&query) {
+        list = list
+            .child(line(t, "palette-tasks", "Scheduled tasks", false).on_press(State::show_tasks));
     }
     if "capture window screenshot snapshot global shortcut".contains(&query) {
         list = list.child(
@@ -976,6 +1010,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Projects => (s.projects_form.page.title(), None),
         Panel::Move => (super::moves::title(s), None),
         Panel::Peers => (super::peers::title(s), None),
+        Panel::Tasks => (s.tasks.page.title(), None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -1007,7 +1042,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         .label(title)
         .w(if matches!(panel, Panel::Peers | Panel::Move) {
             538f32
-        } else if panel == Panel::Providers {
+        } else if matches!(panel, Panel::Providers | Panel::Tasks) {
             632f32
         } else if panel == Panel::Capture && s.capture.preview.is_some() {
             680f32
@@ -1042,6 +1077,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Projects
             | Panel::Move
             | Panel::Peers
+            | Panel::Tasks
             | Panel::Network
             | Panel::Cli
             | Panel::Editors
@@ -1094,6 +1130,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Projects => super::projects::view(s, t, list),
         Panel::Move => super::moves::view(s, t, list),
         Panel::Peers => super::peers::view(s, t, list),
+        Panel::Tasks => super::tasks::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),
@@ -1207,6 +1244,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 s.projects_form.page.title()
             } else if panel == Panel::Move {
                 super::moves::title(s)
+            } else if panel == Panel::Tasks {
+                s.tasks.page.title()
             } else if panel == Panel::Peers {
                 super::peers::title(s)
             } else if panel == Panel::Devices {
@@ -1224,6 +1263,13 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             })
             .child(list),
     );
+    if panel == Panel::Tasks
+        && (s.tasks.page != crate::tasks::Page::List
+            || s.tasks.message.is_some()
+            || s.tasks.error.is_some())
+    {
+        content = content.child(super::tasks::footer(s, t))
+    }
     el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
         .center()
         .child(

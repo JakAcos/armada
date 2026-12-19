@@ -29,6 +29,7 @@ mod review;
 mod rewind;
 mod shell;
 mod state;
+mod tasks;
 mod terminal;
 mod transport;
 mod ui;
@@ -69,6 +70,24 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return s.private_input.saving();
+    }
+    if s.panel == Panel::Tasks {
+        if s.tasks.pending.is_some() {
+            return true;
+        }
+        if key.key == Key::Escape {
+            s.task_back(tx);
+            return true;
+        }
+        if key.is_command('q') {
+            tx.request_quit();
+            return true;
+        }
+        if key.is_command('s') && s.tasks.page == tasks::Page::Edit {
+            s.review_task();
+            return true;
+        }
+        return key.mods.primary() && !['a', 'c', 'v', 'x', 'z'].iter().any(|c| key.is_command(*c));
     }
     if matches!(
         s.panel,
@@ -174,6 +193,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_browser(tx);
     } else if key.mods.alt && !key.mods.shift && key.is_command('u') {
         s.show_capture();
+    } else if key.mods.alt && key.is_command('t') {
+        s.show_tasks();
     } else if key.mods.alt && key.is_command('n') {
         s.new_project(tx);
     } else if key.mods.alt && key.is_command('o') {

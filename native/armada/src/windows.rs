@@ -383,6 +383,7 @@ impl State {
     fn allow_close(&mut self, local: bool) -> bool {
         if self.private_input.saving()
             || self.peers.pending.is_some()
+            || self.tasks.pending.is_some()
             || self.moves.pending.is_some()
             || self.projects_form.pending.is_some()
             || self.export.pending.is_some()

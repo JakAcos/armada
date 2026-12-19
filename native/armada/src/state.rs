@@ -27,6 +27,7 @@ pub enum Panel {
     SshLogin,
     Devices,
     Peers,
+    Tasks,
     Move,
     Providers,
     Network,
@@ -225,6 +226,7 @@ pub struct State {
     pub projects_form: crate::projects::Form,
     pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
+    pub tasks: crate::tasks::Tasks,
     pub devices: crate::devices::Devices,
     pub network: crate::network::Network,
     pub cli: crate::cli::Cli,
@@ -289,6 +291,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             peers: Default::default(),
+            tasks: Default::default(),
             capture: Default::default(),
             projects_form: Default::default(),
             moves: Default::default(),
@@ -436,6 +439,7 @@ impl State {
             || self.review.busy()
             || self.private_input.pending.is_some()
             || self.peers.pending.is_some()
+            || self.tasks.pending.is_some()
             || self.moves.pending.is_some()
             || self.projects_form.pending.is_some()
             || self
@@ -463,6 +467,7 @@ impl State {
                 Panel::Connections
                     | Panel::Devices
                     | Panel::Peers
+                    | Panel::Tasks
                     | Panel::Move
                     | Panel::Projects
                     | Panel::Capture
@@ -543,6 +548,11 @@ impl State {
         if self.panel == Panel::Move {
             let form = std::mem::take(&mut self.moves);
             self.release(form.watch);
+        }
+        if self.panel == Panel::Tasks {
+            let tasks = std::mem::take(&mut self.tasks);
+            self.release(tasks.watch);
+            self.release(tasks.catalog.id);
         }
         if self.panel == Panel::Peers {
             let peers = std::mem::take(&mut self.peers);
@@ -805,6 +815,7 @@ impl State {
             });
             self.provider_settings.failed(id, &message);
             self.peers.failed(id, &message);
+            self.tasks.failed(id, &message);
             self.move_failed(id, &message);
             self.devices.failed(id, &message);
             self.files.failed(Some(id), &message);
@@ -900,6 +911,7 @@ impl State {
             Event::LinkedPair(reply) => self.linked_connection(reply, tx),
             Event::Move(reply) => self.move_reply(*reply, tx),
             Event::Peers(reply) => self.peer_reply(*reply, tx),
+            Event::Tasks(reply) => self.task_reply(*reply, tx),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
@@ -1133,6 +1145,7 @@ impl State {
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
                 self.peers = Default::default();
+                self.tasks = Default::default();
                 self.moves = Default::default();
                 self.projects_form = Default::default();
                 self.capture.reset();
@@ -1141,6 +1154,7 @@ impl State {
                     self.panel,
                     Panel::Devices
                         | Panel::Peers
+                        | Panel::Tasks
                         | Panel::Move
                         | Panel::Projects
                         | Panel::Capture

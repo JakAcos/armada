@@ -136,18 +136,28 @@ pub(super) fn suggestions(s: &State, t: Theme, composer: El) -> El {
 }
 
 pub(super) fn traits(s: &State, t: Theme, mut list: El) -> El {
-    if s.catalog.traits.is_empty() {
+    let task = s.panel == Panel::Tasks;
+    let (model, catalog) = if task {
+        (s.tasks.form.model_selection.clone(), &s.tasks.catalog)
+    } else {
+        (s.model(), &s.catalog)
+    };
+    let select = if task {
+        State::task_option
+    } else {
+        State::select_option
+    };
+    if catalog.traits.is_empty() {
         return list.child(hint(
             t,
-            if s.catalog.scanning {
+            if catalog.scanning {
                 "Checking model options…"
             } else {
                 "This model has no configurable options."
             },
         ));
     }
-    let model = s.model();
-    for control in &s.catalog.traits {
+    for control in &catalog.traits {
         let mut title = row()
             .w_full()
             .h(30.)
@@ -162,7 +172,7 @@ pub(super) fn traits(s: &State, t: Theme, mut list: El) -> El {
             let id = control.id.clone();
             title = title.child(
                 t.button(format!("reset-{id}"), "Reset")
-                    .on_press(move |s: &mut State| s.select_option(&id, None)),
+                    .on_press(move |s: &mut State| select(s, &id, None)),
             );
         }
         list = list.child(title);
@@ -216,14 +226,17 @@ pub(super) fn traits(s: &State, t: Theme, mut list: El) -> El {
             if selected {
                 button = button.child(icon(&ic::CHECK, 16.).color(t.accent))
             }
-            list = list.child(
-                button.on_press(move |s: &mut State| s.select_option(&id, Some(value.clone()))),
-            );
+            list = list
+                .child(button.on_press(move |s: &mut State| select(s, &id, Some(value.clone()))));
         }
     }
     list.child(
         t.primary("traits-done", "Done")
-            .on_press(|s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                if task {
+                    s.task_back(tx);
+                    return;
+                }
                 s.close_panel();
                 tx.focus("composer", false);
             }),
