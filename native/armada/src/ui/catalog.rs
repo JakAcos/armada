@@ -1,0 +1,196 @@
+use super::*;
+use crate::catalog::Entry;
+
+static SLIDERS: Icon = Icon {
+    name: "model-options",
+    view: 20.,
+    body: r#"<path d="M2 6h7m4 0h5m-16 8h4m4 0h8M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 14a2 2 0 1 1-4 0 2 2 0 1 1 4 0" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6"/>"#,
+};
+static SLASH: Icon = Icon {
+    name: "commands",
+    view: 20.,
+    body: r#"<rect x="2" y="2" width="16" height="16" rx="4" stroke="currentColor" fill="none" stroke-width="1.5"/><path d="M8 14l4-8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>"#,
+};
+
+pub(super) fn controls(s: &State, t: Theme, mut controls: El, available: f32) -> El {
+    if !s.catalog.traits.is_empty() {
+        let button = if available < 610. || s.busy() {
+            t.tool("traits", "Model options", &SLIDERS)
+        } else {
+            t.chip("traits", s.catalog.summary(), &SLIDERS)
+                .max_w(132.)
+                .shrink()
+        };
+        controls = controls.child(button.on_press(|s: &mut State| s.toggle(Panel::Traits)));
+    }
+    if !s.catalog.commands.is_empty() && !s.busy() {
+        controls = controls.child(t.tool("commands", "Commands and skills", &SLASH).on_press(
+            |s: &mut State, tx: &mut Tx| {
+                s.toggle(Panel::Commands);
+                tx.focus("panel-field", false);
+            },
+        ));
+    }
+    controls
+}
+
+fn hint(t: Theme, body: &str) -> El {
+    label(body, 12.5, 430., t.muted)
+        .wrap()
+        .w_full()
+        .px(8.)
+        .py(3.)
+}
+
+fn entry(t: Theme, item: &Entry, index: usize, selected: bool) -> El {
+    let insert = item.insert.clone();
+    let mut button = row()
+        .key(format!("command-{index}"))
+        .role("button")
+        .label(&insert)
+        .focusable(true)
+        .w_full()
+        .h(32.)
+        .center_y()
+        .gap(10.)
+        .px(9.)
+        .radius(7.)
+        .fill(if selected { t.tint } else { Color::TRANSPARENT })
+        .hover_fill(t.hover)
+        .child(
+            label(&insert, 13., 550., if selected { t.accent } else { t.ink })
+                .max_w(210.)
+                .truncate(),
+        );
+    if let Some(detail) = &item.description {
+        button = button.child(label(detail, 12., 430., t.muted).shrink().truncate());
+    }
+    button.on_press(move |s: &mut State, tx: &mut Tx| s.insert_command(&insert, tx))
+}
+
+pub(super) fn commands(s: &State, t: Theme, mut list: El) -> El {
+    let mut empty = true;
+    for (index, item) in s.catalog.search(s.field.text.trim()).enumerate() {
+        list = list.child(entry(t, item, index, index == 0));
+        empty = false;
+    }
+    if s.catalog.scanning {
+        list = list.child(hint(t, "Checking this workspace…"));
+    } else if empty {
+        list = list.child(hint(
+            t,
+            "No matching commands or skills for this workspace.",
+        ));
+    }
+    list
+}
+
+pub(super) fn suggestions(s: &State, t: Theme, composer: El) -> El {
+    let entries = s.suggestions();
+    if entries.is_empty() {
+        return composer;
+    }
+    let mut menu = col().key("suggestions").w_full().gap(2.);
+    let selected = s.suggestion.index.min(entries.len() - 1);
+    for (index, item) in entries.into_iter().enumerate() {
+        menu = menu.child(entry(t, item, index, index == selected));
+    }
+    composer
+        .child(menu)
+        .child(el().key("suggestions-divider").w_full().h(1.).fill(t.line))
+}
+
+pub(super) fn traits(s: &State, t: Theme, mut list: El) -> El {
+    if s.catalog.traits.is_empty() {
+        return list.child(hint(
+            t,
+            if s.catalog.scanning {
+                "Checking model options…"
+            } else {
+                "This model has no configurable options."
+            },
+        ));
+    }
+    let model = s.model();
+    for control in &s.catalog.traits {
+        let mut title = row()
+            .w_full()
+            .h(30.)
+            .center_y()
+            .px(8.)
+            .child(label(&control.name, 13., 620., t.ink))
+            .child(spacer());
+        if model
+            .as_ref()
+            .is_some_and(|m| m.options.iter().any(|o| o.id == control.id))
+        {
+            let id = control.id.clone();
+            title = title.child(
+                t.button(format!("reset-{id}"), "Reset")
+                    .on_press(move |s: &mut State| s.select_option(&id, None)),
+            );
+        }
+        list = list.child(title);
+        if control.mode {
+            list = list.child(
+                label(
+                    "The provider’s mode can change which actions require approval.",
+                    12.5,
+                    520.,
+                    t.warning,
+                )
+                .w_full()
+                .wrap()
+                .px(8.),
+            );
+        }
+        if let Some(description) = &control.description {
+            list = list.child(hint(t, description));
+        }
+        for (index, choice) in control.choices.iter().enumerate() {
+            let id = control.id.clone();
+            let value = choice.id.clone();
+            let selected = Some(&value) == control.value.as_ref();
+            let mut button = row()
+                .key(format!("option-{id}-{index}"))
+                .role("button")
+                .label(&choice.label)
+                .focusable(true)
+                .w_full()
+                .h(33.)
+                .center_y()
+                .gap(8.)
+                .px(10.)
+                .radius(7.)
+                .fill(if selected { t.tint } else { Color::TRANSPARENT })
+                .hover_fill(t.hover)
+                .child(
+                    label(
+                        &choice.label,
+                        13.,
+                        510.,
+                        if selected { t.accent } else { t.ink },
+                    )
+                    .truncate()
+                    .max_w(236.),
+                );
+            if let Some(description) = &choice.description {
+                button = button.child(label(description, 12., 430., t.muted).shrink().truncate());
+            }
+            button = button.child(spacer());
+            if selected {
+                button = button.child(icon(&ic::CHECK, 16.).color(t.accent))
+            }
+            list = list.child(
+                button.on_press(move |s: &mut State| s.select_option(&id, Some(value.clone()))),
+            );
+        }
+    }
+    list.child(
+        t.primary("traits-done", "Done")
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.close_panel();
+                tx.focus("composer", false);
+            }),
+    )
+}

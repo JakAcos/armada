@@ -182,6 +182,9 @@ impl State {
     }
 
     pub fn composer_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.suggestion_key(key, tx) {
+            return true;
+        }
         if !(key.is_command('v') || (key.mods.shift && key.key == Key::Insert)) {
             return false;
         }

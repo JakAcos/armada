@@ -52,6 +52,12 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
         }
         Panel::Project => s.submit_project(tx),
         Panel::Attach => s.attach_paths(&[title.into()], tx),
+        Panel::Commands => {
+            let Some(item) = s.catalog.search(title).next() else {
+                return;
+            };
+            s.insert_command(&item.insert.clone(), tx);
+        }
         Panel::Models | Panel::Palette => {
             if let Some(thread) = s
                 .workspace
@@ -77,8 +83,9 @@ fn models(s: &State, t: Theme, mut list: El) -> El {
         if !provider.enabled {
             continue;
         }
-        let models = provider
-            .models
+        let models = s
+            .catalog
+            .models(provider)
             .iter()
             .filter(|m| {
                 format!("{} {} {}", provider.name, m.slug, m.name)
@@ -120,7 +127,7 @@ fn models(s: &State, t: Theme, mut list: El) -> El {
             let pick = Model {
                 instance_id: provider.id.clone(),
                 model: model.slug.clone(),
-                options: None,
+                options: Vec::new(),
             };
             let active = selected
                 .as_ref()
@@ -133,7 +140,9 @@ fn models(s: &State, t: Theme, mut list: El) -> El {
                     active,
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.draft.model = Some(pick.clone());
+                    if !active {
+                        s.pick_model(pick.clone());
+                    }
                     close(s, tx);
                 }),
             );
@@ -359,6 +368,16 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
     }
     for (key, title, panel) in [
         ("palette-models", "Choose model", Panel::Models),
+        (
+            "palette-traits",
+            "Model options and reasoning",
+            Panel::Traits,
+        ),
+        (
+            "palette-commands",
+            "Provider commands and skills",
+            Panel::Commands,
+        ),
         ("palette-permission", "Change permissions", Panel::Access),
         ("palette-settings", "Settings", Panel::Settings),
         ("palette-project", "Open project by path", Panel::Project),
@@ -494,6 +513,8 @@ fn workspace(s: &State, t: Theme, mut list: El) -> El {
 pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     let (title, placeholder) = match s.panel {
         Panel::Models => ("Choose a model", Some("Search providers and models")),
+        Panel::Traits => ("Model options", None),
+        Panel::Commands => ("Commands and skills", Some("Search commands and skills")),
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -555,6 +576,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     let list = col().w_full().gap(3.);
     let list = match s.panel {
         Panel::Models => models(s, t, list),
+        Panel::Traits => super::catalog::traits(s, t, list),
+        Panel::Commands => super::catalog::commands(s, t, list),
         Panel::Access => access(s, t, list),
         Panel::Settings => settings(s, t, list),
         Panel::Workspace => workspace(s, t, list),

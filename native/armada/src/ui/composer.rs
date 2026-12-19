@@ -63,7 +63,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         s.providers
             .iter()
             .find(|p| p.id == m.instance_id)
-            .and_then(|p| p.models.iter().find(|info| info.slug == m.model))
+            .and_then(|p| s.catalog.models(p).iter().find(|info| info.slug == m.model))
             .map_or(&m.model, |info| &info.name)
     });
     let busy = s.busy();
@@ -109,6 +109,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
                 tx.focus("panel-field", false);
             }),
         );
+    controls = super::catalog::controls(s, t, controls, available);
     let plan = s.draft.interaction == "plan";
     let plan_button = t
         .chip(
@@ -203,6 +204,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .radius(16.)
         .fill(t.surface)
         .border(1., t.line);
+    composer = super::catalog::suggestions(s, t, composer);
     if !s.draft.attachments.is_empty() {
         composer = composer.child(attachments(s, t));
     }

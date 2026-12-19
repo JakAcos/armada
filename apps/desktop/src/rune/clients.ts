@@ -3,6 +3,10 @@ import {
   type PrimaryConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { Persistence } from "@t3tools/client-runtime/platform";
+import {
+  createServerEnvironmentAtoms,
+  EnvironmentServers,
+} from "@t3tools/client-runtime/state/server";
 import { EnvironmentSessions } from "@t3tools/client-runtime/state/session";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
 import * as Effect from "effect/Effect";
@@ -20,6 +24,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
   const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const statuses = yield* VcsStatuses.VcsStatuses;
+  const servers = yield* EnvironmentServers.EnvironmentServers;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
   const http = yield* HttpClient.HttpClient;
   const runtime = Atom.runtime(
@@ -27,10 +32,14 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
       Layer.succeed(Persistence.EnvironmentCacheStore, cache),
       Layer.succeed(VcsStatuses.VcsStatuses, statuses),
+      Layer.succeed(EnvironmentServers.EnvironmentServers, servers),
       Layer.succeed(EnvironmentSessions.EnvironmentSessions, sessions),
       Layer.succeed(HttpClient.HttpClient, http),
     ),
   );
+  const server = createServerEnvironmentAtoms(runtime, {
+    initialConfigValueAtom: () => Atom.make(null),
+  });
   const registry = yield* Effect.acquireRelease(
     Effect.sync(() => AtomRegistry.make()),
     (registry) => Effect.sync(() => registry.dispose()),
@@ -43,7 +52,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       FiberMap.run(active, id),
       Effect.asVoid,
     );
-  return { runtime, registry, environmentId, httpBaseUrl, watch, release };
+  return { runtime, server, registry, environmentId, httpBaseUrl, watch, release };
 });
 
 export type Clients = Effect.Success<ReturnType<typeof makeClients>>;

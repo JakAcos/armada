@@ -6,8 +6,14 @@ use serde_json::Value;
 pub struct Model {
     pub instance_id: String,
     pub model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub options: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<Selection>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Hash)]
+pub struct Selection {
+    pub id: String,
+    pub value: Value,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +187,7 @@ pub enum Event {
     },
     Files(crate::files::Reply),
     Review(crate::review::Reply),
+    Catalog(crate::catalog::Catalog),
     Terminals {
         terminals: Vec<crate::terminal::Tab>,
     },

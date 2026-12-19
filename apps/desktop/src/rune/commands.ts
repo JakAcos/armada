@@ -1,3 +1,4 @@
+import * as Catalog from "./catalog.ts";
 import * as Attachments from "./attachments.ts";
 import type { Clients } from "./clients.ts";
 import * as Review from "./review.ts";
@@ -56,6 +57,7 @@ const Send = Schema.Struct({
     Schema.Array(Attachments.Source).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
   ),
   modelSelection: ModelSelection,
+  cwd: Schema.optionalKey(TrimmedNonEmptyString),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   dispatch: Schema.Literals(["auto", "queue", "steer", "restart"]),
@@ -75,6 +77,7 @@ const Command = Schema.Union([
   Media.Command,
   Files.Command,
   Review.Command,
+  Catalog.Command,
   Schema.Struct({ action: Schema.Literal("openClient") }),
   Schema.Struct({ action: Schema.Literal("cancelPairing"), linkId: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("release"), watchId: Schema.Int }),
@@ -153,6 +156,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "release"
         | "files"
         | "review"
+        | "catalog"
         | "attachment"
         | "openClient"
         | "cancelPairing";
@@ -302,7 +306,19 @@ export const run = Effect.fn("Armada.run")(function* (
       : [];
   return yield* runEnvironmentCommand(
     clients.environmentId,
-    execute(command, attachments).pipe(
+    execute(
+      command.action === "send"
+        ? {
+            ...command,
+            modelSelection: Catalog.forSend(
+              clients.registry.get(clients.server.providersValueAtom(clients.environmentId)) ?? [],
+              command.modelSelection,
+              command.cwd,
+            ),
+          }
+        : command,
+      attachments,
+    ).pipe(
       Effect.provideService(SecureRandom.SecureRandom, random),
       Effect.provideService(Path.Path, path),
     ),

@@ -10,6 +10,8 @@ pub enum Panel {
     #[default]
     Closed,
     Models,
+    Traits,
+    Commands,
     Access,
     Attach,
     Attachment,
@@ -136,6 +138,9 @@ pub struct State {
     pub error: Option<String>,
     pub workspace: Workspace,
     pub providers: Vec<Provider>,
+    pub catalog: crate::catalog::Catalog,
+    pub catalog_target: Option<(String, Model)>,
+    pub suggestion: crate::catalog::Suggestion,
     pub target: Target,
     pub details: Details,
     pub draft: Draft,
@@ -174,6 +179,9 @@ impl Default for State {
             error: None,
             workspace: Workspace::default(),
             providers: Vec::new(),
+            catalog: Default::default(),
+            catalog_target: None,
+            suggestion: Default::default(),
             target: Target::default(),
             details: Details::default(),
             draft: Draft::default(),
@@ -256,7 +264,7 @@ impl State {
                 Some(Model {
                     instance_id: p.id.clone(),
                     model: m.slug.clone(),
-                    options: None,
+                    options: Vec::new(),
                 })
             })
     }
@@ -355,6 +363,8 @@ impl State {
                     file.load_thumbnail(&transport.images);
                 }
             }
+            self.suggestion = Default::default();
+            self.sync_catalog();
             self.switch_terminal(tx);
             self.switch_files();
             self.switch_review();
@@ -430,7 +440,7 @@ impl State {
             return;
         };
         let text = self.draft.input.text.clone();
-        let mut request = json!({"action":"send","projectId":self.target.project, "threadId": self.target.thread,
+        let mut request = json!({"action":"send","cwd":self.workspace_cwd(),"projectId":self.target.project, "threadId": self.target.thread,
             "draftId":self.draft.id,"text":text,"attachments":self.draft.attachments,"modelSelection":model,"runtimeMode":self.access(),
             "interactionMode":self.draft.interaction,"dispatch":self.dispatch});
         if self.target.thread.is_none()
@@ -536,6 +546,7 @@ impl State {
             }
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
             Event::Review(reply) => self.review_reply(reply),
+            Event::Catalog(catalog) => self.receive_catalog(catalog),
             Event::Files(reply) => self.file_reply(reply, tx),
             Event::Terminal(frame) => self.terminal_output(frame, tx),
             Event::Connection { status, error } => {
@@ -570,6 +581,7 @@ impl State {
                     self.switch_files();
                     self.switch_review();
                 }
+                self.sync_catalog();
             }
             Event::Providers {
                 providers,
@@ -578,6 +590,7 @@ impl State {
             } => {
                 self.providers = providers;
                 self.default_model = default_model_selection;
+                self.sync_catalog();
                 if let Some(mode) = default_runtime_mode {
                     self.default_access = mode;
                 }
@@ -802,5 +815,61 @@ mod tests {
         let model = rt.state.model().unwrap();
         assert_eq!(model.instance_id, "my-instance");
         assert_eq!(model.model, "other");
+        rt.update(|s, tx| {
+            s.catalog.id = Some(21);
+            for (id, choice) in [(21,"High"),(20,"Old")]{
+                s.receive(serde_json::from_value(json!({
+                    "type":"catalog","id":id,"scanning":false,"models":{},
+                    "traits":[{"id":"depth","name":"Reasoning","mode":false,"reasoning":true,"choices":[{"id":choice,"label":choice}]}],
+                    "commands":[{"insert":"$check"},{"insert":"$check-all"}],
+                })).unwrap(),tx);
+            }
+            s.select_option("fastMode",Some(json!(false)));
+        });
+        for key in ["traits", "option-depth-0"] {
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.);
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+        }
+        assert_eq!(
+            json!(rt.state.model().unwrap().options),
+            json!([{"id":"fastMode","value":false},{"id":"depth","value":"High"}])
+        );
+        rt.update(|s, _| s.select_option("depth", None));
+        assert_eq!(
+            json!(rt.state.model().unwrap().options),
+            json!([{"id":"fastMode","value":false}])
+        );
+    }
+
+    #[test]
+    fn skill_picker_replaces_only_the_completed_token_and_ignores_paths() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.catalog.commands =
+                serde_json::from_value(json!([{"insert":"$check"},{"insert":"$check-all"}]))
+                    .unwrap();
+            let input = &mut s.draft.input;
+            input.insert("Δ /ch 词");
+            input.set_caret("Δ /ch".len());
+            input.focused = true;
+            for key in [rune::Key::Down, rune::Key::Tab] {
+                assert!(s.suggestion_key(
+                    &rune::KeyEvent {
+                        key,
+                        mods: Default::default()
+                    },
+                    tx
+                ));
+            }
+            assert_eq!(s.draft.input.text, "Δ $check-all 词");
+            s.draft.input.set_caret(usize::MAX);
+            s.draft.input.insert(" /dir/ch");
+            assert!(s.suggestions().is_empty());
+        });
     }
 }
