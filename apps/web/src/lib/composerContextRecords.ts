@@ -1,11 +1,8 @@
 import {
   clampContextText,
-  terminalContextRecord,
+  terminalContextRecord as terminalRecord,
 } from "@t3tools/client-runtime/composer-context-records";
-export {
-  responseContextRecord,
-  terminalContextRecord,
-} from "@t3tools/client-runtime/composer-context-records";
+export { responseContextRecord } from "@t3tools/client-runtime/composer-context-records";
 import {
   capitalizeTerm,
   sourceControlClients,
@@ -74,6 +71,8 @@ import type { MessageResolver } from "~/i18n/messages";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTerm";
 
+export const terminalContextRecord: (context: TerminalContextDraft) => TerminalContextRecord =
+  terminalRecord;
 const PREVIEW_LABEL_MAX_CHARS = 48;
 
 type ReviewCommentPresentation = ReviewCommentContext | ReviewCommentContextRecord;
