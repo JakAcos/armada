@@ -1,3 +1,4 @@
+import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import {
@@ -49,6 +50,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
   const servers = yield* EnvironmentServers.EnvironmentServers;
   const authorization = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
+  const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
   const http = yield* HttpClient.HttpClient;
@@ -62,6 +64,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, signer),
       Layer.succeed(EnvironmentSessions.EnvironmentSessions, sessions),
       Layer.succeed(EnvironmentShells.EnvironmentShells, shells),
+      Layer.succeed(EnvironmentThreads.EnvironmentThreads, threads),
       Layer.succeed(HttpClient.HttpClient, http),
     ),
   );

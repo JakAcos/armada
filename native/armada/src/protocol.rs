@@ -243,6 +243,8 @@ pub enum Event {
     Devices(Box<crate::devices::Reply>),
     Network(crate::network::Reply),
     Archives(crate::library::Archives),
+    Relations(crate::library::Links),
+    RelatedPreview(Box<crate::library::Preview>),
     Family {
         id: u64,
         failed: bool,

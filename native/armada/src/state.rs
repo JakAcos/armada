@@ -113,7 +113,7 @@ impl Details {
         self.fork_source(item)
     }
 
-    fn apply(&mut self, patch: Patch) -> bool {
+    pub(crate) fn apply(&mut self, patch: Patch) -> bool {
         if patch.reset {
             self.items.clear();
         }
@@ -156,6 +156,7 @@ impl Details {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Browser,
+    Relations,
     Checkpoints,
     Files,
     Review,
@@ -300,6 +301,7 @@ impl State {
             Some(Tool::Review) => self.release_review(),
             Some(Tool::Checkpoints) => self.release_checkpoints(),
             Some(Tool::Browser) => self.release_browser(),
+            Some(Tool::Relations) => self.release_relations(),
             None => {}
         }
     }
@@ -505,6 +507,7 @@ impl State {
             self.switch_checkpoints();
             self.switch_browser();
             self.switch_family();
+            self.switch_relations();
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -749,6 +752,8 @@ impl State {
                     self.enter_environment((!primary).then_some(environment_id), tx);
                 }
             }
+            Event::Relations(reply) => self.relations_reply(reply, tx),
+            Event::RelatedPreview(reply) => self.related_preview(*reply, tx),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
             Event::ProviderSettings(reply) => self.provider_reply(*reply, tx),
@@ -906,7 +911,9 @@ impl State {
                 project_id,
                 error,
             } => {
-                if self.organization_result(id, snooze, error.as_deref()) {
+                if self.relation_result(id, error.as_deref(), tx)
+                    || self.organization_result(id, snooze, error.as_deref())
+                {
                     return;
                 }
                 if self.connections.request == Some(id) {

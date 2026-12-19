@@ -327,7 +327,12 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
     };
     list = list
         .child(line(t, "find-in-thread", "Find in conversation", false).on_press(State::show_find));
-    if let Some(id) = thread.parent.clone() {
+    list = list.child(
+        line(t, "thread-links", "Related conversations", false).on_press(State::show_relations),
+    );
+    if let Some(id) = thread.parent.clone()
+        && s.lookup_thread(&id).is_some_and(|thread| !thread.hidden)
+    {
         list = list.child(
             line(t, "parent-thread", "Open parent thread", false)
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_related(id.clone(), tx)),
@@ -432,6 +437,14 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
                     .on_press(State::snooze_menu),
             );
         }
+    }
+    if s.thread().is_some()
+        && "related conversations side chats forks subagents merge back".contains(&query)
+    {
+        list = list.child(
+            line(t, "palette-links", "Related conversations", false)
+                .on_press(State::show_relations),
+        );
     }
     if "search threads and messages".contains(&query) {
         list = list.child(
