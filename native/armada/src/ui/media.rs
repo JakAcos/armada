@@ -2,7 +2,7 @@ use super::*;
 use crate::{attachments::Attachment, media::Content, protocol::Item};
 use rune::SurfaceFit;
 
-fn visible(
+pub(super) fn visible(
     row: El,
     s: &State,
     key: String,

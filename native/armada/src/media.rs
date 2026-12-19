@@ -58,6 +58,8 @@ pub enum Reply {
     Image {
         #[serde(deserialize_with = "image_bytes")]
         data: Vec<u8>,
+        #[serde(rename = "mimeType")]
+        mime_type: Option<String>,
     },
     Text {
         text: String,
@@ -90,6 +92,11 @@ pub struct Preview {
 impl State {
     pub fn show_attachment(&mut self, file: Stored) {
         self.show_preview(file.request(), file.description(), file.name, true);
+    }
+
+    pub fn show_tool_image(&mut self, image: &crate::activity::Picture) {
+        let name = format!("Tool image {}", image.index + 1);
+        self.show_preview(image.request(), name.clone(), name, false);
     }
 
     pub fn show_linked_file(
@@ -216,12 +223,25 @@ impl State {
             return;
         }
         p.content = match reply {
-            Reply::Image { data } => self
-                .transport
-                .as_ref()
-                .map_or(Content::Failed, |transport| {
-                    Content::Image(transport.images.load_scaled(data, 1440., 1.))
-                }),
+            Reply::Image { data, mime_type } => {
+                if p.source["action"] == "toolImage" {
+                    let suffix = match mime_type.as_deref() {
+                        Some("image/jpeg") => ".jpg",
+                        Some("image/png") => ".png",
+                        Some("image/webp") => ".webp",
+                        Some("image/gif") => ".gif",
+                        _ => "",
+                    };
+                    p.name.push_str(suffix);
+                    p.source["sizeBytes"] = data.len().into();
+                    p.downloadable = true;
+                }
+                self.transport
+                    .as_ref()
+                    .map_or(Content::Failed, |transport| {
+                        Content::Image(transport.images.load_scaled(data, 1440., 1.))
+                    })
+            }
             Reply::Text { text } => Content::Text(text),
             Reply::Binary => Content::Unavailable,
             _ => Content::Failed,

@@ -164,6 +164,10 @@ pub struct Item {
     pub status: String,
     pub text: String,
     pub detail: Option<String>,
+    pub fetch_revision: Option<String>,
+    pub arguments: Option<String>,
+    #[serde(default)]
+    pub tool_images: Vec<crate::activity::Picture>,
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
     pub exit_code: Option<i32>,
@@ -344,6 +348,7 @@ pub enum Event {
     },
     Terminal(crate::terminal::Frame),
     TerminalLink(crate::terminal::links::Reply),
+    Activity(crate::activity::Reply),
     FileLink(crate::file_links::Reply),
     Connection {
         status: String,
