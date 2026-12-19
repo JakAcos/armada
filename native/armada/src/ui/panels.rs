@@ -178,7 +178,14 @@ fn access(s: &State, t: Theme, mut list: El) -> El {
 }
 
 fn settings(s: &State, t: Theme, mut list: El) -> El {
-    list = list.child(label("Appearance", 13., 620., t.muted).padding(9.));
+    list = list
+        .child(
+            line(t, "open-client", "Open in browser", false)
+                .help("Pair the web client with this computer in your default browser")
+                .on_press(State::open_client),
+        )
+        .child(t.separator())
+        .child(label("Appearance", 13., 620., t.muted).padding(9.));
     for (mode, name) in [
         (None, "System"),
         (Some(false), "Light"),
@@ -264,6 +271,11 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
 
 fn palette(s: &State, t: Theme, mut list: El) -> El {
     let query = s.field.text.to_lowercase();
+    if "open in browser".contains(&query) {
+        list = list.child(
+            line(t, "palette-browser", "Open in browser", false).on_press(State::open_client),
+        );
+    }
     for (key, title, panel) in [
         ("palette-models", "Choose model", Panel::Models),
         ("palette-permission", "Change permissions", Panel::Access),

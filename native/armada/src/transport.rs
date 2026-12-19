@@ -25,6 +25,7 @@ fn runtime() -> io::Result<Command> {
     command
         .arg(root.join("armada.mjs"))
         .arg("--bundled")
+        .env_remove("VITE_DEV_SERVER_URL")
         .current_dir(&root);
     #[cfg(windows)]
     {

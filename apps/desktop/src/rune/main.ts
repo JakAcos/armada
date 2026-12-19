@@ -31,7 +31,9 @@ const main = Effect.gen(function* () {
   const runClient = Effect.gen(function* () {
     yield* backend.ready;
     const { target, layer } = yield* connect(backend.httpBaseUrl, backend.credential);
-    yield* session(target.environmentId, input, output).pipe(Effect.provide(layer));
+    yield* session(target.environmentId, input, output, backend.webOrigin).pipe(
+      Effect.provide(layer),
+    );
   });
   // EOF also cancels a server that is still starting up.
   yield* Effect.raceAllFirst([
