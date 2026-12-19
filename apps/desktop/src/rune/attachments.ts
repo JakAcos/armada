@@ -19,7 +19,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type { Clients } from "./clients.ts";
 
@@ -54,7 +54,13 @@ const inspect = Effect.fn("Armada.attachments.inspect")(function* (source: typeo
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   if (!path.isAbsolute(source.path)) return yield* failure("Choose a local file to attach.");
-  const stat = yield* fs.stat(source.path);
+  const stat = yield* fs
+    .stat(source.path)
+    .pipe(
+      Effect.mapError(() =>
+        failure("Could not read " + source.name + ". Reattach the file or remove it."),
+      ),
+    );
   if (stat.type !== "File") return yield* failure(source.name + " is not a regular file.");
   const size = Number(stat.size);
   if (!size) return yield* failure(source.name + " is empty.");
@@ -80,6 +86,7 @@ const transfer = Effect.fn("Armada.attachments.transfer")(function* (
   });
   const response = yield* HttpClient.execute(request).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.provideService(FetchHttpClient.StreamBodyFallback, "error"),
   );
   yield* response.arrayBuffer;
 });

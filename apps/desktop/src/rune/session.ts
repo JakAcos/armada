@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { makeClients } from "./clients.ts";
 import * as Review from "./review.ts";
+import * as Media from "./media.ts";
 import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
 import * as Commands from "./commands.ts";
@@ -181,6 +182,10 @@ export const session = Effect.fn("Armada.session")(function* (
     }
     if (command.action === "review") {
       yield* clients.watch(id, review(id, command.request));
+      return;
+    }
+    if (command.action === "attachment") {
+      yield* clients.watch(id, Stream.fromEffect(Media.handle(clients, id, command)));
       return;
     }
     if (command.action === "files") {
