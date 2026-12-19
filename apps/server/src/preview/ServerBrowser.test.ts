@@ -122,6 +122,7 @@ function makeSession(viewport: { width: number; height: number }) {
       if (method === "Page.createIsolatedWorld") {
         const worldContexts: Record<string, number> = {
           "t3-preview-viewport": 9,
+          "t3-preview-inspect": 13,
           "t3-preview-title": 11,
           "t3-preview": 1,
         };
@@ -2184,8 +2185,10 @@ it.effect(
         page.setViewportSize.mockClear();
         const session = contexts[0]!.sessions.at(-1)!;
         session.send.mockClear();
+        const inspect = { type: "inspect", requestId: 5, x: 42, y: 28 };
         for (const message of [
           { type: "takeControl" },
+          inspect,
           { type: "key", action: "down", key: "a", text: "a" },
           { type: "resize", width: 390, height: 844 },
           { type: "viewport", setting: { _tag: "freeform", width: 390, height: 844 } },
@@ -2193,6 +2196,10 @@ it.effect(
           yield* viewer.input(message);
         expect(page.setViewportSize).not.toHaveBeenCalled();
         expect(session.send.mock.calls.some(([method]) => method.startsWith("Input."))).toBe(false);
+        expect(session.send).not.toHaveBeenCalledWith(
+          "Page.createIsolatedWorld",
+          expect.objectContaining({ worldName: "t3-preview-inspect" }),
+        );
         const outputs = yield* Stream.fromQueue(viewer.output).pipe(
           Stream.takeUntil((output) => output._tag === "frame"),
           Stream.runCollect,
@@ -2206,6 +2213,14 @@ it.effect(
         );
         const operator = yield* browser.attachViewer(viewerInput(tabId, true));
         yield* operator.input({ type: "takeControl" });
+        yield* operator.input({ ...inspect, x: -1, requestId: 4 });
+        yield* operator.input(inspect);
+        expect(
+          (yield* Queue.takeAll(operator.output)).filter((item) => item._tag === "inspection"),
+        ).toEqual([{ _tag: "inspection", requestId: 5, target: null }]);
+        expect(
+          (yield* Queue.takeAll(viewer.output)).some((item) => item._tag === "inspection"),
+        ).toBe(false);
         yield* operator.input({ type: "text", text: "typed" });
         yield* operator.input({ type: "resize", width: 390, height: 844 });
         expect(contexts[0]!.sessions.at(-1)!.send).toHaveBeenCalledWith("Input.insertText", {

@@ -13,6 +13,8 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
+  PreviewInspectInput,
+  type PreviewInspection,
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
@@ -94,6 +96,7 @@ import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import { inspectElement } from "./inspectElement.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
@@ -189,6 +192,7 @@ const awaitViewer = async (tab: ServerTab, timeoutMs: number) => {
   clearTimeout(timer);
 };
 
+const isInspectInput = Schema.is(PreviewInspectInput);
 const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
   let element = document.elementFromPoint(x, y);
   while (element && element.shadowRoot) {
@@ -364,6 +368,7 @@ export type ServerBrowserViewerOutput =
       readonly y: number;
       readonly editable: boolean;
     }
+  | ({ readonly _tag: "inspection" } & PreviewInspection)
   | { readonly _tag: "clipboard"; readonly text: string }
   | {
       readonly _tag: "pointer";
@@ -3797,6 +3802,20 @@ const make = Effect.gen(function* () {
           })
           .catch(constVoid);
         releaseSelectHandle(viewer, session, offer.objectId);
+        return;
+      }
+      case "inspect": {
+        if (!isInspectInput(message)) return;
+        const generation = tab.navigationGeneration;
+        const target = tab.dialog
+          ? null
+          : await inspectElement(session, message.x, message.y).catch(() => null);
+        if (tab.control.controller === viewer.id)
+          viewer.push({
+            _tag: "inspection",
+            requestId: message.requestId,
+            target: generation === tab.navigationGeneration ? target : null,
+          });
         return;
       }
       case "probe": {

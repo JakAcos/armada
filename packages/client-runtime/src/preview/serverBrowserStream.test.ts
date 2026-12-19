@@ -49,14 +49,16 @@ describe("preview stream control", () => {
   const connect = () => {
     const onFrame = vi.fn();
     const onControl = vi.fn();
+    const onInspection = vi.fn();
     const client = createPreviewStreamClient(target, {
       onFrame,
       onControl,
+      onInspection,
       onViewport: vi.fn(),
       onConnectedChange: vi.fn(),
       onUnauthorized: vi.fn(),
     });
-    return { client, socket: FakeSocket.current, onFrame, onControl };
+    return { client, socket: FakeSocket.current, onFrame, onControl, onInspection };
   };
   const agent: PreviewStreamControl = {
     canOperate: true,
@@ -182,12 +184,13 @@ describe("preview stream control", () => {
     expect(client.send({ type: "takeControl" })).toBe(false);
     expect(client.send({ type: "resize", width: 390, height: 844 })).toBe(false);
     expect(client.send({ type: "reload" })).toBe(false);
+    expect(client.send({ type: "inspect", requestId: 1, x: 1, y: 2 })).toBe(false);
     expect(socket.sent).toEqual(['{"type":"ack"}']);
     client.stop();
   });
 
   it("revokes input immediately on release and exposes pending dialog state", () => {
-    const { client, socket, onControl } = connect();
+    const { client, socket, onControl, onInspection } = connect();
     const owned = {
       ...agent,
       controller: "you" as const,
@@ -195,6 +198,9 @@ describe("preview stream control", () => {
     };
     socket.control(owned);
     expect(onControl).toHaveBeenLastCalledWith(owned);
+    socket.message(JSON.stringify({ type: "inspection", requestId: 1, target: { rect: {} } }));
+    socket.message(JSON.stringify({ type: "inspection", requestId: 2, target: null }));
+    expect(onInspection.mock.calls).toEqual([[{ requestId: 2, target: null }]]);
     expect(client.send({ type: "dialog", accept: true, promptText: "answer" })).toBe(true);
     expect(client.send({ type: "releaseControl" })).toBe(true);
     socket.control({ ...agent, generation: 2 });

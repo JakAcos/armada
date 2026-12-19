@@ -1,11 +1,14 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
+  PreviewInspection,
+  type PreviewInspectInput,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -108,6 +111,7 @@ export type PreviewStreamInput =
   | { readonly type: "history"; readonly delta: -1 | 1 }
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
+  | typeof PreviewInspectInput.Type
   | { readonly type: "probe"; readonly x: number; readonly y: number }
   | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
 
@@ -187,6 +191,7 @@ const isSelectMenuOptions = (value: unknown): value is PreviewStreamSelectMenu["
       typeof option.disabled === "boolean",
   );
 
+const isInspection = Schema.is(PreviewInspection);
 export interface PreviewStreamProbe {
   readonly x: number;
   readonly y: number;
@@ -227,6 +232,7 @@ export interface PreviewStreamTarget {
 export interface PreviewStreamEvents {
   readonly onFrame: (jpeg: ArrayBuffer) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
+  readonly onInspection?: (result: PreviewInspection) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
@@ -423,6 +429,8 @@ export function createPreviewStreamClient(
       } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0;
         events.onViewport({ width, height });
+      } else if (type === "inspection" && isInspection(message)) {
+        events.onInspection?.({ requestId: message.requestId, target: message.target });
       } else if (
         type === "probe" &&
         typeof x === "number" &&
