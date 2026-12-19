@@ -9,7 +9,6 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
-import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
@@ -30,20 +29,17 @@ import {
   hasNotificationSound,
   playNotificationSound,
   setNotificationBadge,
-  threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
-import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
-import {
-  resolveThreadListStatus,
-  type ThreadListStatus,
-} from "@t3tools/client-runtime/state/thread-status";
+import { type ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import {
   createThreadNotificationGate,
+  observeThreadNotification,
+  threadNotificationTag,
   isSnoozedForNotification,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
-} from "./ThreadNotificationCoordinator.logic";
+} from "@t3tools/client-runtime/state/thread-notifications";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -326,37 +322,11 @@ export function startThreadNotifications(
         continue;
       }
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
-      let status = resolveThreadListStatus(thread);
-      if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
-      const needsAttention =
-        status === "input" ||
-        status === "action" ||
-        status === "request" ||
-        status === "approval" ||
-        status === "failed" ||
-        status === "limited";
-      const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
-      // Queued messages become the latest run while a request stays pending, so a request
-      // with an id is keyed by that id alone and announces once.
-      const attention = !needsAttention
-        ? null
-        : requestId !== null
-          ? `${status}:${requestId}`
-          : `${thread.latestRun?.runId ?? ""}:${status}`;
-      const completed = status === "ready" && thread.latestRun?.status === "completed";
-      const settled = completed && !monitorHoldsWakeCompletion(rawThread);
-      const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
-      const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {
         raw: rawThread,
         subagentRequest,
         thread,
-        status,
-        attention,
-        requestId,
-        settled,
-        completedAt: settled ? completedAt : null,
-        backgroundWake: rawThread.latestRunBackgroundWake === true,
+        ...observeThreadNotification(thread),
       };
       next.set(thread.id, state);
       changed.push([prior, state]);

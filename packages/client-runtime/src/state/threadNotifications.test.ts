@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -5,7 +6,7 @@ import {
   isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
-} from "./ThreadNotificationCoordinator.logic";
+} from "./threadNotifications.ts";
 
 const working: ThreadNotificationObservation = {
   attention: null,
@@ -152,8 +153,8 @@ describe("isSnoozedForNotification", () => {
   const snoozedAt = Date.parse("2026-01-01T11:00:00.000Z");
   const wakeAt = Date.parse("2026-01-01T12:00:00.000Z");
   const thread = {
-    snoozedAt: new Date(snoozedAt).toISOString(),
-    snoozedUntil: new Date(wakeAt).toISOString(),
+    snoozedAt: DateTime.formatIso(DateTime.makeUnsafe(snoozedAt)),
+    snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(wakeAt)),
     hasPendingApprovals: false,
     hasPendingUserInput: false,
   };

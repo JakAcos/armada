@@ -617,6 +617,10 @@
       "types": "./src/state/threadUndo.ts",
       "default": "./src/state/threadUndo.ts"
     },
+    "./state/thread-notifications": {
+      "types": "./src/state/threadNotifications.ts",
+      "default": "./src/state/threadNotifications.ts"
+    },
     "./state/thread-settled": {
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"
