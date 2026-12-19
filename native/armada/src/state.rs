@@ -633,6 +633,10 @@ impl State {
                 }
                 draft
             });
+            // A crash can leave a saved draft whose first send already created the thread.
+            if self.target.thread.is_none() && self.lookup_thread(&self.draft.id).is_some() {
+                self.draft.id = uuid::Uuid::new_v4().to_string();
+            }
             if let Some(transport) = &self.transport {
                 for file in &mut self.draft.attachments {
                     file.load_thumbnail(&transport.images);
@@ -1249,6 +1253,20 @@ mod tests {
             s.receive(open(3), tx);
             assert!(s.open_requested_workspace(tx));
             assert_eq!(s.draft.id, draft);
+            assert_eq!(s.draft.input.text, "Keep this one too");
+
+            s.new_thread("project".into(), tx);
+            s.workspace.threads = serde_json::from_value(json!([{
+                "id":draft, "projectId":"second", "title":"Already sent",
+                "runtimeMode":"approval-required", "interactionMode":"default",
+                "status":"completed", "updatedAt":50,
+                "modelSelection":{"instanceId":"test","model":"test"},
+                "archived":false,"pinned":false,"settled":false,"attention":false
+            }]))
+            .unwrap();
+            s.receive(open(4), tx);
+            assert!(s.open_requested_workspace(tx));
+            assert_ne!(s.draft.id, draft);
             assert_eq!(s.draft.input.text, "Keep this one too");
         });
     }

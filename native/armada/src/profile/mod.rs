@@ -21,6 +21,8 @@ struct Placement {
 
 #[derive(Serialize, Deserialize)]
 struct SavedDraft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<uuid::Uuid>,
     target: Target,
     prompt: String,
     attachments: Vec<SavedFile>,
@@ -45,6 +47,11 @@ impl SavedDraft {
             return None;
         }
         Some(Self {
+            id: if target.thread.is_none() {
+                uuid::Uuid::parse_str(&draft.id).ok()
+            } else {
+                None
+            },
             target: target.clone(),
             prompt: draft.input.text.clone(),
             attachments: draft
@@ -65,6 +72,7 @@ impl SavedDraft {
         (
             self.target,
             Draft {
+                id: self.id.unwrap_or_else(uuid::Uuid::new_v4).to_string(),
                 input: TextEdit::new(self.prompt),
                 attachments: self
                     .attachments
@@ -281,6 +289,7 @@ impl State {
         self.tools.width.map(f32::to_bits).hash(&mut stamp);
         self.terminal.height.map(f32::to_bits).hash(&mut stamp);
         let draft = self.editing().map_or(&self.draft, |edit| &edit.original);
+        draft.id.hash(&mut stamp);
         draft.input.content_revision().hash(&mut stamp);
         draft.branch.content_revision().hash(&mut stamp);
         draft.base.content_revision().hash(&mut stamp);

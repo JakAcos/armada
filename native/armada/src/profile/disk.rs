@@ -216,6 +216,7 @@ mod tests {
         assert_eq!(restored.preferred_editor.as_deref(), Some("vscode"));
         let draft = restored.drafts.get_mut(&state.target).unwrap();
         assert_eq!(draft.input.text, "pending");
+        assert_eq!(draft.id, state.draft.id);
         let clip_path = draft.attachments[0].path.clone().unwrap();
         assert_eq!(fs::read(&clip_path).unwrap(), b"original");
         let recovered = draft.attachments[1].path.clone().unwrap();
