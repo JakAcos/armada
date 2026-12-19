@@ -90,7 +90,7 @@ fn tabs(s: &State, t: Theme) -> El {
         if tab.dirty() {
             item = item.child(dot(t.warning));
         }
-        tabs = tabs.child(item);
+        tabs = tabs.child(crate::file_links::workspace_file(item, s, &tab.path));
     }
     tabs
 }
@@ -263,6 +263,8 @@ fn results(s: &State, t: Theme) -> El {
             );
         if folder {
             line = line.child(icon(&ic::CHEVRON_RIGHT, 12.).color(t.muted));
+        } else {
+            line = crate::file_links::workspace_file(line, s, &entry.path);
         }
         list = list.child(line);
     }

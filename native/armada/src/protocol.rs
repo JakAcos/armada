@@ -176,6 +176,10 @@ pub struct Item {
     #[serde(default)]
     pub attachments: Vec<crate::media::Stored>,
     #[serde(default)]
+    pub pictures: Vec<String>,
+    #[serde(default)]
+    pub inline_files: Vec<(String, String)>,
+    #[serde(default)]
     pub steps: Vec<Step>,
 }
 
@@ -340,6 +344,7 @@ pub enum Event {
     },
     Terminal(crate::terminal::Frame),
     TerminalLink(crate::terminal::links::Reply),
+    FileLink(crate::file_links::Reply),
     Connection {
         status: String,
         error: Option<String>,

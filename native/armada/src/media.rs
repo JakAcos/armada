@@ -15,15 +15,11 @@ pub struct Stored {
 }
 
 impl Stored {
-    fn request(&self, destination: Option<&str>) -> serde_json::Value {
-        let mut request = json!({
+    pub(super) fn request(&self) -> serde_json::Value {
+        json!({
             "action":"attachment", "attachmentId":self.id, "fileName":self.name,
             "mimeType":self.mime_type, "sizeBytes":self.size_bytes,
-        });
-        if let Some(path) = destination {
-            request["destination"] = path.into();
-        }
-        request
+        })
     }
 
     pub fn description(&self) -> String {
@@ -81,7 +77,10 @@ pub enum Content {
 }
 
 pub struct Preview {
-    pub file: Stored,
+    source: serde_json::Value,
+    name: String,
+    pub description: String,
+    pub downloadable: bool,
     pub content: Content,
     pub saving: Option<u64>,
     pub notice: Option<&'static str>,
@@ -90,12 +89,42 @@ pub struct Preview {
 
 impl State {
     pub fn show_attachment(&mut self, file: Stored) {
+        self.show_preview(file.request(), file.description(), file.name, true);
+    }
+
+    pub fn show_linked_file(
+        &mut self,
+        name: String,
+        mime_type: String,
+        size: Option<u64>,
+        input: serde_json::Value,
+    ) {
+        let request = json!({
+            "action": "filePreview",
+            "threadId": self.target.thread,
+            "input": input,
+            "mimeType": mime_type,
+            "sizeBytes": size.unwrap_or_default(),
+        });
+        self.show_preview(request, name.clone(), name, size.is_some());
+    }
+
+    fn show_preview(
+        &mut self,
+        source: serde_json::Value,
+        description: String,
+        name: String,
+        downloadable: bool,
+    ) {
         self.close_panel();
-        if let Some(request) = self.command(file.request(None)) {
+        if let Some(request) = self.command(source.clone()) {
             self.panel = Panel::Attachment;
             self.preview = Some(Preview {
                 request,
-                file,
+                source,
+                description,
+                name,
+                downloadable,
                 content: Content::Loading,
                 saving: None,
                 notice: None,
@@ -105,14 +134,15 @@ impl State {
 
     pub fn save_attachment(&mut self, path: &Path) {
         let Some(p) = &mut self.preview else { return };
-        if p.saving.is_some() {
+        if p.saving.is_some() || !p.downloadable {
             return;
         }
         let Some(path) = path.to_str().filter(|_| path.is_absolute()) else {
             p.notice = Some("Choose an absolute path including a file name.");
             return;
         };
-        let request = p.file.request(Some(path));
+        let mut request = p.source.clone();
+        request["destination"] = path.into();
         if let Some(id) = self.command(request) {
             self.downloads.insert(id);
             if let Some(p) = &mut self.preview {
@@ -125,14 +155,14 @@ impl State {
 
     pub fn choose_destination(&mut self, tx: &mut Tx) {
         let Some(p) = &self.preview else { return };
-        if p.saving.is_some() {
+        if p.saving.is_some() || !p.downloadable {
             return;
         }
         let request = p.request;
         tx.save_file(
             FileDialogOptions {
                 title: "Save attachment".into(),
-                file_name: Some(suggested_name(&p.file.name)),
+                file_name: Some(suggested_name(&p.name)),
                 ..Default::default()
             },
             move |s: &mut Self, answer, tx| {
@@ -152,7 +182,10 @@ impl State {
         );
     }
 
-    pub fn attachment_reply(&mut self, id: u64, reply: Reply) {
+    pub fn attachment_reply(&mut self, id: u64, mut reply: Reply) {
+        if self.receive_picture(id, &mut reply) {
+            return;
+        }
         if self.export.pending == Some(id) {
             let error = match reply {
                 Reply::Saved => None,

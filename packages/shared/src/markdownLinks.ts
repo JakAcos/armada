@@ -1190,14 +1190,17 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
-export function extractMarkdownLinkHrefs(text: string): string[] {
+export function extractMarkdownLinkHrefs(
+  text: string,
+  options?: { readonly imagesOnly?: boolean },
+): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
     if (image) {
       while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
     }
-    if (href) hrefs.push({ href, offset: from });
+    if (href && (image || !options?.imagesOnly)) hrefs.push({ href, offset: from });
   });
   return hrefs.map(({ href }) => href);
 }

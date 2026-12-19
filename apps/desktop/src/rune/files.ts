@@ -1,9 +1,11 @@
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { runEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   ProjectListEntriesInput,
   ProjectReadFileInput,
   type ProjectReadFileResult,
+  type ProjectSearchEntriesResult,
   ProjectSearchContentsInput,
   ProjectSearchEntriesInput,
   ProjectWriteFileInput,
@@ -44,6 +46,19 @@ export function saveConflict(current: ProjectReadFileResult, original: string | 
     : "The file changed on disk. Save a copy or reload it.";
 }
 
+function markPreviews(result: ProjectSearchEntriesResult) {
+  return {
+    ...result,
+    entries: result.entries.map((entry) => {
+      if (entry.kind === "directory") return entry;
+      const kind = filePreviewKind({ name: entry.path }, { richDocuments: false });
+      return kind === "text" || kind === "markdown" || kind === "html"
+        ? entry
+        : { ...entry, preview: true };
+    }),
+  };
+}
+
 const run = Effect.fn("Armada.files.run")(function* (
   { environmentId, registry, writeFile }: Clients,
   request: typeof Request.Type,
@@ -54,13 +69,13 @@ const run = Effect.fn("Armada.files.run")(function* (
         environmentId,
         WS_METHODS.projectsListEntries,
         request.input,
-      );
+      ).pipe(Effect.map(markPreviews));
     case "search":
       return yield* runEnvironmentRpcCommand(
         environmentId,
         WS_METHODS.projectsSearchEntries,
         request.input,
-      );
+      ).pipe(Effect.map(markPreviews));
     case "grep":
       return yield* runEnvironmentRpcCommand(
         environmentId,

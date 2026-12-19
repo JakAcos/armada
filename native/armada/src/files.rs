@@ -20,6 +20,8 @@ pub struct Entry {
     pub kind: String,
     #[serde(default)]
     pub ignored: bool,
+    #[serde(default)]
+    pub preview: bool,
 }
 
 #[derive(Deserialize)]
@@ -357,6 +359,13 @@ impl State {
         if let Some(entry) = self.files.entries.get(index) {
             if entry.kind == "directory" {
                 self.browse_directory(entry.path.clone(), tx);
+            } else if entry.preview {
+                self.follow(
+                    &entry.path.clone(),
+                    true,
+                    crate::file_links::Open::Default,
+                    tx,
+                );
             } else {
                 self.open_file(entry.path.clone(), None, tx);
             }

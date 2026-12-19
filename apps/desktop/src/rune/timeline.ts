@@ -28,6 +28,7 @@ import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
 import * as PrivateInput from "./privateInput.ts";
 import * as Composer from "./composerContext.ts";
+import { destinations } from "./fileLinks.ts";
 import { queueProjection } from "./queue.ts";
 
 export function approvalText(text: string | undefined) {
@@ -70,7 +71,7 @@ export function content(
         messageId: item.messageId,
         ...(item.type === "user_message"
           ? Composer.display(item.text, item.context)
-          : { text: item.text }),
+          : { text: item.text, ...(item.streaming ? {} : destinations(item.text)) }),
         ...(item.type === "user_message" && item.freshContext ? { freshContext: true } : {}),
         attachments: item.attachments?.map(({ id, name, mimeType, sizeBytes, type }) => ({
           id,
@@ -84,6 +85,7 @@ export function content(
       return { text: item.text };
     case "proposed_plan":
       return {
+        ...(item.streaming ? {} : destinations(item.markdown)),
         text: item.streaming ? item.markdown : normalizePlanMarkdownForExport(item.markdown),
         plan:
           item.streaming || item.markdown.trim().length === 0

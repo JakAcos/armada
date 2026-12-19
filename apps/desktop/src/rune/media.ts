@@ -1,7 +1,9 @@
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  type AssetResource,
   ChatAttachmentId,
+  ThreadId,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   TrimmedNonEmptyString,
   WS_METHODS,
@@ -16,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type { Clients } from "./clients.ts";
+import * as FileLinks from "./fileLinks.ts";
 
 const Attachment = Schema.Struct({
   action: Schema.Literal("attachment"),
@@ -26,8 +29,23 @@ const Attachment = Schema.Struct({
   destination: Schema.optionalKey(TrimmedNonEmptyString),
 });
 
+const FilePreview = Schema.Struct({
+  action: Schema.Literal("filePreview"),
+  input: FileLinks.Location,
+  threadId: Schema.NullOr(ThreadId),
+  sizeBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  mimeType: TrimmedNonEmptyString,
+  destination: Schema.optionalKey(TrimmedNonEmptyString),
+});
+const InlineImage = Schema.Struct({
+  action: Schema.Literal("inlineImage"),
+  input: FileLinks.Location,
+  threadId: ThreadId,
+});
 export const Command = Schema.Union([
   Attachment,
+  FilePreview,
+  InlineImage,
   Schema.Struct({
     action: Schema.Literal("exportPlan"),
     destination: TrimmedNonEmptyString,
@@ -78,22 +96,58 @@ export const saveDownload = Effect.fn("Armada.media.saveDownload")(function* <E>
 }, Effect.scoped);
 
 export const read = Effect.fn("Armada.media.read")(function* (
-  { environmentId, httpBaseUrl }: Clients,
-  { attachmentId, fileName, mimeType, sizeBytes, destination }: typeof Attachment.Type,
+  { environmentId, httpBaseUrl, server, registry }: Clients,
+  request: typeof Attachment.Type | typeof FilePreview.Type | typeof InlineImage.Type,
 ) {
+  let resource: AssetResource;
+  if (request.action === "attachment") {
+    const { attachmentId, fileName, mimeType } = request;
+    resource = { _tag: "attachment", attachmentId, fileName, mimeType, disposition: "attachment" };
+  } else {
+    const { threadId, input } = request;
+    const home = registry.get(server.configValueAtom(environmentId))?.homeDirectory;
+    if (request.action === "inlineImage") {
+      const path = FileLinks.embedded(input, home);
+      if (!path) return { kind: "failed" as const };
+      resource = { _tag: "workspace-file", threadId: request.threadId, path };
+    } else {
+      const file = FileLinks.target(input, home);
+      if (!file) return { kind: "failed" as const };
+      if (threadId) {
+        resource = file.relative
+          ? { _tag: "workspace-file", threadId, path: file.relative }
+          : { _tag: "media-file", threadId, path: file.path, disposition: "attachment" };
+      } else {
+        if (!input.cwd || !file.relative) return { kind: "failed" as const };
+        resource = {
+          _tag: "draft-workspace-file",
+          cwd: input.cwd,
+          path: file.relative,
+          disposition: "attachment",
+        };
+      }
+    }
+  }
   const signed = yield* runEnvironmentRpcCommand(environmentId, WS_METHODS.assetsCreateUrl, {
-    resource: { _tag: "attachment", attachmentId, fileName, mimeType, disposition: "attachment" },
+    resource,
   });
+  if (
+    request.action === "inlineImage" &&
+    signed.imageDimensions &&
+    signed.imageDimensions.width * signed.imageDimensions.height > 36_000_000
+  )
+    return { kind: "binary" as const };
   const url = resolveAssetUrl(yield* httpBaseUrl, signed.relativeUrl);
   if (!url) return { kind: "failed" as const };
   const response = yield* HttpClient.get(url).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
   );
-  if (destination !== undefined)
-    return yield* saveDownload(destination, sizeBytes, response.stream);
-  const limit = mimeType.startsWith("image/")
-    ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-    : FILE_TEXT_PREVIEW_MAX_BYTES;
+  if (request.action !== "inlineImage" && request.destination !== undefined)
+    return yield* saveDownload(request.destination, request.sizeBytes, response.stream);
+  const limit =
+    request.action === "inlineImage" || request.mimeType.startsWith("image/")
+      ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+      : FILE_TEXT_PREVIEW_MAX_BYTES;
   let length = 0;
   const buffer = yield* response.stream.pipe(
     Stream.takeUntil((chunk) => {
@@ -102,7 +156,11 @@ export const read = Effect.fn("Armada.media.read")(function* (
     }),
     Stream.mkArrayBuffer,
   );
-  return length > limit ? { kind: "binary" as const } : preview(new Uint8Array(buffer));
+  if (length > limit) return { kind: "binary" as const };
+  const bytes = new Uint8Array(buffer);
+  if (request.action === "inlineImage" && !imageMimeTypeFromBytes(bytes))
+    return { kind: "binary" as const };
+  return preview(bytes);
 });
 
 export const handle = Effect.fn("Armada.media.handle")(function* (
