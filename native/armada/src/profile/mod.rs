@@ -111,7 +111,13 @@ impl Snapshot {
                 .drafts
                 .iter()
                 .chain(std::iter::once((&s.target, &s.draft)))
-                .filter_map(SavedDraft::capture)
+                .filter_map(|(target, draft)| {
+                    let draft = s
+                        .queue_edits
+                        .get(target)
+                        .map_or(draft, |edit| &edit.original);
+                    SavedDraft::capture((target, draft))
+                })
                 .collect(),
             theme: s.theme,
             hide_skills: s.hide_skills,
@@ -251,7 +257,7 @@ impl State {
         self.collapsed.len().hash(&mut stamp);
         self.tools.width.map(f32::to_bits).hash(&mut stamp);
         self.terminal.height.map(f32::to_bits).hash(&mut stamp);
-        let draft = &self.draft;
+        let draft = self.editing().map_or(&self.draft, |edit| &edit.original);
         draft.input.content_revision().hash(&mut stamp);
         draft.branch.content_revision().hash(&mut stamp);
         draft.base.content_revision().hash(&mut stamp);

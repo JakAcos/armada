@@ -12,6 +12,8 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 
+import { queueProjection } from "./queue.ts";
+
 export function approvalText(text: string | undefined) {
   if (text === undefined) return undefined;
   const { parts, tail, hiddenLength } = approvalTextParts(text);
@@ -165,6 +167,7 @@ export function splice<T>(
 }
 
 export function timeline() {
+  const queue = queueProjection();
   let previous: OrchestrationV2ThreadProjection["visibleTurnItems"] | undefined;
   return (data: OrchestrationV2ThreadProjection) => {
     const next = data.visibleTurnItems;
@@ -186,7 +189,7 @@ export function timeline() {
       insert: patch.insert.map((item) => present(item, data)),
       ...requests(data),
       pendingForkRuns: data.runs.filter((run) => !canForkFromRun(run)).map((run) => run.id),
-      queued: data.runs.filter((run) => run.status === "queued").map((run) => ({ id: run.id })),
+      queued: queue(data),
     };
   };
 }

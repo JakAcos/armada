@@ -110,7 +110,9 @@ fn stage_png(image: &ClipboardImage) -> std::io::Result<TempPath> {
 
 impl State {
     pub fn can_attach(&self) -> bool {
-        self.project().is_some() && !self.thread().is_some_and(|thread| thread.archived)
+        self.project().is_some()
+            && !self.thread().is_some_and(|thread| thread.archived)
+            && !self.editing().is_some_and(crate::queue::Edit::saving)
     }
 
     pub fn can_send(&self) -> bool {
@@ -118,7 +120,10 @@ impl State {
             && !self.sending()
             && !self.suggestion.expanding()
             && self.can_attach()
-            && (!self.draft.input.text.trim().is_empty() || !self.draft.attachments.is_empty())
+            && !self.editing_stale()
+            && (!self.draft.input.text.trim().is_empty()
+                || !self.draft.attachments.is_empty()
+                || self.editing().is_some_and(crate::queue::Edit::has_files))
             && self
                 .draft
                 .attachments
@@ -183,7 +188,7 @@ impl State {
     }
 
     pub fn composer_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.suggestion_key(key, tx) {
+        if self.suggestion_key(key, tx) || self.queue_key(key, tx) {
             return true;
         }
         if !(key.is_command('v') || (key.mods.shift && key.key == Key::Insert)) {

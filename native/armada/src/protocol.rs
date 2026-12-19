@@ -157,11 +157,6 @@ pub struct Choice {
     pub value: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub struct QueuedRun {
-    pub id: String,
-}
-
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Patch {
@@ -171,7 +166,7 @@ pub struct Patch {
     pub insert: Vec<Item>,
     pub approvals: Vec<Approval>,
     pub user_inputs: Vec<Questionnaire>,
-    pub queued: Vec<QueuedRun>,
+    pub queued: Option<Vec<crate::queue::QueuedRun>>,
     #[serde(default)]
     pub pending_fork_runs: Vec<String>,
 }

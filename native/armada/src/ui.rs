@@ -4,6 +4,7 @@ mod files;
 mod media;
 mod messages;
 mod panels;
+mod queue;
 mod requests;
 mod review;
 mod sidebar;

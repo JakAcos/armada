@@ -75,7 +75,7 @@ pub struct Details {
     pub items: Vec<Item>,
     pub approvals: Vec<Approval>,
     pub questions: Vec<Questionnaire>,
-    pub queue: Vec<QueuedRun>,
+    pub queue: Vec<crate::queue::QueuedRun>,
     pending_fork_runs: Vec<String>,
     pub loading: bool,
     pub has_more: bool,
@@ -126,7 +126,11 @@ impl Details {
         }
         self.approvals = patch.approvals;
         self.questions = patch.user_inputs;
-        self.queue = patch.queued;
+        if let Some(queue) = patch.queued {
+            self.queue = queue;
+        } else if patch.reset {
+            self.queue.clear();
+        }
         self.pending_fork_runs = patch.pending_fork_runs;
         true
     }
@@ -168,6 +172,8 @@ pub struct State {
     pub target: Target,
     pub details: Details,
     pub draft: Draft,
+    pub queue_edits: HashMap<Target, crate::queue::Edit>,
+    pub queue_busy: Option<u64>,
     pub search: TextEdit,
     pub field: TextEdit,
     pub feedback: TextEdit,
@@ -211,6 +217,8 @@ impl Default for State {
             target: Target::default(),
             details: Details::default(),
             draft: Draft::default(),
+            queue_edits: HashMap::new(),
+            queue_busy: None,
             search: TextEdit::new(""),
             field: TextEdit::new(""),
             feedback: TextEdit::new(""),
@@ -305,7 +313,7 @@ impl State {
         self.thread().is_some_and(|t| t.active_run_id.is_some())
     }
     pub fn sending(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.editing().is_some_and(crate::queue::Edit::saving)
     }
     pub fn toggle(&mut self, panel: Panel) {
         if self.preview.is_some() {
@@ -460,6 +468,10 @@ impl State {
         if !self.can_send() {
             return;
         }
+        if self.editing().is_some() {
+            self.save_queue_edit();
+            return;
+        }
         if self.local_command(tx) {
             return;
         }
@@ -511,6 +523,7 @@ impl State {
         tx: &mut Tx,
     ) {
         self.opening_client.take_if(|request| *request == id);
+        self.queue_result(id, error.is_none(), tx);
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
             self.files.failed(Some(id), &message);
@@ -673,6 +686,7 @@ impl State {
             } => self.finish(id, thread_id, project_id, error, tx),
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
+                self.queue_failed();
                 self.files.failed(None, &message);
                 self.review.failed(None, &message);
                 self.error = Some(message);
@@ -888,6 +902,40 @@ mod tests {
             json!(rt.state.model().unwrap().options),
             json!([{"id":"fastMode","value":false}])
         );
+    }
+
+    #[test]
+    fn a_queued_edit_keeps_the_ordinary_draft_when_saved_after_navigation() {
+        let mut rt = runtime();
+        rt.update(|s,tx|{
+            s.target.thread=Some("thread".into());
+            let original=s.target.clone();
+            s.draft.input.insert("private draft");
+            s.details.queue=serde_json::from_value(json!([{
+                "id":"queued","text":"check","version":"one","moves":[],"canStart":true,"held":true,
+                "attachments":[{"id":"file","name":"test.png","mimeType":"image/png","sizeBytes":90}]
+            }])).unwrap();
+            s.edit_queued("queued",tx);
+            s.draft.input.clear();
+            assert!(s.can_send());
+            s.toggle_queued_file("file");
+            assert!(!s.can_send());
+            s.draft.input.insert("updated");
+            s.details.queue[0].version=Some("two".into());
+            assert!(!s.can_send());
+            s.details.queue[0].version=Some("one".into());
+            s.queue_edits.get_mut(&original).unwrap().saving=Some(7);
+            s.queue_result(7,false,tx);
+            assert_eq!(s.draft.input.text,"updated");
+            s.queue_edits.get_mut(&original).unwrap().saving=Some(8);
+            s.new_thread("second".into(),tx);
+            s.draft.input.insert("unrelated");
+            s.queue_result(8,true,tx);
+            assert_eq!(s.draft.input.text,"unrelated");
+            s.switch(original,tx);
+            assert_eq!(s.draft.input.text,"private draft");
+            assert!(s.editing().is_none());
+        });
     }
 
     #[test]

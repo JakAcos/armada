@@ -66,13 +66,17 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
             .and_then(|p| s.catalog.models(p).iter().find(|info| info.slug == m.model))
             .map_or(&m.model, |info| &info.name)
     });
+    let editing = s.editing().is_some();
+    let saving = s.editing().is_some_and(crate::queue::Edit::saving);
     let busy = s.busy();
     let enabled = s.can_send();
     let input = text_input(&s.draft.input, TextStyle::new(14.5, 420.).lh(22.))
         .key("composer")
         .label("Message")
         .placeholder(
-            if busy {
+            if editing {
+                "Edit message"
+            } else if busy {
                 "Send a follow-up"
             } else {
                 "Ask anything, or describe a change"
@@ -133,36 +137,44 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
                 }));
             }
         });
-    controls = controls.child(plan_button).child(spacer());
-    if busy {
-        controls = controls
-            .child(t.button("dispatch", &s.dispatch).on_press(|s: &mut State| {
-                s.dispatch = match s.dispatch.as_str() {
-                    "auto" => "queue",
-                    "queue" => "steer",
-                    "steer" => "restart",
-                    _ => "auto",
-                }
-                .into();
-            }))
-            .child(
-                t.button("stop", "Stop")
-                    .on_press(|s: &mut State| s.thread_action("stop")),
-            );
+    if editing {
+        controls = controls.child(spacer()).child(
+            t.primary("save-edit", if saving { "Saving…" } else { "Save edit" })
+                .disabled(!enabled)
+                .on_press(State::send),
+        );
+    } else {
+        controls = controls.child(plan_button).child(spacer());
+        if busy {
+            controls = controls
+                .child(t.button("dispatch", &s.dispatch).on_press(|s: &mut State| {
+                    s.dispatch = match s.dispatch.as_str() {
+                        "auto" => "queue",
+                        "queue" => "steer",
+                        "steer" => "restart",
+                        _ => "auto",
+                    }
+                    .into();
+                }))
+                .child(
+                    t.button("stop", "Stop")
+                        .on_press(|s: &mut State| s.thread_action("stop")),
+                );
+        }
+        controls = controls.child(
+            el().key("send")
+                .role("button")
+                .label("Send message")
+                .focusable(true)
+                .size(32., 32.)
+                .center()
+                .radius(10.)
+                .disabled(!enabled)
+                .fill(if enabled { t.accent } else { t.hover })
+                .child(icon(&SEND, 18.).color(if enabled { t.accent_ink } else { t.muted }))
+                .on_press(State::send),
+        );
     }
-    controls = controls.child(
-        el().key("send")
-            .role("button")
-            .label("Send message")
-            .focusable(true)
-            .size(32., 32.)
-            .center()
-            .radius(10.)
-            .disabled(!enabled)
-            .fill(if enabled { t.accent } else { t.hover })
-            .child(icon(&SEND, 18.).color(if enabled { t.accent_ink } else { t.muted }))
-            .on_press(State::send),
-    );
     let branch = s
         .thread()
         .and_then(|thread| thread.branch.as_deref())
@@ -204,6 +216,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .radius(16.)
         .fill(t.surface)
         .border(1., t.line);
+    composer = super::queue::editor(s, t, composer);
     composer = super::catalog::suggestions(s, t, composer);
     if !s.draft.attachments.is_empty() {
         composer = composer.child(attachments(s, t));
@@ -214,6 +227,6 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .pt(8.)
         .pb(12.)
         .gap(6.)
-        .child(composer.child(input).child(controls))
-        .child(footer)
+        .child(composer.child(input).child(controls).disabled(saving))
+        .child(if editing { el() } else { footer })
 }

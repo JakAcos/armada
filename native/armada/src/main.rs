@@ -8,6 +8,7 @@ mod files;
 mod media;
 mod profile;
 mod protocol;
+mod queue;
 mod review;
 mod state;
 mod terminal;
