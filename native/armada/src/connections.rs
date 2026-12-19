@@ -150,6 +150,15 @@ impl Connections {
 }
 
 impl State {
+    pub fn discard_unsaved_files(&mut self) {
+        for files in std::iter::once(&mut self.files)
+            .chain(self.connections.parked.values_mut().map(|p| &mut p.files))
+        {
+            files.tabs.retain(|tab| !tab.dirty());
+            files.current = files.tabs.iter().rposition(|tab| tab.cwd == files.cwd);
+        }
+    }
+
     pub fn editors(&self) -> impl Iterator<Item = (&str, &Editor)> {
         self.files
             .tabs
@@ -248,6 +257,16 @@ impl State {
 
     pub fn connection_command(&mut self, request: Value) {
         if self.connections.request.is_some() {
+            return;
+        }
+        if (request["type"] == "forget"
+            || (request["type"] == "enable" && request["enabled"] == false))
+            && request["environmentId"]
+                .as_str()
+                .is_some_and(|id| self.windows.on_host(id))
+        {
+            self.connections.error =
+                Some("Close the thread windows on this environment first.".into());
             return;
         }
         let switching = request["type"] == "switch";

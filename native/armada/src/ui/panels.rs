@@ -246,7 +246,10 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
                 "Show skills in slash menu",
                 !s.hide_skills,
             )
-            .on_press(|s: &mut State| s.hide_skills = !s.hide_skills),
+            .on_press(|s: &mut State| {
+                s.hide_skills = !s.hide_skills;
+                s.windows.update_appearance(s.theme, s.hide_skills);
+            }),
         )
         .child(t.separator())
         .child(label("Appearance", 13., 620., t.muted).padding(9.));
@@ -256,8 +259,12 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
         (Some(true), "Dark"),
     ] {
         list = list.child(
-            line(t, format!("theme-{name}"), name, s.theme == mode)
-                .on_press(move |s: &mut State| s.theme = mode),
+            line(t, format!("theme-{name}"), name, s.theme == mode).on_press(
+                move |s: &mut State| {
+                    s.theme = mode;
+                    s.windows.update_appearance(s.theme, s.hide_skills);
+                },
+            ),
         );
     }
     use crate::alerts::Mode;
@@ -327,6 +334,15 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
     let Some(thread) = s.thread() else {
         return list;
     };
+    if !thread.archived {
+        let title = if s.windows.detached() {
+            "Return to main window"
+        } else {
+            "Open thread in a new window"
+        };
+        list =
+            list.child(line(t, "thread-window", title, false).on_press(State::open_thread_window));
+    }
     list = list
         .child(line(t, "find-in-thread", "Find in conversation", false).on_press(State::show_find));
     list = list.child(
@@ -424,7 +440,9 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
 
 fn palette(s: &State, t: Theme, mut list: El) -> El {
     let query = s.field.text.to_lowercase();
-    if s.workspace.operate
+    let here = !s.popped();
+    if here
+        && s.workspace.operate
         && let Some(thread) = s.thread()
         && !thread.archived
     {
@@ -440,7 +458,8 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             );
         }
     }
-    if s.thread().is_some()
+    if here
+        && s.thread().is_some()
         && "related conversations side chats forks subagents merge back".contains(&query)
     {
         list = list.child(
@@ -454,7 +473,7 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
                 .on_press(State::open_search),
         );
     }
-    if s.thread().is_some() && "find in conversation".contains(&query) {
+    if here && s.thread().is_some() && "find in conversation".contains(&query) {
         list = list.child(
             line(t, "palette-find", "Find in conversation", false).on_press(State::show_find),
         );
@@ -474,7 +493,8 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             ),
         );
     }
-    if s.workspace.operate
+    if here
+        && s.workspace.operate
         && s.thread().is_some()
         && !s.busy()
         && "restart agent session".contains(&query)
@@ -494,6 +514,23 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             line(t, "palette-connections", "Connections", false).on_press(State::show_connections),
         );
     }
+    if s.thread().is_some_and(|thread| !thread.archived)
+        && "pop out thread open in new window".contains(&query)
+    {
+        list = list.child(
+            line(
+                t,
+                "palette-popout",
+                if here {
+                    "Open thread in a new window"
+                } else {
+                    "Show thread window"
+                },
+                false,
+            )
+            .on_press(State::open_thread_window),
+        );
+    }
     if "device access pair permissions authorized clients revoke".contains(&query) {
         list = list.child(
             line(t, "palette-devices", "Device access", false).on_press(State::show_devices),
@@ -504,7 +541,8 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             line(t, "palette-network", "Network access", false).on_press(State::show_network),
         );
     }
-    if s.thread().is_some()
+    if here
+        && s.thread().is_some()
         && s.browser.available
         && "browser preview web page local server".contains(&query)
     {
@@ -534,7 +572,9 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         ("palette-project", "Open project by path", Panel::Project),
         ("palette-workspace", "Workspace", Panel::Workspace),
     ] {
-        if title.to_lowercase().contains(&query) {
+        if (here || matches!(panel, Panel::Project | Panel::Settings))
+            && title.to_lowercase().contains(&query)
+        {
             list = list.child(line(t, key, title, false).on_press(
                 move |s: &mut State, tx: &mut Tx| {
                     s.toggle(panel);
@@ -543,7 +583,7 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             ));
         }
     }
-    if s.project().is_some() {
+    if here && s.project().is_some() {
         if s.thread().is_some() && "thread changes and checkpoints".contains(&query) {
             list = list.child(
                 line(
@@ -593,7 +633,8 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             }
         }
     }
-    if s.project().is_some()
+    if here
+        && s.project().is_some()
         && !s.thread().is_some_and(|t| t.archived)
         && "toggle terminal".contains(&query)
     {
@@ -863,7 +904,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 if saving {
                     "Waiting for files to finish saving."
                 } else {
-                    "Quitting will discard your edits to these files."
+                    "Closing will discard your edits to these files."
                 },
                 13.,
                 450.,
@@ -881,9 +922,16 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                     .child(spacer())
                     .child(t.button("cancel-quit", "Keep working").on_press(close))
                     .child(
-                        t.primary("discard-quit", "Discard and quit")
-                            .disabled(saving)
-                            .on_press(|_: &mut State, tx: &mut Tx| tx.quit()),
+                        t.primary(
+                            "discard-quit",
+                            if s.windows.closing && s.windows.detached() {
+                                "Discard and close"
+                            } else {
+                                "Discard and quit"
+                            },
+                        )
+                        .disabled(saving)
+                        .on_press(State::discard_and_close),
                     ),
             )
         }

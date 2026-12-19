@@ -74,17 +74,24 @@ function providers(config: ServerConfig) {
 
 export const session = Effect.fn("Armada.session")(function* (
   target: PrimaryConnectionTarget,
-  input: Queue.Dequeue<string>,
+  input: Queue.Dequeue<Commands.Request>,
   output: Queue.Enqueue<object>,
   webOrigin: string | undefined,
   resume: EnvironmentId | null | undefined,
+  popout: boolean,
 ) {
   let active = target.environmentId;
   if (resume && resume !== active) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const entry = (yield* SubscriptionRef.get(registry.entries)).get(resume);
     if (Connections.resolveSwitch(entry) === undefined) active = resume;
-    else
+    else if (popout) {
+      yield* Queue.offer(output, {
+        type: "fatal",
+        message: "This environment is no longer available.",
+      });
+      return yield* Effect.never;
+    } else
       yield* Queue.offer(output, {
         type: "environmentChanged",
         environmentId: active,
@@ -99,6 +106,7 @@ export const session = Effect.fn("Armada.session")(function* (
       input,
       output,
       active === target.environmentId ? webOrigin : undefined,
+      popout,
     ).pipe(Effect.scoped);
     active = selected.environmentId;
     // Close all readers for the old environment before telling the window to accept the new one.
@@ -114,9 +122,10 @@ export const session = Effect.fn("Armada.session")(function* (
 const workspace = Effect.fn("Armada.workspace")(function* (
   environmentId: EnvironmentId,
   primary: EnvironmentId,
-  input: Queue.Dequeue<string>,
+  input: Queue.Dequeue<Commands.Request>,
   output: Queue.Enqueue<object>,
   webOrigin: string | undefined,
+  popout: boolean,
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const next = yield* Deferred.make<{ environmentId: EnvironmentId; id: number }>();
@@ -168,24 +177,17 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }),
     Stream.runForEach(send),
   );
-  const handle = Effect.fn("Armada.handle")(function* (line: string) {
-    const decoded = Commands.decode(line);
-    if (Option.isNone(decoded)) {
-      const id = Commands.decodeId(line);
-      const error = "The desktop request was invalid.";
-      yield* send(
-        Option.isSome(id)
-          ? { type: "result", id: id.value.id, error }
-          : { type: "error", message: error },
-      );
-      return;
-    }
-    const { id, command } = decoded.value;
-    if (!Connections.addressedTo(decoded.value, environmentId, primary)) {
+  const handle = Effect.fn("Armada.handle")(function* (packet: Commands.Request) {
+    const { id, command } = packet;
+    if (!Connections.addressedTo(packet, environmentId, primary)) {
       yield* send({ type: "result", id, error: "The selected environment changed. Try again." });
       return;
     }
     if (command.action === "connections") {
+      if (popout && command.request.type !== "retry") {
+        yield* send({ type: "result", id, error: "Manage connections in the main window." });
+        return;
+      }
       const action = Connections.run(environmentId, command.request).pipe(
         Effect.matchEffect({
           onSuccess: Effect.fn("Armada.connections.select")(function* (result) {
@@ -453,9 +455,9 @@ const workspace = Effect.fn("Armada.workspace")(function* (
         Stream.runForEach(send),
       ),
       details,
-      projectEvents,
+      popout ? Effect.void : projectEvents,
       Stream.runForEach(library.events, send),
-      Stream.runForEach(notifications.events, send),
+      popout ? Effect.void : Stream.runForEach(notifications.events, send),
       serverEvents,
       Queue.take(input).pipe(Effect.flatMap(handle), Effect.forever),
     ],

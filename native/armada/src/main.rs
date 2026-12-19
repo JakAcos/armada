@@ -23,6 +23,7 @@ mod state;
 mod terminal;
 mod transport;
 mod ui;
+mod windows;
 
 use files::Mode;
 use rune::{App, AppSpec, Key, KeyEvent, Tx};
@@ -58,6 +59,54 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.network.saving.is_some() {
         return true;
+    }
+    if key.mods.shift && key.is_command('n') && s.target.thread.is_some() {
+        s.open_thread_window(tx);
+        return true;
+    }
+    if s.panel == Panel::Closed
+        && let Some(child) = s.windows.child(&s.target)
+        && (['/', 'u', 'j', '`', 'd', 'p', 'm', 'g']
+            .iter()
+            .any(|c| key.is_command(*c))
+            || key.is_command('b') && (key.mods.shift || key.mods.alt)
+            || key.is_command('f') && !key.mods.alt
+            || key.mods.shift && ['r', 's', 'o'].iter().any(|c| key.is_command(*c)))
+        && !(key.mods.alt && key.is_command('p'))
+    {
+        let key = key.clone();
+        child.open();
+        child.focus();
+        child.update(move |s, tx| {
+            shortcuts(s, &key, tx);
+        });
+        return true;
+    }
+    if let Some(main) = s.windows.main() {
+        if key.is_command('k')
+            || key.is_command(',')
+            || key.is_command('b') && !key.mods.shift && !key.mods.alt
+            || key.is_command('o') && !key.mods.shift
+            || (key.mods.alt && key.is_command('f'))
+            || (key.is_command('l') && (key.mods.shift || key.mods.alt))
+            || (key.mods.alt && key.is_command('p'))
+        {
+            let key = key.clone();
+            main.open();
+            main.focus();
+            main.update(move |s, tx| {
+                shortcuts(s, &key, tx);
+            });
+            return true;
+        }
+        if key.is_command('w')
+            && s.panel == Panel::Closed
+            && s.tools.active.is_none()
+            && s.terminal.pane().is_none()
+        {
+            tx.request_user_close();
+            return true;
+        }
     }
     if s.browser_shortcut(key, tx) {
         return true;
@@ -231,20 +280,8 @@ fn main() {
             }
         });
     })
-    .on_quit_request(|s, _| {
-        if s.private_input.saving() {
-            rune::QuitResponse::Defer
-        } else if s.pending_rewind.is_some() {
-            s.error = Some("Wait for the conversation to finish rewinding before quitting.".into());
-            rune::QuitResponse::Defer
-        } else if s.editors().any(|(_, f)| f.dirty() || f.saving()) {
-            s.close_panel();
-            s.panel = Panel::Quit;
-            rune::QuitResponse::Defer
-        } else {
-            rune::QuitResponse::Quit
-        }
-    })
+    .on_close_request(State::close_requested)
+    .on_quit_request(State::quit_requested)
     .on_quit_cleanup(Duration::from_secs(9), |s, cleanup, _| {
         s.alerts.dismiss_all();
         let transport = s.transport.take();

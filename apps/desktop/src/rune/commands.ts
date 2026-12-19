@@ -223,19 +223,15 @@ const Command = Schema.Union([
   Send,
 ]);
 
-export const decodeId = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ id: Schema.Int })),
-);
-
-export const decode = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id: Schema.Int,
-      environmentId: Schema.optionalKey(EnvironmentId),
-      command: Command,
-    }),
-  ),
-);
+const address = { id: Schema.Int, windowId: Schema.optionalKey(Schema.Int) };
+const Request = Schema.Struct({
+  ...address,
+  environmentId: Schema.optionalKey(EnvironmentId),
+  command: Command,
+});
+export type Request = typeof Request.Type;
+export const decodeId = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct(address)));
+export const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Request));
 
 const execute = Effect.fn("Armada.command")(function* (
   command: Exclude<

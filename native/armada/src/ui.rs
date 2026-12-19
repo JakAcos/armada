@@ -50,6 +50,11 @@ static BRANCH: Icon = Icon {
     view: 24.,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/><path d="M6 7.4v9.2M18 7.4c0 7-10 2-12 9"/></g>"#,
 };
+static POPOUT: Icon = Icon {
+    name: "thread-window",
+    view: 24.,
+    body: r#"<path d="M10 5H4v15h15v-6M13 4h7v7M20 4 10 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 static MENU: Icon = Icon {
     name: "actions",
     view: 24.,
@@ -205,10 +210,13 @@ fn header(s: &State, t: Theme) -> El {
         .px(14.)
         .gap(9.)
         .center_y()
-        .child(
+        .child(if s.windows.detached() {
+            t.tool("reattach", "Return to main window", &ic::CHEVRON_LEFT)
+                .on_press(State::open_thread_window)
+        } else {
             t.tool("sidebar", "Toggle sidebar", &SIDE)
-                .on_press(State::toggle_sidebar),
-        )
+                .on_press(State::toggle_sidebar)
+        })
         .child(
             label(
                 s.project().map_or("Armada", |p| p.title.as_str()),
@@ -227,6 +235,12 @@ fn header(s: &State, t: Theme) -> El {
                 .shrink()
                 .window_drag(),
         );
+    if s.popped() {
+        return bar.child(
+            t.tool("new", "New thread", &PEN)
+                .on_press(|s: &mut State, tx: &mut Tx| s.new_thread(s.target.project.clone(), tx)),
+        );
+    }
     if s.thread().is_some() {
         if s.browser.available {
             bar = bar.child(
@@ -300,6 +314,9 @@ fn header(s: &State, t: Theme) -> El {
             t.tool("actions", "Thread actions", &MENU)
                 .on_press(|s: &mut State| s.toggle(Panel::Actions)),
         );
+    }
+    if s.windows.detached() {
+        return bar;
     }
     bar.child(
         t.tool("new", "New thread", &PEN)
@@ -436,6 +453,37 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
         .h_full()
         .child(header(s, t))
         .child(t.separator());
+    if s.popped() {
+        return body.child(
+            col()
+                .key("popped-thread")
+                .w_full()
+                .grow(1.)
+                .center()
+                .gap(14.)
+                .child(icon(&POPOUT, 30.).color(t.muted))
+                .child(label(
+                    "This thread is open in another window",
+                    17.,
+                    580.,
+                    t.ink,
+                ))
+                .child(
+                    row()
+                        .center()
+                        .gap(8.)
+                        .child(
+                            t.button("return-thread", "Bring it back")
+                                .border(1., t.line)
+                                .on_press(State::return_thread_window),
+                        )
+                        .child(
+                            t.primary("show-thread", "Show window")
+                                .on_press(State::open_thread_window),
+                        ),
+                ),
+        );
+    }
     let maximized = s.terminal.pane().is_some() && s.terminal.maximized;
     if !maximized {
         if s.library.find.open {
