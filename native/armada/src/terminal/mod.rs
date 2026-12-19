@@ -440,6 +440,9 @@ impl State {
     }
 
     pub fn terminal_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        if crate::shell::zoom_key(key).is_some() || crate::shell::fullscreen(key) {
+            return false;
+        }
         if key.is_command('j') && !key.mods.shift {
             self.toggle_terminal(tx);
             return true;

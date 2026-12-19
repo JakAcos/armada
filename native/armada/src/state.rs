@@ -18,6 +18,7 @@ pub enum Panel {
     SaveAttachment,
     Rewind,
     Settings,
+    Cli,
     Connections,
     SshLogin,
     Devices,
@@ -170,6 +171,7 @@ pub struct Tools {
     pub maximized: bool,
     pub width: Option<f32>,
     pub compact: bool,
+    pub overlay_sidebar: bool,
     pub covers_chat: bool,
 }
 
@@ -189,6 +191,7 @@ pub struct State {
     pub browser: crate::browser::Browser,
     pub devices: crate::devices::Devices,
     pub network: crate::network::Network,
+    pub cli: crate::cli::Cli,
     pub private_input: crate::private_input::PrivateInput,
     pub provider_settings: crate::providers::Settings,
     pub live: bool,
@@ -217,6 +220,7 @@ pub struct State {
     pub archived: bool,
     pub collapsed: HashSet<String>,
     pub theme: Option<bool>,
+    pub zoom_level: i8,
     pub dispatch: String,
     pub default_model: Option<Model>,
     pub default_access: String,
@@ -245,6 +249,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             network: Default::default(),
+            cli: Default::default(),
             private_input: Default::default(),
             provider_settings: Default::default(),
             live: false,
@@ -273,6 +278,7 @@ impl Default for State {
             archived: false,
             collapsed: HashSet::new(),
             theme: None,
+            zoom_level: 0,
             dispatch: "auto".into(),
             default_model: None,
             default_access: "approval-required".into(),
@@ -384,6 +390,7 @@ impl State {
             || self.private_input.pending.is_some()
             || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
+            || self.cli.saving()
             || self.opening_client.is_some()
             || !self.downloads.is_empty()
             || self.files.tabs.iter().any(crate::files::Editor::saving)
@@ -398,6 +405,7 @@ impl State {
                 Panel::Connections
                     | Panel::Devices
                     | Panel::Network
+                    | Panel::Cli
                     | Panel::Providers
                     | Panel::Private
             )
@@ -441,6 +449,9 @@ impl State {
         self.cancel_rewind();
         if self.panel == Panel::Providers {
             self.hide_providers();
+        }
+        if self.panel == Panel::Cli && !self.cli.saving() {
+            self.cli = Default::default();
         }
         if self.panel == Panel::Network {
             self.close_network();
@@ -495,6 +506,9 @@ impl State {
     pub fn switch(&mut self, target: Target, tx: &mut Tx) {
         self.close_panel();
         self.error = None;
+        if self.tools.overlay_sidebar {
+            self.sidebar = false;
+        }
         let changed = self.target != target;
         if self.windows.focus(&target) || (changed && self.redirect(target.clone())) {
             return;
@@ -684,6 +698,11 @@ impl State {
         if let Some(message) = error {
             self.browser.failed(id, &message);
             self.network.failed(id, &message);
+            self.cli.receive(crate::cli::Reply {
+                id,
+                state: None,
+                error: Some(message.clone()),
+            });
             self.provider_settings.failed(id, &message);
             self.devices.failed(id, &message);
             self.files.failed(Some(id), &message);
@@ -777,6 +796,7 @@ impl State {
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
+            Event::Cli(reply) => self.cli.receive(reply),
             Event::ProviderSettings(reply) => self.provider_reply(*reply, tx),
             Event::BrowserTabs(update) => self.browser_tabs(update, tx),
             Event::Browser(reply) => self.browser_reply(*reply, tx),
@@ -967,6 +987,7 @@ impl State {
                 self.queue_failed();
                 self.browser = Default::default();
                 self.network = Default::default();
+                self.cli = Default::default();
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
                 self.devices = Default::default();
@@ -974,6 +995,7 @@ impl State {
                     self.panel,
                     Panel::Devices
                         | Panel::Network
+                        | Panel::Cli
                         | Panel::Providers
                         | Panel::Organize
                         | Panel::Private

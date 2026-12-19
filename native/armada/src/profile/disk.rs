@@ -167,6 +167,7 @@ mod tests {
         let mut state = State::default();
         state.target.project = "one".into();
         state.draft.input.insert("pending");
+        state.zoom(crate::shell::Zoom::In);
         let other = Target {
             environment: None,
             project: "two".into(),
@@ -208,6 +209,7 @@ mod tests {
             serde_json::from_slice(&fs::read(directory.join(FILE)).unwrap()).unwrap();
         saved.apply(&mut restored, directory);
         assert_eq!(restored.drafts[&other].input.text, "other");
+        assert_eq!(restored.zoom_level, 1);
         let draft = restored.drafts.get_mut(&state.target).unwrap();
         assert_eq!(draft.input.text, "pending");
         let clip_path = draft.attachments[0].path.clone().unwrap();

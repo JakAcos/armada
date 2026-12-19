@@ -35,7 +35,8 @@ pub(super) fn line(
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
-    if (s.panel == Panel::Network && s.network.saving.is_some())
+    if s.cli.saving()
+        || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
     {
         return;
@@ -231,6 +232,7 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
             .child(
                 line(t, "network-settings", "Network access", false).on_press(State::show_network),
             )
+            .child(line(t, "cli-settings", "Command line", false).on_press(State::show_cli))
             .child(
                 line(t, "open-client", "Open in browser", false)
                     .help("Pair the web client with this computer in your default browser")
@@ -248,7 +250,8 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
             )
             .on_press(|s: &mut State| {
                 s.hide_skills = !s.hide_skills;
-                s.windows.update_appearance(s.theme, s.hide_skills);
+                s.windows
+                    .update_appearance(s.theme, s.hide_skills, s.zoom_level);
             }),
         )
         .child(t.separator())
@@ -262,11 +265,37 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
             line(t, format!("theme-{name}"), name, s.theme == mode).on_press(
                 move |s: &mut State| {
                     s.theme = mode;
-                    s.windows.update_appearance(s.theme, s.hide_skills);
+                    s.windows
+                        .update_appearance(s.theme, s.hide_skills, s.zoom_level);
                 },
             ),
         );
     }
+    use crate::shell::Zoom;
+    list = list.child(
+        row()
+            .w_full()
+            .center_y()
+            .px(9.)
+            .gap(4.)
+            .child(label("Zoom", 13.5, 480., t.ink))
+            .child(spacer())
+            .child(
+                t.tool("zoom-out", "Zoom out", &ic::MINUS)
+                    .disabled(s.zoom_level <= Zoom::MIN)
+                    .on_press(|s: &mut State| s.zoom(Zoom::Out)),
+            )
+            .child(
+                t.button("zoom-reset", format!("{:.0}%", s.zoom_factor() * 100.))
+                    .help("Actual size")
+                    .on_press(|s: &mut State| s.zoom(Zoom::Reset)),
+            )
+            .child(
+                t.tool("zoom-in", "Zoom in", &ic::PLUS)
+                    .disabled(s.zoom_level >= Zoom::MAX)
+                    .on_press(|s: &mut State| s.zoom(Zoom::In)),
+            ),
+    );
     use crate::alerts::Mode;
     list = list
         .child(t.separator())
@@ -348,6 +377,14 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
     list = list.child(
         line(t, "thread-links", "Related conversations", false).on_press(State::show_relations),
     );
+    list = list.child(
+        line(t, "thread-checkpoints", "Thread changes", false).on_press(State::toggle_checkpoints),
+    );
+    if s.browser.available {
+        list = list.child(
+            line(t, "thread-browser", "Browser preview", false).on_press(State::show_browser),
+        );
+    }
     if let Some(id) = thread.parent.clone()
         && s.lookup_thread(&id).is_some_and(|thread| !thread.hidden)
     {
@@ -536,6 +573,9 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             line(t, "palette-devices", "Device access", false).on_press(State::show_devices),
         );
     }
+    if s.local() && "command line t3 cli install path".contains(&query) {
+        list = list.child(line(t, "palette-cli", "Command line", false).on_press(State::show_cli));
+    }
     if s.local() && "network access lan tailscale serve".contains(&query) {
         list = list.child(
             line(t, "palette-network", "Network access", false).on_press(State::show_network),
@@ -641,6 +681,31 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         list = list.child(
             line(t, "palette-terminal", "Toggle terminal", false).on_press(State::toggle_terminal),
         );
+    }
+    use crate::shell::Zoom;
+    for (key, title, action) in [
+        ("palette-zoom-in", "Zoom in", Zoom::In),
+        ("palette-zoom-out", "Zoom out", Zoom::Out),
+        (
+            "palette-zoom-reset",
+            "Actual size (reset zoom)",
+            Zoom::Reset,
+        ),
+    ] {
+        if title.to_lowercase().contains(&query) {
+            list = list.child(line(t, key, title, false).on_press(move |s: &mut State| {
+                s.close_panel();
+                s.zoom(action);
+            }));
+        }
+    }
+    if "toggle full screen fullscreen".contains(&query) {
+        list = list.child(line(t, "fullscreen", "Toggle full screen", false).on_press(
+            |s: &mut State, tx: &mut Tx| {
+                s.close_panel();
+                tx.toggle_full_screen();
+            },
+        ));
     }
     if query.is_empty() {
         list = list.child(t.separator());
@@ -803,6 +868,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Settings => ("Settings", None),
         Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
+        Panel::Cli => ("Command line", None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -854,6 +920,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Connections
             | Panel::Devices
             | Panel::Network
+            | Panel::Cli
             | Panel::Organize
     ) {
         content = content.modal_tx(true, close).on_escape(close);
@@ -891,6 +958,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Settings => settings(s, t, list),
         Panel::Providers => super::providers::view(s, t, list),
         Panel::Network => super::network::view(s, t, list),
+        Panel::Cli => super::cli::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),

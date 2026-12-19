@@ -5,6 +5,7 @@ mod attachments;
 mod browser;
 mod catalog;
 mod checkpoints;
+mod cli;
 mod completion;
 mod connections;
 mod devices;
@@ -19,6 +20,7 @@ mod providers;
 mod queue;
 mod review;
 mod rewind;
+mod shell;
 mod state;
 mod terminal;
 mod transport;
@@ -33,6 +35,14 @@ use std::time::Duration;
 use transport::Transport;
 
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(direction) = shell::zoom_key(key) {
+        s.zoom(direction);
+        return true;
+    }
+    if shell::fullscreen(key) {
+        tx.toggle_full_screen();
+        return true;
+    }
     if s.connections.login.is_some() {
         if key.key == Key::Escape || key.is_command('q') {
             s.answer_ssh(false);
@@ -57,7 +67,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.provider_back(tx);
         return true;
     }
-    if s.network.saving.is_some() {
+    if s.network.saving.is_some() || s.cli.saving() {
         return true;
     }
     if key.mods.shift && key.is_command('n') && s.target.thread.is_some() {
@@ -202,6 +212,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     } else if key.key == Key::Escape && s.search.focused {
         s.search.clear();
         tx.focus("composer", false);
+    } else if key.is_command('w') && s.panel == Panel::Closed {
+        tx.request_user_close();
     } else if key.is_command('q') {
         tx.request_quit();
     } else if key.key == Key::Escape {
@@ -252,7 +264,7 @@ fn main() {
     }
     let state = State::load_profile();
     let placement = state.placement();
-    let mut app = App::new(spec())
+    let mut app = shell::menu(App::new(spec()), false)
         .with_state(state)
         .on_power(|s, event, _| {
             if matches!(event, rune::PowerEvent::DidWake { .. }) && s.transport.is_some() {

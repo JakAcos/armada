@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { prepare } from "./network.ts";
+import { prepare } from "./desktop.ts";
 
 it.live("keeps server sharing preferences in the selected Armada profile across launches", () =>
   Effect.gen(function* () {
@@ -18,7 +18,7 @@ it.live("keeps server sharing preferences in the selected Armada profile across 
     const profile = path.join(dir, "Armada");
     const inherited = path.join(dir, "other client");
     const launch = (bundled: boolean) =>
-      prepare(dir, dir, profile, bundled).pipe(
+      prepare(dir, dir, profile, bundled, path.join(dir, "server", "bin.mjs")).pipe(
         Effect.provideService(HostProcess.Environment, {
           T3CODE_HOME: inherited,
           T3CODE_HOST: "0.0.0.0",
@@ -26,12 +26,12 @@ it.live("keeps server sharing preferences in the selected Armada profile across 
         }),
       );
     const first = yield* launch(false);
-    const initial = yield* first.backendConfig;
+    const initial = yield* first.exposure.backendConfig;
     assert.equal(initial.bindHost, "127.0.0.1");
     assert.isFalse(initial.tailscaleServeEnabled);
-    yield* first.setTailscaleServeEnabled({ enabled: false, port: 8443 });
+    yield* first.exposure.setTailscaleServeEnabled({ enabled: false, port: 8443 });
     const second = yield* launch(true);
-    const restored = yield* second.backendConfig;
+    const restored = yield* second.exposure.backendConfig;
     assert.equal(restored.tailscaleServePort, 8443);
     assert.isFalse(restored.tailscaleServeEnabled);
     assert.isFalse(yield* fs.exists(inherited));

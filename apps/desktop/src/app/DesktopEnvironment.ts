@@ -29,6 +29,7 @@ export interface MakeDesktopEnvironmentInput {
   readonly isPackaged: boolean;
   readonly resourcesPath: string;
   readonly runningUnderArm64Translation: boolean;
+  readonly nodeServerEntry?: string;
 }
 
 export class DesktopEnvironment extends Context.Service<
@@ -58,6 +59,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly rootDir: string;
     readonly appRoot: string;
     readonly serverRoot: string;
+    readonly nodeServerEntry?: string;
     readonly backendEntryPath: string;
     readonly clientAssetsDir: string;
     readonly backendCwd: string;
@@ -215,8 +217,11 @@ const make = Effect.fn("desktop.environment.make")(function* (
     rootDir,
     appRoot,
     serverRoot,
-    backendEntryPath: path.join(serverRoot, "apps/server/dist/bin.mjs"),
-    clientAssetsDir: path.join(serverRoot, "apps/server/dist/client"),
+    ...(input.nodeServerEntry ? { nodeServerEntry: input.nodeServerEntry } : {}),
+    backendEntryPath: input.nodeServerEntry ?? path.join(serverRoot, "apps/server/dist/bin.mjs"),
+    clientAssetsDir: input.nodeServerEntry
+      ? path.join(path.dirname(input.nodeServerEntry), "client")
+      : path.join(serverRoot, "apps/server/dist/client"),
     backendCwd: input.isPackaged ? homeDirectory : appRoot,
     preloadPath: path.join(input.dirname, "preload.cjs"),
     previewPickPreloadPath: path.join(input.dirname, "preview-pick-preload.cjs"),

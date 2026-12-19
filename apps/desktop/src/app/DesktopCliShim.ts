@@ -12,6 +12,10 @@ const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
 export const MARKER = "Written by T3 Code: runs the desktop app's bundled t3 CLI.";
 
+const NODE_MARKER = "Written by Armada: runs the desktop app's bundled t3 CLI.";
+export const marker = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
+  environment.nodeServerEntry ? NODE_MARKER : MARKER;
+
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -23,8 +27,18 @@ const MOVED = "T3 Code has moved or been removed. Open the app once to update th
 
 export type CliShimTarget =
   | { readonly kind: "appimage"; readonly appImage: string; readonly executableName: string }
-  | { readonly kind: "direct"; readonly executable: string; readonly entry: string }
-  | { readonly kind: "windows"; readonly executable: string; readonly entry: string };
+  | {
+      readonly kind: "direct";
+      readonly executable: string;
+      readonly entry: string;
+      readonly runtime?: "node";
+    }
+  | {
+      readonly kind: "windows";
+      readonly executable: string;
+      readonly entry: string;
+      readonly runtime?: "node";
+    };
 
 /** Embed this install's home and executable path so `sudo`, which clears the environment, uses the same install. */
 export const renderCliShim = (input: {
@@ -33,6 +47,8 @@ export const renderCliShim = (input: {
   readonly t3Home: string;
 }) => {
   const { target } = input;
+  const node = target.kind !== "appimage" && target.runtime === "node";
+  const owner = node ? NODE_MARKER : MARKER;
   if (target.kind === "windows") {
     const utf8 = [target.executable, target.entry, input.shimPath, input.t3Home].some((value) =>
       [...value].some((character) => character.codePointAt(0)! > 0x7f),
@@ -40,7 +56,7 @@ export const renderCliShim = (input: {
     const restore = utf8 ? ["chcp %t3_codepage% >nul"] : [];
     return [
       "@echo off",
-      `rem ${MARKER}`,
+      `rem ${owner}`,
       // Delayed expansion would rewrite `!name!` in paths and arguments.
       "setlocal EnableExtensions DisableDelayedExpansion",
       // Ctrl-C skips codepage restoration, so switch to UTF-8 only for non-ASCII install paths.
@@ -52,9 +68,8 @@ export const renderCliShim = (input: {
         : []),
       `set "T3CODE_CLI_PATH=${cmdText(input.shimPath)}"`,
       `if not defined T3CODE_HOME set "T3CODE_HOME=${cmdText(input.t3Home)}"`,
-      'set "ELECTRON_RUN_AS_NODE=1"',
-      // Electron's Windows executable starts without stdin; this tells the CLI to reopen the console.
-      'set "T3CODE_DESKTOP_CLI_LAUNCHER=1"',
+      // Electron's Windows executable starts without stdin. A bundled Node has a console already.
+      ...(node ? [] : ['set "ELECTRON_RUN_AS_NODE=1"', 'set "T3CODE_DESKTOP_CLI_LAUNCHER=1"']),
       // A goto, not a parenthesized block: "Program Files (x86)" would close the block early.
       `if exist ${cmdWord(target.executable)} goto run`,
       ...restore,
@@ -70,11 +85,11 @@ export const renderCliShim = (input: {
   }
   const header = [
     "#!/bin/sh",
-    `# ${MARKER}`,
+    `# ${owner}`,
     `export T3CODE_CLI_PATH=${shellWord(input.shimPath)}`,
     `home=${shellWord(input.t3Home)}`,
     'export T3CODE_HOME="${T3CODE_HOME:-$home}"',
-    "export ELECTRON_RUN_AS_NODE=1",
+    ...(node ? [] : ["export ELECTRON_RUN_AS_NODE=1"]),
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
     `  echo "${MOVED}" >&2`,
@@ -175,21 +190,28 @@ export const install = Effect.gen(function* () {
   const windows = environment.platform === "win32";
   const shimPath = launcherPath(environment);
   const entry = path.join(environment.serverRoot, SERVER_ENTRY);
-  const target: CliShimTarget = windows
-    ? { kind: "windows", executable: process.execPath, entry }
-    : Option.match(environment.appImagePath, {
-        onSome: (appImage) => ({
-          kind: "appimage" as const,
-          appImage,
-          executableName: path.basename(process.execPath),
-        }),
-        onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
-      });
+  const target: CliShimTarget = environment.nodeServerEntry
+    ? {
+        kind: windows ? "windows" : "direct",
+        runtime: "node",
+        executable: process.execPath,
+        entry: environment.nodeServerEntry,
+      }
+    : windows
+      ? { kind: "windows", executable: process.execPath, entry }
+      : Option.match(environment.appImagePath, {
+          onSome: (appImage) => ({
+            kind: "appimage" as const,
+            appImage,
+            executableName: path.basename(process.execPath),
+          }),
+          onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
+        });
   const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
+    if (Option.isSome(existing) && !existing.value.includes(marker(environment))) {
       yield* logWarning("leaving a t3 launcher the app did not write", { shimPath });
       return Option.none<string>();
     }
