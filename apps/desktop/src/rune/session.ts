@@ -12,8 +12,9 @@ import {
   EnvironmentThreads,
   shouldShowLoadEarlierControl,
   threadsThatWentIdle,
+  pendingSubagentRequestsByThread,
 } from "@t3tools/client-runtime/state/threads";
-import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isListedThreadLineage } from "@t3tools/contracts";
 import type { ThreadId, OrchestrationV2ShellSnapshot, ServerConfig } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -30,6 +31,7 @@ import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
 import * as Commands from "./commands.ts";
 import { timeline } from "./timeline.ts";
+import { makeNotifications } from "./notifications.ts";
 
 function shell(snapshot: OrchestrationV2ShellSnapshot) {
   return {
@@ -229,25 +231,34 @@ export const session = Effect.fn("Armada.session")(function* (
     }
   });
   const sessionScope = yield* Effect.scope;
+  const notifications = yield* makeNotifications();
   let seen: ReturnType<typeof threadsThatWentIdle>["seen"] = new Map();
   const scoped = new WeakMap<
     OrchestrationV2ShellSnapshot["threads"][number],
-    ReturnType<typeof scopeThreadShell>
+    ReturnType<typeof presentThreadShell>
   >();
-  const idlePages = Effect.fn("Armada.session.idlePages")(function* (
+  const observeThreads = Effect.fn("Armada.session.observeThreads")(function* (
     snapshot: OrchestrationV2ShellSnapshot,
   ) {
+    const requests = pendingSubagentRequestsByThread(snapshot.threads);
     const listed = snapshot.threads
-      .filter((thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage))
+      .filter((thread) => isListedThreadLineage(thread.lineage))
       .map((thread) => {
         const retained = scoped.get(thread);
-        if (retained) return retained;
-        const row = scopeThreadShell(environmentId, thread);
+        const request = requests.get(thread.id);
+        const pending = request === "user_only_input" ? "user_input" : (request ?? null);
+        if (retained && retained.pendingSubagentRequest === pending) return retained;
+        const row = presentThreadShell(environmentId, thread, pending);
         scoped.set(thread, row);
         return row;
       });
     const now = yield* DateTime.now;
-    const update = threadsThatWentIdle(seen, listed, DateTime.formatIso(now));
+    notifications.observe(listed, DateTime.toEpochMillis(now));
+    const update = threadsThatWentIdle(
+      seen,
+      listed.filter((thread) => thread.archivedAt === null),
+      DateTime.formatIso(now),
+    );
     seen = update.seen;
     if (update.idle.length) {
       yield* Effect.forEach(update.idle, (ref) => threads.saveLatestPage(ref), {
@@ -259,8 +270,8 @@ export const session = Effect.fn("Armada.session")(function* (
   const projectEvents = shells.changes(environmentId).pipe(
     Stream.tap((state) =>
       state.status === "live" && Option.isSome(state.snapshot)
-        ? idlePages(state.snapshot.value)
-        : Effect.void,
+        ? observeThreads(state.snapshot.value)
+        : notifications.pause,
     ),
     Stream.runForEach((state) =>
       send({
@@ -296,6 +307,7 @@ export const session = Effect.fn("Armada.session")(function* (
       terminal.metadata.pipe(Stream.runForEach(send)),
       details,
       projectEvents,
+      Stream.runForEach(notifications.events, send),
       serverEvents,
       Stream.fromQueue(input).pipe(Stream.runForEach(handle)),
     ],
