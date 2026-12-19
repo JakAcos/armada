@@ -24,6 +24,9 @@ impl Browser {
     }
 
     fn page_point(&self, x: f32, y: f32, capture: bool) -> Option<[f32; 2]> {
+        if !capture && self.view.stale_frame() {
+            return None;
+        }
         let fit = self.fit()?;
         let [x, y] = [
             (x - fit.offset[0]) / fit.scale,
@@ -253,6 +256,11 @@ mod tests {
         browser.view.viewport = [800, 400];
         assert_eq!(browser.page_point(300., 145., false), None);
         assert_eq!(browser.page_point(0., 150., false), Some([0., 0.]));
+        browser.view.image = Some(rune::Pixels::from_rgba(101, 50, vec![0; 101 * 50 * 4]));
+        assert_eq!(browser.page_point(300., 300., false), Some([400., 200.]));
+        browser.view.viewport = [563, 689];
+        assert_eq!(browser.page_point(300., 300., false), None);
+        assert_eq!(browser.page_point(300., 300., true), Some([281.5, 344.5]));
     }
     #[test]
     fn text_is_sent_once_and_control_keys_do_not_type_into_inputs() {

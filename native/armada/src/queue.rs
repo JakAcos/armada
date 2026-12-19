@@ -163,7 +163,7 @@ impl State {
             return;
         }
         let mut request = json!({"type":"edit","version":edit.row.version,"text":self.draft.input.text,
-            "removed":edit.removed,"attachments":self.draft.attachments,"cwd":self.workspace_cwd()});
+            "removed":edit.removed,"attachments":self.draft.files_for_prompt().collect::<Vec<_>>(),"cwd":self.workspace_cwd()});
         let context = self.draft.context();
         if context.is_some() || edit.row.context.is_some() {
             request["context"] = json!(context.unwrap_or_default());

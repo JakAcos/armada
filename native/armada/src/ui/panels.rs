@@ -567,7 +567,18 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
         Panel::Reference => ("Message context", None),
-        Panel::Comment => ("Review selection", None),
+        Panel::Comment => (
+            if s.comment
+                .as_ref()
+                .is_some_and(|form| matches!(form.source, crate::annotations::Source::Editing(_)))
+            {
+                "Edit comment"
+            } else {
+                "Review selection"
+            },
+            None,
+        ),
+        Panel::Markup => return super::browser::markup::view(s, t, width, height),
         Panel::Cli => ("Command line", None),
         Panel::Editors => ("Open in", None),
         Panel::OpenLink => ("Open link", None),
@@ -805,7 +816,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             }
             list
         }
-        Panel::Closed | Panel::Workflows => return el(),
+        Panel::Closed | Panel::Workflows | Panel::Markup => return el(),
     };
     content = content.child(
         col()

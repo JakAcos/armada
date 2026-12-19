@@ -7,6 +7,32 @@ export const CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS = 32;
 
 const Url = TrimmedNonEmptyString.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGTH));
 
+const InspectorRequestId = PositiveInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
+const Coordinate = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 32768 }));
+
+export const PreviewInspectInput = Schema.Struct({
+  type: Schema.Literal("inspect"),
+  requestId: InspectorRequestId,
+  x: Coordinate,
+  y: Coordinate,
+});
+
+export const PreviewInspectionTarget = Schema.Struct({
+  tagName: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  selector: Schema.String.check(Schema.isMaxLength(1024)),
+  htmlPreview: Schema.String.check(Schema.isMaxLength(4096)),
+  styles: Schema.String.check(Schema.isMaxLength(4096)),
+  url: Url,
+  rect: Schema.Struct({ x: Coordinate, y: Coordinate, width: Coordinate, height: Coordinate }),
+  viewport: Schema.Struct({ width: Coordinate, height: Coordinate }),
+});
+
+export const PreviewInspection = Schema.Struct({
+  requestId: InspectorRequestId,
+  target: Schema.NullOr(PreviewInspectionTarget),
+});
+export type PreviewInspection = typeof PreviewInspection.Type;
+
 export const ConfiguredLocalServerUrls = Schema.Array(Url).check(
   Schema.isMaxLength(CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS),
 );

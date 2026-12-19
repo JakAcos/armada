@@ -25,6 +25,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import {
+  remapComposerContextAttachments,
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -127,7 +128,10 @@ const isEditError = Schema.is(EditError);
 
 export function prepareEdit(
   message:
-    | Pick<OrchestrationV2ConversationMessage, "attachments" | "context" | "updatedAt" | "id">
+    | Pick<
+        OrchestrationV2ConversationMessage,
+        "attachments" | "context" | "updatedAt" | "id" | "text"
+      >
     | undefined,
   request: typeof Edit.Type,
   added: readonly ChatAttachment[],
@@ -141,19 +145,55 @@ export function prepareEdit(
       message: "This queued message changed or started elsewhere. Your edit is still here.",
     });
   }
-  const removed = new Set(request.removed);
-  const attachments = [...message.attachments.filter((file) => !removed.has(file.id)), ...added];
-  const problem = getProviderAttachmentLimitError(attachments);
-  if (problem) return new EditError({ message: problem });
   const prompt = Composer.compose(request.text, request.context);
   if (Composer.isInvalid(prompt)) return new EditError({ message: prompt.message });
   let text = prompt.text;
-  const context = prompt.context ?? message.context;
-  const records = context?.records.filter((record) => {
-    if (!("attachmentId" in record) || !removed.has(record.attachmentId)) return true;
-    text = removeInlineContextReference(text, record.contextId).prompt;
-    return false;
-  });
+  const context = remapComposerContextAttachments(
+    prompt.context ?? message.context,
+    request.attachments.map((file) => ({ id: file.localId })),
+    added,
+  );
+  const removed = new Set(request.removed);
+  if (request.context && message.context) {
+    const initial = Composer.display(message.text, message.context).context?.records ?? [];
+    const screenshots = new Set(initial.map(Composer.screenshotId));
+    const kept = new Set(
+      context?.records.flatMap((record) => ("attachmentId" in record ? [record.attachmentId] : [])),
+    );
+    for (const record of initial) {
+      if (
+        "attachmentId" in record &&
+        (record.kind === "file" || screenshots.has(record.contextId)) &&
+        !kept.has(record.attachmentId)
+      )
+        removed.add(record.attachmentId);
+    }
+  }
+  const attachments = [...message.attachments.filter((file) => !removed.has(file.id)), ...added];
+  const problem = getProviderAttachmentLimitError(attachments);
+  if (problem) return new EditError({ message: problem });
+  const removedContexts = new Set(
+    context?.records.flatMap((record) =>
+      "attachmentId" in record && removed.has(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  const records = context?.records
+    .filter((record) => {
+      if (!removedContexts.has(record.contextId)) return true;
+      text = removeInlineContextReference(text, record.contextId).prompt;
+      return false;
+    })
+    .map((record) => {
+      if (
+        "screenshotContextId" in record &&
+        record.screenshotContextId &&
+        removedContexts.has(record.screenshotContextId)
+      ) {
+        const { screenshotContextId: _, ...note } = record;
+        return note;
+      }
+      return record;
+    });
   text = restoreAttachmentOnlyBootstrapPrompt(text, attachments.length > 0);
   if (!text.trim()) return new EditError({ message: "Write a message or keep an attachment." });
   return {

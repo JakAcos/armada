@@ -78,6 +78,33 @@ fn visible(value: &str, max: usize) -> String {
         .to_owned()
 }
 
+pub(crate) fn encode(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Result<(Vec<u8>, (u32, u32)), String> {
+    let mut scale = (2560. / width as f64).min(1600. / height as f64).min(1.);
+    let (bytes, dimensions) = loop {
+        let w = ((width as f64 * scale).round() as u32).max(1);
+        let h = ((height as f64 * scale).round() as u32).max(1);
+        let smaller;
+        let rgba = if (w, h) == (width, height) {
+            pixels
+        } else {
+            smaller =
+                rune::downsample_rgba(width, height, pixels, w, h).map_err(|e| e.to_string())?;
+            &smaller
+        };
+        let png = rune::encode_png_rgba8(w, h, rgba).map_err(|e| e.to_string())?;
+        if png.len() <= 10 * 1024 * 1024 {
+            break (png, (w, h));
+        }
+        scale *= 0.75;
+    };
+
+    Ok((bytes, dimensions))
+}
+
 impl Frame {
     fn prepare(self, id: Uuid) -> Result<Prepared, String> {
         check_size(self.width, self.height)?;
@@ -95,26 +122,7 @@ impl Frame {
             window_title: visible(&self.title, 500),
             captured_at,
         };
-        let mut scale = (2560. / self.width as f64)
-            .min(1600. / self.height as f64)
-            .min(1.);
-        let (bytes, dimensions) = loop {
-            let w = ((self.width as f64 * scale).round() as u32).max(1);
-            let h = ((self.height as f64 * scale).round() as u32).max(1);
-            let smaller;
-            let rgba = if (w, h) == (self.width, self.height) {
-                &self.rgba
-            } else {
-                smaller = rune::downsample_rgba(self.width, self.height, &self.rgba, w, h)
-                    .map_err(|e| e.to_string())?;
-                &smaller
-            };
-            let png = rune::encode_png_rgba8(w, h, rgba).map_err(|e| e.to_string())?;
-            if png.len() <= 10 * 1024 * 1024 {
-                break (png, (w, h));
-            }
-            scale *= 0.75;
-        };
+        let (bytes, dimensions) = encode(self.width, self.height, &self.rgba)?;
         let dir = staging_directory().map_err(|e| e.to_string())?;
         std::fs::write(dir.path().join(id.to_string()), &bytes).map_err(|e| e.to_string())?;
         let attachment = Attachment::staged(id, "Screenshot.png".into(), Arc::new(dir));
@@ -152,7 +160,7 @@ impl State {
     pub fn can_capture(&self) -> bool {
         self.can_attach()
             && !self.action_in_progress()
-            && self.draft.attachments.len() < ATTACHMENT_LIMIT
+            && self.draft.file_count() < ATTACHMENT_LIMIT
     }
 
     pub fn show_capture(&mut self) {

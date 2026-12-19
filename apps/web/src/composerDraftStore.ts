@@ -14,7 +14,7 @@ import {
   movePendingKeys,
 } from "./components/chat/pendingKeys";
 import { base64Bytes } from "./lib/base64";
-import { elementContextToPreviewAnnotation } from "./lib/elementContext";
+import { elementContextToPreviewAnnotation } from "@t3tools/client-runtime/preview/annotations";
 import {
   ResponseContextRecord,
   ElementContextDetails,

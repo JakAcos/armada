@@ -323,6 +323,7 @@ impl State {
         // The destination keeps its own permission mode, model and provider session.
         self.draft.input = std::mem::take(&mut previous.input);
         self.draft.records = std::mem::take(&mut previous.records);
+        self.draft.screenshots = std::mem::take(&mut previous.screenshots);
         self.draft.attachments = std::mem::take(&mut previous.attachments);
         if let Some(transport) = &self.transport {
             for file in &mut self.draft.attachments {

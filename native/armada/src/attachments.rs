@@ -132,6 +132,34 @@ impl SavedFile {
 }
 
 impl Attachment {
+    // The session writer unlinks removed screenshots. A restored editor still owns them for Undo.
+    pub fn retain_for_undo(&mut self) {
+        if !self.managed || self.temporary.is_some() {
+            return;
+        }
+        let Some((path, parent)) = self
+            .path
+            .as_ref()
+            .and_then(|path| path.parent().map(|parent| (path, parent)))
+        else {
+            return;
+        };
+        let Ok(dir) = tempfile::Builder::new()
+            .prefix(".annotation-")
+            .tempdir_in(parent)
+        else {
+            return;
+        };
+        let copy = dir.path().join(self.id.to_string());
+        if std::fs::hard_link(path, &copy)
+            .or_else(|_| std::fs::copy(path, &copy).map(|_| ()))
+            .is_ok()
+        {
+            self.path = Some(copy);
+            self.temporary = Some(Arc::new(dir));
+        }
+    }
+
     pub fn load_thumbnail(&mut self, images: &rune::ImageCache) {
         if let Some(path) = &self.path
             && self.thumbnail.is_none()
@@ -252,7 +280,7 @@ impl State {
             {
                 continue;
             }
-            if self.draft.attachments.len() >= ATTACHMENT_LIMIT {
+            if self.draft.file_count() >= ATTACHMENT_LIMIT {
                 self.error = Some(format!(
                     "Attach up to {ATTACHMENT_LIMIT} files per message."
                 ));
@@ -330,7 +358,7 @@ impl State {
     }
 
     fn stage_image(&mut self, image: ClipboardImage) {
-        if self.draft.attachments.len() >= ATTACHMENT_LIMIT {
+        if self.draft.file_count() >= ATTACHMENT_LIMIT {
             self.error = Some(format!(
                 "Attach up to {ATTACHMENT_LIMIT} files per message."
             ));

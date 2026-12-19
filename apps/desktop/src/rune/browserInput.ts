@@ -1,6 +1,7 @@
 import type { PreviewStreamInput } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   PreviewAdjustInput,
+  PreviewInspectInput,
   PreviewCloseInput,
   PreviewOpenInput,
   PreviewRenderedViewportSize,
@@ -14,6 +15,7 @@ import * as Schema from "effect/Schema";
 const point = { x: Schema.Finite, y: Schema.Finite, modifiers: Schema.Int };
 const text = Schema.String.check(Schema.isMaxLength(1_000_000));
 const Input = Schema.Union([
+  PreviewInspectInput,
   Schema.Struct({ type: Schema.Literals(["takeControl", "releaseControl", "stopLoading"]) }),
   Schema.Struct({
     type: Schema.Literal("reload"),
@@ -84,6 +86,7 @@ const Request = Schema.Union([
     ...viewing,
     ...PreviewRenderedViewportSize.fields,
   }),
+  Schema.Struct({ type: Schema.Literal("pause"), ...viewing, paused: Schema.Boolean }),
   Schema.Struct({ type: Schema.Literal("input"), ...viewing, input: Input }),
   Schema.Struct({ type: Schema.Literal("painted"), ...viewing, sequence: Schema.Int }),
   Schema.Struct({

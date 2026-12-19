@@ -110,23 +110,56 @@ pub struct Server {
     rename_all_fields = "camelCase"
 )]
 pub enum Update {
-    Opened { tab: Box<Tab> },
-    Closed { tab_id: String },
+    Opened {
+        tab: Box<Tab>,
+    },
+    Closed {
+        tab_id: String,
+    },
     Updated,
-    Servers { servers: Vec<Server> },
-    Connected { connected: bool },
-    Viewport { width: u32, height: u32 },
+    Inspection {
+        request_id: u64,
+        target: Option<Box<super::markup::Element>>,
+    },
+    Servers {
+        servers: Vec<Server>,
+    },
+    Connected {
+        connected: bool,
+    },
+    Viewport {
+        width: u32,
+        height: u32,
+    },
     Control(Control),
-    Popup { tab_id: String },
-    Pointer { x: f32, y: f32, phase: String },
-    Clipboard { text: String },
-    Select { menu: Option<Menu> },
-    Chooser { chooser: Option<Chooser> },
+    Popup {
+        tab_id: String,
+    },
+    Pointer {
+        x: f32,
+        y: f32,
+        phase: String,
+    },
+    Clipboard {
+        text: String,
+    },
+    Select {
+        menu: Option<Menu>,
+    },
+    Chooser {
+        chooser: Option<Chooser>,
+    },
     Download(Download),
     Uploaded,
-    Saved { download_id: u64 },
-    Error { message: String },
-    Setup { command: String },
+    Saved {
+        download_id: u64,
+    },
+    Error {
+        message: String,
+    },
+    Setup {
+        command: String,
+    },
     Gone,
     Unauthorized,
 }

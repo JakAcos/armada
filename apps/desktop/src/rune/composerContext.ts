@@ -25,6 +25,12 @@ export const Draft = Schema.Struct({
   spans: Schema.Array(Span).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
 });
 
+export function screenshotId(record: ComposerContextRecord) {
+  return record.kind === "preview-annotation" && "screenshotContextId" in record
+    ? record.screenshotContextId
+    : undefined;
+}
+
 export function label(record: ComposerContextRecord) {
   return sanitizeComposerContextLabel(record.label, record.kind).replace(/[\u2028\u2029]/g, " ");
 }
@@ -48,6 +54,11 @@ export function display(text: string, context: OrchestrationMessageContext | und
     prompt += prefix + visible;
     spans.push({ contextId: record.contextId, start, end: offset });
     records.set(record.contextId, record);
+    const linked = screenshotId(record);
+    if (linked) {
+      const image = available.get(linked);
+      if (image?.kind === "image") records.set(linked, image);
+    }
     cursor = ref.end;
   }
   return spans.length
@@ -90,6 +101,11 @@ export function compose(
       return stale();
     prompt += bytes.toString("utf8", cursor, start) + formatComposerContextReference(record);
     used.add(contextId);
+    const linked = screenshotId(record);
+    if (linked) {
+      if (records.get(linked)?.kind !== "image") return stale();
+      used.add(linked);
+    }
     cursor = end;
   }
   if (used.size !== records.size) return stale();
@@ -105,7 +121,7 @@ export function compose(
     });
   const references = collectComposerContextReferences(prompt);
   const attached = new Set(references.map((ref) => ref.contextId));
-  if ([...used].some((id) => !attached.has(id)))
+  if (draft.spans.some(({ contextId }) => !attached.has(contextId)))
     return new InvalidContext({
       message: "Move references outside the code block before sending.",
     });

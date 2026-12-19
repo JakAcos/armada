@@ -1,5 +1,6 @@
 pub mod frames;
 mod input;
+pub mod markup;
 pub mod protocol;
 #[cfg(test)]
 mod tests;
@@ -41,9 +42,20 @@ pub struct View {
     copy_until: Option<f64>,
     pointer_until: Option<f64>,
     last_resize: Option<[u32; 2]>,
+    refresh_at: Option<f64>,
 }
 
 impl View {
+    pub fn stale_frame(&self) -> bool {
+        let Some(image) = self.image.as_ref() else {
+            return false;
+        };
+        let (w, h) = image.size();
+        let [vw, vh] = self.viewport.map(u64::from);
+        // Chromium rounds downscaled JPEG dimensions independently.
+        (u64::from(w) * vh).abs_diff(u64::from(h) * vw) > 2 * (vw + vh)
+    }
+
     pub fn owned(&self) -> bool {
         self.connected
             && self
@@ -74,6 +86,7 @@ pub struct Browser {
     pending: HashSet<u64>,
     blank: bool,
     retries: u8,
+    inspection_id: u64,
 }
 
 impl Browser {
@@ -139,6 +152,26 @@ impl Browser {
 }
 
 impl State {
+    pub fn refresh_resized_view(&mut self, now: f64) -> bool {
+        let view = &mut self.browser.view;
+        let Some(watch) = view.watch else {
+            return false;
+        };
+        if view.refresh_at.take_if(|at| *at <= now).is_none()
+            || self.markup.is_some()
+            || !view.connected
+            || view.dragging
+            || !view.stale_frame()
+        {
+            return false;
+        }
+        // A static page can keep the old screencast frame after resize. Resume requests a fresh still.
+        for paused in [true, false] {
+            self.browser_command(json!({"type":"pause","watchId":watch,"paused":paused}));
+        }
+        true
+    }
+
     pub fn copy_browser_image(&mut self, _tx: &mut Tx) {
         if let (Some(transport), Some(frame)) = (&self.transport, &self.browser.view.image)
             && let Some((w, h, rgba)) = frame.to_rgba()
@@ -479,6 +512,7 @@ impl State {
                 }
             }
             Update::Updated => {}
+            Update::Inspection { request_id, target } => self.inspected(id, request_id, target),
             Update::Connected { connected } => {
                 v.connected = connected;
                 if !connected {
@@ -487,7 +521,12 @@ impl State {
                 }
             }
             Update::Viewport { width, height } => {
-                v.viewport = [width, height];
+                if v.viewport != [width, height] {
+                    v.viewport = [width, height];
+                    let at = tx.clock() + 0.45;
+                    v.refresh_at = Some(at);
+                    tx.wake_at_key(WakeKey::new(9), at);
+                }
             }
             Update::Control(control) => {
                 let old = v.control.as_ref().and_then(|c| c.dialog.as_ref());

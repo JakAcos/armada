@@ -72,6 +72,7 @@ export function createViews({ prepared }: Clients) {
                 onControl: (control) => push({ kind: "control", ...control }),
                 onPopup: (tabId) => push({ kind: "popup", tabId }),
                 onSelectMenu: (menu) => push({ kind: "select", menu }),
+                onInspection: (inspection) => push({ kind: "inspection", ...inspection }),
                 onPointer: (pointer) => push({ kind: "pointer", ...pointer }),
                 onClipboard: (text) => push({ kind: "clipboard", text }),
                 onFileChooser: (target) => {
