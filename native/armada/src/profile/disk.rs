@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::thread;
 use tempfile::NamedTempFile;
-use uuid::Uuid;
 
 const FILE: &str = "session-v1.json";
 
@@ -36,8 +35,8 @@ pub(super) fn load(s: &mut State, directory: PathBuf) -> io::Result<Writer> {
         Ok(file) => {
             let saved: Snapshot = serde_json::from_reader(BufReader::new(file))?;
             for file in saved.drafts.iter().flat_map(|d| &d.attachments) {
-                if let SavedFile::Clipboard { id, .. } = file {
-                    owned.insert(*id);
+                if let Some(path) = file.managed_path(&directory) {
+                    owned.insert(path);
                 }
             }
             saved.apply(s, &directory);
@@ -49,7 +48,7 @@ pub(super) fn load(s: &mut State, directory: PathBuf) -> io::Result<Writer> {
 }
 
 impl Snapshot {
-    fn save(&self, directory: &Path, owned: &mut HashSet<Uuid>) -> io::Result<()> {
+    fn save(&self, directory: &Path, owned: &mut HashSet<PathBuf>) -> io::Result<()> {
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -59,17 +58,21 @@ impl Snapshot {
         builder.recursive(true).create(directory)?;
         let mut retained = HashSet::new();
         for file in self.drafts.iter().flat_map(|d| &d.attachments) {
-            if let SavedFile::Clipboard { id, source } = file {
-                retained.insert(*id);
-                let path = directory.join(format!("{id}.png"));
+            if let SavedFile::Managed { id, source, .. } = file
+                && let Some(path) = file.managed_path(directory)
+            {
+                retained.insert(path.clone());
                 if let Some(source) = source
                     && !path.try_exists()?
                 {
                     let mut temp = NamedTempFile::new_in(directory)?;
-                    io::copy(&mut fs::File::open(&**source)?, &mut temp)?;
+                    io::copy(
+                        &mut fs::File::open(source.path().join(id.to_string()))?,
+                        &mut temp,
+                    )?;
                     temp.as_file().sync_all()?;
-                    temp.persist_noclobber(path)?;
-                    owned.insert(*id);
+                    temp.persist_noclobber(&path)?;
+                    owned.insert(path);
                 }
             }
         }
@@ -85,8 +88,8 @@ impl Snapshot {
         if self.sending {
             owned.extend(retained);
         } else {
-            for id in owned.difference(&retained) {
-                match fs::remove_file(directory.join(format!("{id}.png"))) {
+            for path in owned.difference(&retained) {
+                match fs::remove_file(path) {
                     Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                     _ => (),
                 }
@@ -108,7 +111,7 @@ pub(super) struct Writer {
 }
 
 impl Writer {
-    fn new(directory: PathBuf, mut owned: HashSet<Uuid>) -> io::Result<Self> {
+    fn new(directory: PathBuf, mut owned: HashSet<PathBuf>) -> io::Result<Self> {
         let (sender, jobs) = sync_channel::<Job>(1);
         let thread = thread::Builder::new()
             .name("armada-profile".into())
@@ -151,6 +154,7 @@ mod tests {
     use super::*;
     use crate::state::{Draft, Target};
     use std::sync::Arc;
+    use uuid::Uuid;
 
     #[test]
     fn restored_drafts_keep_their_files_until_the_last_send_releases_them() {
@@ -166,10 +170,9 @@ mod tests {
         let mut draft = Draft::default();
         draft.input.insert("other");
         state.drafts.insert(other.clone(), draft);
-        let mut image = NamedTempFile::new_in(directory).unwrap();
-        image.write_all(b"original").unwrap();
-        let source = Arc::new(image.into_temp_path());
+        let source = Arc::new(tempfile::tempdir().unwrap());
         let id = Uuid::new_v4();
+        fs::write(source.path().join(id.to_string()), b"original").unwrap();
         let user_path = directory.join(format!("{}.png", Uuid::new_v4()));
         fs::write(&user_path, b"user file").unwrap();
         let mut saved = Snapshot::capture(&state);
@@ -179,8 +182,16 @@ mod tests {
             .find(|d| d.target == state.target)
             .unwrap()
             .attachments;
-        files.push(SavedFile::Clipboard {
+        let note = Uuid::new_v4();
+        fs::write(source.path().join(note.to_string()), b"draft notes").unwrap();
+        files.push(SavedFile::Managed {
+            name: "Pasted image.png".into(),
             id,
+            source: Some(source.clone()),
+        });
+        files.push(SavedFile::Managed {
+            name: "../notes.md".into(),
+            id: note,
             source: Some(source),
         });
         files.push(SavedFile::Local(user_path.clone()));
@@ -196,6 +207,10 @@ mod tests {
         assert_eq!(draft.input.text, "pending");
         let clip_path = draft.attachments[0].path.clone().unwrap();
         assert_eq!(fs::read(&clip_path).unwrap(), b"original");
+        let recovered = draft.attachments[1].path.clone().unwrap();
+        assert_eq!(recovered.parent(), Some(directory));
+        assert_eq!(fs::read(&recovered).unwrap(), b"draft notes");
+        assert_eq!(draft.attachments[1].name, "../notes.md");
         draft.attachments.clear();
         let mut newer = Snapshot::capture(&restored);
         newer.sending = true;
@@ -204,6 +219,7 @@ mod tests {
         newer.sending = false;
         newer.save(directory, &mut owned).unwrap();
         assert!(!clip_path.exists());
+        assert!(!recovered.exists());
         assert_eq!(fs::read(user_path).unwrap(), b"user file");
     }
 
@@ -222,9 +238,9 @@ mod tests {
         let mut snapshot = Snapshot::capture(&s);
         snapshot.save(directory, &mut owned).unwrap();
         let previous = fs::read(&file).unwrap();
-        let temp = NamedTempFile::new_in(directory).unwrap().into_temp_path();
-        fs::remove_file(&temp).unwrap();
-        snapshot.drafts[0].attachments.push(SavedFile::Clipboard {
+        let temp = tempfile::tempdir().unwrap();
+        snapshot.drafts[0].attachments.push(SavedFile::Managed {
+            name: "Pasted image.png".into(),
             id: Uuid::new_v4(),
             source: Some(Arc::new(temp)),
         });

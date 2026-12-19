@@ -1,13 +1,12 @@
 use crate::state::{Panel, State, Target};
 use rune::{ClipboardContent, ClipboardImage, Key, KeyEvent, Tx};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tempfile::TempPath;
+use tempfile::TempDir;
 use uuid::Uuid;
 
-const ATTACHMENT_LIMIT: usize = 100;
+pub const ATTACHMENT_LIMIT: usize = 100;
 
 #[derive(Clone, Serialize)]
 pub struct Attachment {
@@ -16,9 +15,9 @@ pub struct Attachment {
     pub name: String,
     pub path: Option<PathBuf>,
     #[serde(skip)]
-    temporary: Option<Arc<TempPath>>,
+    temporary: Option<Arc<TempDir>>,
     #[serde(skip)]
-    clipboard: bool,
+    managed: bool,
     #[serde(skip)]
     pub thumbnail: Option<rune::Image>,
 }
@@ -33,34 +32,64 @@ impl Attachment {
             id: Uuid::new_v4(),
             name,
             path: Some(path.to_owned()),
-            clipboard: false,
+            managed: false,
             thumbnail: None,
             temporary: None,
         })
     }
 
-    fn prepared(&mut self, file: TempPath) {
-        self.clipboard = true;
-        self.path = Some(file.to_path_buf());
-        self.temporary = Some(Arc::new(file));
+    pub fn staged(id: Uuid, name: String, directory: Arc<TempDir>) -> Self {
+        Self {
+            id,
+            name,
+            managed: true,
+            thumbnail: None,
+            path: Some(directory.path().join(id.to_string())),
+            temporary: Some(directory),
+        }
     }
 }
 
 #[derive(Serialize, Deserialize)]
 pub enum SavedFile {
     Local(PathBuf),
-    Clipboard {
+    #[serde(alias = "Clipboard")]
+    Managed {
         id: Uuid,
+        #[serde(default = "pasted_image")]
+        name: String,
         #[serde(skip)]
-        source: Option<Arc<TempPath>>,
+        source: Option<Arc<TempDir>>,
     },
 }
 
+fn pasted_image() -> String {
+    "Pasted image.png".into()
+}
+
+fn managed_name(id: Uuid, name: &str) -> String {
+    // Older profiles stored pasted images under their UUID with a PNG extension.
+    let ext = if name == "Pasted image.png" {
+        "png"
+    } else {
+        "bin"
+    };
+    format!("{id}.{ext}")
+}
+
 impl SavedFile {
+    pub fn managed_path(&self, directory: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Managed { id, name, .. } => Some(directory.join(managed_name(*id, name))),
+            Self::Local(_) => None,
+        }
+    }
+
     pub fn capture(file: &Attachment) -> Option<Self> {
         let path = file.path.as_ref()?;
-        Some(if file.clipboard {
-            Self::Clipboard {
+        Some(if file.managed {
+            Self::Managed {
+                name: file.name.clone(),
                 id: file.id,
                 source: file.temporary.clone(),
             }
@@ -72,12 +101,12 @@ impl SavedFile {
     pub fn restore(self, directory: &Path) -> Option<Attachment> {
         match self {
             Self::Local(path) => Attachment::path(&path),
-            Self::Clipboard { id, .. } => Some(Attachment {
+            Self::Managed { id, name, .. } => Some(Attachment {
                 id,
-                name: "Pasted image.png".into(),
-                path: Some(directory.join(format!("{id}.png"))),
+                path: Some(directory.join(managed_name(id, &name))),
+                name,
                 temporary: None,
-                clipboard: true,
+                managed: true,
                 thumbnail: None,
             }),
         }
@@ -88,7 +117,7 @@ impl Attachment {
     pub fn load_thumbnail(&mut self, images: &rune::ImageCache) {
         if let Some(path) = &self.path
             && self.thumbnail.is_none()
-            && let Some(ext) = path.extension().and_then(|s| s.to_str())
+            && let Some(ext) = Path::new(&self.name).extension().and_then(|s| s.to_str())
             && matches!(
                 ext.to_ascii_lowercase().as_str(),
                 "png" | "jpg" | "jpeg" | "gif" | "webp"
@@ -99,13 +128,20 @@ impl Attachment {
     }
 }
 
-fn stage_png(image: &ClipboardImage) -> std::io::Result<TempPath> {
-    let mut file = tempfile::Builder::new()
-        .prefix("armada-")
-        .suffix(".png")
-        .tempfile()?;
-    file.write_all(image.png())?;
-    Ok(file.into_temp_path())
+pub fn staging_directory() -> std::io::Result<TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.prefix("armada-").tempdir()
+}
+
+fn stage_png(image: &ClipboardImage, id: Uuid) -> std::io::Result<TempDir> {
+    let directory = staging_directory()?;
+    std::fs::write(directory.path().join(id.to_string()), image.png())?;
+    Ok(directory)
 }
 
 impl State {
@@ -234,21 +270,21 @@ impl State {
         let id = Uuid::new_v4();
         self.draft.attachments.push(Attachment {
             id,
-            name: "Pasted image.png".into(),
+            name: pasted_image(),
             path: None,
-            clipboard: true,
+            managed: true,
             thumbnail: Some(transport.images.load_scaled(image.png().to_vec(), 24., 2.)),
             temporary: None,
         });
         if let Err(error) = rune::task::spawn("armada-clipboard", move || {
-            let file = stage_png(&image);
+            let file = stage_png(&image, id);
             app.update(move |s, _| s.file_ready(&target, id, file));
         }) {
             self.file_ready(&self.target.clone(), id, Err(error));
         }
     }
 
-    fn file_ready(&mut self, target: &Target, id: Uuid, result: std::io::Result<TempPath>) {
+    fn file_ready(&mut self, target: &Target, id: Uuid, result: std::io::Result<TempDir>) {
         let Some(draft) = self.draft_mut(target) else {
             return;
         };
@@ -256,7 +292,11 @@ impl State {
             return;
         };
         match result {
-            Ok(path) => file.prepared(path),
+            Ok(dir) => {
+                let mut staged = Attachment::staged(id, file.name.clone(), Arc::new(dir));
+                staged.thumbnail = file.thumbnail.take();
+                *file = staged;
+            }
             Err(_) => {
                 draft.attachments.retain(|item| item.id != id);
                 self.error = Some("Could not prepare the clipboard image.".into());
@@ -272,10 +312,10 @@ mod tests {
     #[test]
     fn clipboard_files_outlive_the_draft_only_while_a_send_needs_the_bytes() {
         let image = ClipboardImage::from_rgba(1, 1, &[10, 30, 80, 255]).unwrap();
-        let temporary = stage_png(&image).unwrap();
-        let path = temporary.to_path_buf();
-        let mut file = Attachment::path(&path).unwrap();
-        file.prepared(temporary);
+        let id = Uuid::new_v4();
+        let temporary = stage_png(&image, id).unwrap();
+        let file = Attachment::staged(id, pasted_image(), Arc::new(temporary));
+        let path = file.path.clone().unwrap();
         let sending = file.clone();
         drop(file);
         assert_eq!(std::fs::read(&path).unwrap(), image.png());
