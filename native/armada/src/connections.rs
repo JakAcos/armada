@@ -333,6 +333,7 @@ impl State {
         self.private_input = Default::default();
         self.peers = Default::default();
         self.tasks = Default::default();
+        self.workflows = Default::default();
         self.moves = Default::default();
         self.projects_form = Default::default();
         self.capture.reset();

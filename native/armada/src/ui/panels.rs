@@ -136,6 +136,7 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
     list = list
         .child(line(t, "settings-providers", "Providers", false).on_press(State::show_providers))
         .child(line(t, "settings-tasks", "Scheduled tasks", false).on_press(State::show_tasks))
+        .child(line(t, "settings-workflows", "Workflows", false).on_press(State::show_workflows))
         .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
         .child(line(t, "capture-settings", "Window capture", false).on_press(State::show_capture))
         .child(line(t, "open-links", "Open link", false).on_press(State::open_link_panel))
@@ -574,6 +575,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Move => (super::moves::title(s), None),
         Panel::Peers => (super::peers::title(s), None),
         Panel::Tasks => (s.tasks.page.title(), None),
+        Panel::Workflows => return super::workflows::view(s, t, width, height),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -797,7 +799,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             }
             list
         }
-        Panel::Closed => return el(),
+        Panel::Closed | Panel::Workflows => return el(),
     };
     content = content.child(
         col()

@@ -150,10 +150,11 @@ export function make({ registry, server, environmentId }: Clients) {
     }
     if (!options.workflowsEnabled) return { error: "Workflows are off on this server." };
     if (request.type === "save" || request.type === "remove") {
-      const current = registry.get(definitions);
-      if (!AsyncResult.isSuccess(current) || current.waiting)
-        return { error: "Wait for the latest workflow files." };
-      const error = fileProblem(current.value, request);
+      registry.refresh(definitions);
+      const current = yield* AtomRegistry.getResult(registry, definitions, {
+        suspendOnWaiting: true,
+      });
+      const error = fileProblem(current, request);
       if (error) return { error };
       const result =
         request.type === "save"
@@ -198,7 +199,7 @@ export function make({ registry, server, environmentId }: Clients) {
             return { error: "Workflows are off on this server." };
           const current = get(definitions);
           if (AsyncResult.isFailure(current)) return { error: "Could not read workflow files." };
-          if (!AsyncResult.isSuccess(current)) return null;
+          if (!AsyncResult.isSuccess(current) || current.waiting) return null;
           const { files, ...state } = current.value;
           return {
             files: {
