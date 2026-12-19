@@ -22,6 +22,8 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { makeClients } from "./clients.ts";
+import * as Terminal from "./terminal.ts";
 import * as Commands from "./commands.ts";
 import { timeline } from "./timeline.ts";
 
@@ -79,6 +81,8 @@ export const session = Effect.fn("Armada.session")(function* (
   output: Queue.Enqueue<object>,
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const clients = yield* makeClients(environmentId);
+  const terminal = yield* Terminal.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
@@ -120,6 +124,23 @@ export const session = Effect.fn("Armada.session")(function* (
     const { id, command } = decoded.value;
     if (command.action === "select") {
       yield* SubscriptionRef.set(selected, command.threadId);
+      return;
+    }
+    if (command.action === "terminal") {
+      const job = terminal.handle(id, command.request).pipe(
+        Effect.catch((error) =>
+          send({
+            type: "result",
+            id,
+            error: thrownErrorMessage(error) ?? "Terminal command failed.",
+          }),
+        ),
+      );
+      if (command.request.type === "write" || command.request.type === "resize") {
+        yield* job.pipe(Effect.forkScoped);
+      } else {
+        yield* job;
+      }
       return;
     }
     const action =
@@ -201,6 +222,8 @@ export const session = Effect.fn("Armada.session")(function* (
             send({ type: "connection", status: state.phase, error: state.lastFailure?.detail }),
           ),
         ),
+      terminal.frames.pipe(Stream.runForEach(send)),
+      terminal.metadata.pipe(Stream.runForEach(send)),
       details,
       projectEvents,
       serverEvents,
