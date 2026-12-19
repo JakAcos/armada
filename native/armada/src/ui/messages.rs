@@ -2,6 +2,25 @@ use super::*;
 use crate::protocol::Item;
 use rune_kit::MarkdownStyle;
 
+fn setup(t: Theme) -> El {
+    row()
+        .key("welcome-setup")
+        .center()
+        .gap(6.)
+        .child(
+            t.button("welcome-agents", "Providers")
+                .on_press(State::show_providers),
+        )
+        .child(
+            t.button("welcome-import", "Import projects and threads")
+                .on_press(State::show_imports),
+        )
+        .child(
+            t.button("welcome-devices", "Device access")
+                .on_press(State::show_devices),
+        )
+}
+
 fn empty(s: &State, t: Theme) -> El {
     let mut page = col().grow(1.).shrink().w_full().center().gap(14.);
     if !s.live {
@@ -51,7 +70,8 @@ fn empty(s: &State, t: Theme) -> El {
             .child(
                 t.primary("open-project", "Choose folder")
                     .on_press(State::pick_project),
-            );
+            )
+            .child(setup(t));
     };
     if s.details.loading {
         return page
@@ -93,7 +113,11 @@ fn empty(s: &State, t: Theme) -> El {
             },
         ));
     }
-    page.key("welcome").child(quick)
+    page = page.key("welcome").child(quick);
+    if s.workspace.older == 0 && s.workspace.threads.len() <= 1 && !s.windows.detached() {
+        page = page.child(setup(t));
+    }
+    page
 }
 
 fn message(s: &State, item: &Item, t: Theme) -> El {

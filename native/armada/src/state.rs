@@ -19,6 +19,7 @@ pub enum Panel {
     SavePlan,
     Rewind,
     Settings,
+    Imports,
     Preferences,
     Report,
     Cli,
@@ -241,6 +242,7 @@ pub struct State {
     pub projects_form: crate::projects::Form,
     pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
+    pub imports: crate::imports::Imports,
     pub preferences: crate::preferences::Preferences,
     pub report: crate::reports::Preview,
     pub tasks: crate::tasks::Tasks,
@@ -318,6 +320,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             peers: Default::default(),
+            imports: Default::default(),
             preferences: Default::default(),
             report: Default::default(),
             tasks: Default::default(),
@@ -478,6 +481,7 @@ impl State {
             || self.private_input.pending.is_some()
             || self.peers.pending.is_some()
             || self.report.pending.is_some()
+            || self.imports.busy()
             || self.preferences.pending.is_some()
             || self.tasks.pending.is_some()
             || self.workflows.busy()
@@ -510,6 +514,7 @@ impl State {
                     | Panel::Devices
                     | Panel::Peers
                     | Panel::Report
+                    | Panel::Imports
                     | Panel::Preferences
                     | Panel::Tasks
                     | Panel::Workflows
@@ -608,6 +613,10 @@ impl State {
         }
         if self.panel == Panel::Report {
             self.report = Default::default();
+        }
+        if self.panel == Panel::Imports {
+            let form = std::mem::take(&mut self.imports);
+            self.release(form.watch);
         }
         if self.panel == Panel::Preferences {
             let old = std::mem::take(&mut self.preferences);
@@ -1011,6 +1020,7 @@ impl State {
             Event::Peers(reply) => self.peer_reply(*reply, tx),
             Event::Workflows(reply) => self.workflow_reply(*reply, tx),
             Event::Tasks(reply) => self.task_reply(*reply, tx),
+            Event::Imports(reply) => self.import_reply(reply, tx),
             Event::Preferences(reply) => self.preferences_reply(reply),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
@@ -1267,6 +1277,7 @@ impl State {
                 self.private_input = Default::default();
                 self.peers = Default::default();
                 self.report = Default::default();
+                self.imports = Default::default();
                 self.preferences = Default::default();
                 self.tasks = Default::default();
                 if self.panel == Panel::Workflows {
@@ -1284,6 +1295,7 @@ impl State {
                     Panel::Devices
                         | Panel::Peers
                         | Panel::Report
+                        | Panel::Imports
                         | Panel::Preferences
                         | Panel::Tasks
                         | Panel::Move
@@ -1341,6 +1353,71 @@ mod tests {
         )
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
+    }
+
+    #[test]
+    fn import_retries_keep_their_project_and_check_permissions_before_advancing() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        rt.state.workspace.can_import = true;
+        rt.update(State::show_imports);
+        let watch = receive().unwrap()["id"].as_u64().unwrap();
+        let rows = [2, 0, 1].map(|index| {
+            json!({
+                "index":index,"path":format!("/project-{index}"),"title":"Project","sources":["pi"],
+                "count":4,"suggested":index!=1,"known":index==1,
+            })
+        });
+        rt.update(|s, tx| {
+            s.receive(serde_json::from_value(json!({
+                "type":"imports", "id":watch, "scan":{"scannedAt":"today","truncated":false,"rows":rows}
+            })).unwrap(),tx);
+            assert_eq!(s.imports.selected.len(), 2);
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let mut submit = rune::KeyEvent::from(rune::Key::Enter);
+        submit.mods = rune::Mods::CMD;
+        rt.key(submit);
+        rt.frame(0.);
+        assert!(rt.state.imports.busy());
+        rt.update(|s, tx| {
+            let reply = |id: u64| {
+                let result = json!({"projectId":"new","importedCount":4,"skippedCount":0});
+                serde_json::from_value(json!({"type":"imports","id":id,"result":result})).unwrap()
+            };
+            let first = receive().unwrap();
+            let id = first["id"].as_u64().unwrap();
+            assert_eq!(first["command"]["request"]["index"], 2);
+            s.receive(reply(id + 1), tx);
+            assert!(s.imports.busy());
+            assert!(receive().is_none());
+            s.imports.queue.clear();
+            s.receive(
+                serde_json::from_value(json!({
+                    "type":"imports","id":id,"error":"Read interrupted"
+                }))
+                .unwrap(),
+                tx,
+            );
+            assert!(s.imports.failed.contains_key(&2));
+            assert!(receive().is_none());
+            s.start_imports(tx);
+            let second = receive().unwrap();
+            assert_eq!(first["command"], second["command"]);
+            s.workspace.can_import = false;
+            s.receive(reply(second["id"].as_u64().unwrap()), tx);
+            assert!(!s.imports.busy());
+            assert!(s.imports.error.is_some());
+            assert!(s.imports.failed.is_empty());
+            assert_eq!(s.imports.selected.iter().copied().collect::<Vec<_>>(), [0]);
+            assert!(s.imports.done.contains_key(&2));
+            assert!(receive().is_none());
+            s.close_panel();
+            assert_eq!(receive().unwrap()["command"]["watchId"], watch);
+        });
     }
 
     #[test]

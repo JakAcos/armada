@@ -394,6 +394,7 @@ impl State {
         if self.workflows.busy()
             || self.private_input.saving()
             || self.peers.pending.is_some()
+            || self.imports.busy()
             || self.tasks.pending.is_some()
             || self.moves.pending.is_some()
             || self.projects_form.pending.is_some()

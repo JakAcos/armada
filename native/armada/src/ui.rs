@@ -13,6 +13,7 @@ mod diff;
 mod editors;
 mod files;
 mod find;
+mod imports;
 mod linked;
 mod links;
 mod media;
