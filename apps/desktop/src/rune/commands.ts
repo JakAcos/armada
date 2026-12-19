@@ -1,3 +1,10 @@
+import {
+  localSnoozeDate,
+  localSnoozeTime,
+  pickSnoozePreset,
+  resolveCustomSnooze,
+  resolveSnoozePresets,
+} from "@t3tools/client-runtime/state/thread-settled";
 import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
 import * as Browser from "./browserInput.ts";
@@ -33,6 +40,8 @@ import {
   RuntimeMode,
   RuntimeRequestId,
   ThreadId,
+  ThreadGroup,
+  ThreadTag,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -56,6 +65,8 @@ const ThreadCommand = Schema.Struct({
     "resume",
     "sideChat",
     "restartSession",
+    "deleteThread",
+    "regenerateTitle",
   ]),
   threadId: ThreadId,
 });
@@ -131,7 +142,39 @@ const Command = Schema.Union([
     threadId: ThreadId,
     title: TrimmedNonEmptyString,
   }),
-  Schema.Struct({ action: Schema.Literal("snooze"), threadId: ThreadId, until: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("snoozeOptions") }),
+  Schema.Struct({
+    action: Schema.Literal("snooze"),
+    threadId: ThreadId,
+    choice: Schema.Union([
+      Schema.Struct({
+        mode: Schema.Literal("preset"),
+        id: Schema.String,
+        label: Schema.String,
+        whenLabel: Schema.String,
+        snoozedUntil: Schema.String,
+      }),
+      Schema.Struct({ mode: Schema.Literal("date"), date: Schema.String, time: Schema.String }),
+      Schema.Struct({
+        mode: Schema.Literal("duration"),
+        amount: Schema.String,
+        unit: Schema.Literals(["minutes", "hours", "days"]),
+      }),
+    ]),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("tag"),
+    threadId: ThreadId,
+    tag: ThreadTag,
+    tagged: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("group"),
+    threadId: ThreadId,
+    group: Schema.NullOr(ThreadGroup),
+    expectedGroup: Schema.NullOr(ThreadGroup),
+  }),
+  Schema.Struct({ action: Schema.Literal("groupsEnabled"), enabled: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("fork"), threadId: ThreadId, runId: RunId }),
   Schema.Struct({
     action: Schema.Literal("approve"),
@@ -184,6 +227,8 @@ const execute = Effect.fn("Armada.command")(function* (
     {
       action:
         | "connections"
+        | "snoozeOptions"
+        | "groupsEnabled"
         | "select"
         | "history"
         | "terminal"
@@ -206,6 +251,7 @@ const execute = Effect.fn("Armada.command")(function* (
     }
   >,
   attachments: ReadonlyArray<ChatAttachment>,
+  clients: Clients,
 ) {
   const random = yield* SecureRandom.SecureRandom;
   switch (command.action) {
@@ -253,8 +299,36 @@ const execute = Effect.fn("Armada.command")(function* (
     case "unsettle":
       yield* Operations.unsettleThread({ ...command, reason: "user" });
       break;
-    case "snooze":
-      yield* Operations.snoozeThread({ threadId: command.threadId, snoozedUntil: command.until });
+    case "snooze": {
+      const now = DateTime.toDateUtc(yield* DateTime.now);
+      const { choice, threadId } = command;
+      const settings = clients.registry.get(
+        clients.server.settingsValueAtom(clients.environmentId),
+      );
+      const snoozedUntil =
+        choice.mode === "preset"
+          ? pickSnoozePreset({
+              now,
+              id: choice.id,
+              ...(settings ? { presets: settings.snoozePresets } : {}),
+              shown: [choice],
+            })?.snoozedUntil
+          : resolveCustomSnooze(choice, now);
+      if (!snoozedUntil) return { error: "Choose a valid date and time in the future." };
+      yield* Operations.snoozeThread({ threadId, snoozedUntil });
+      break;
+    }
+    case "tag":
+      yield* Operations.setThreadTag(command);
+      break;
+    case "group":
+      yield* Operations.setThreadGroup(command);
+      break;
+    case "regenerateTitle":
+      yield* Operations.updateThreadMetadata({ threadId: command.threadId, regenerateTitle: true });
+      break;
+    case "deleteThread":
+      yield* Operations.deleteThread(command);
       break;
     case "unsnooze":
       yield* Operations.unsnoozeThread({ ...command, reason: "user" });
@@ -342,8 +416,24 @@ const execute = Effect.fn("Armada.command")(function* (
 
 export const run = Effect.fn("Armada.run")(function* (
   clients: Clients,
-  command: Parameters<typeof execute>[0],
+  command:
+    | Parameters<typeof execute>[0]
+    | Extract<typeof Command.Type, { action: "snoozeOptions" | "groupsEnabled" }>,
 ) {
+  const { environmentId, registry, server } = clients;
+  if (command.action === "snoozeOptions") {
+    const settings = registry.get(server.settingsValueAtom(environmentId));
+    const now = DateTime.toDateUtc(yield* DateTime.now);
+    const presets = resolveSnoozePresets(now, settings ? { presets: settings.snoozePresets } : {});
+    return { snooze: { presets, date: localSnoozeDate(now), time: localSnoozeTime(now) } };
+  }
+  if (command.action === "groupsEnabled") {
+    yield* server.updateSettings.run(registry, {
+      environmentId,
+      input: { patch: { threadGroupsEnabled: command.enabled } },
+    });
+    return {};
+  }
   const random = yield* SecureRandom.SecureRandom;
   const attachments =
     command.action === "send" && command.attachments?.length
@@ -363,6 +453,7 @@ export const run = Effect.fn("Armada.run")(function* (
           }
         : command,
       attachments,
+      clients,
     ).pipe(Effect.provideService(SecureRandom.SecureRandom, random)),
   );
 }, Effect.scoped);
