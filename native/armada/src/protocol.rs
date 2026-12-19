@@ -170,6 +170,11 @@ pub struct Patch {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    Files(crate::files::Reply),
+    Terminals {
+        terminals: Vec<crate::terminal::Tab>,
+    },
+    Terminal(crate::terminal::Frame),
     Connection {
         status: String,
         error: Option<String>,

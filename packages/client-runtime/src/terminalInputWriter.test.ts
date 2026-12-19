@@ -2,7 +2,7 @@ import { TerminalWriteInput } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createTerminalInputWriter } from "./terminalInputWriter";
+import { createTerminalInputWriter } from "./terminalInputWriter.ts";
 
 const isWriteInput = Schema.is(TerminalWriteInput);
 const fitsWrite = (data: string) => isWriteInput({ threadId: "t", terminalId: "default", data });

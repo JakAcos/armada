@@ -1,16 +1,42 @@
 #![forbid(unsafe_code)]
+mod files;
 mod protocol;
 mod state;
+mod terminal;
 mod transport;
 mod ui;
 
+use files::{Mode, Tool};
 use rune::{App, AppSpec, Key, KeyEvent, Tx};
 use state::{Panel, State};
 use std::time::Duration;
 use transport::Transport;
 
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if key.is_command('n') {
+    if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
+        s.toggle_terminal(tx);
+    } else if s.project().is_some() && key.is_command('p') {
+        s.show_files(Mode::Find, tx);
+    } else if s.project().is_some() && key.mods.shift && key.is_command('f') {
+        s.show_files(Mode::Search, tx);
+    } else if s.project().is_some() && key.mods.alt && key.is_command('b') {
+        s.toggle_files(tx);
+    } else if s.tools.active == Some(Tool::Files)
+        && s.files.mode == Mode::Edit
+        && key.is_command('s')
+    {
+        if key.mods.shift {
+            s.show_files(Mode::SaveAs, tx);
+        } else {
+            s.save_file(None);
+        }
+    } else if s.tools.active == Some(Tool::Files) && key.is_command('w') {
+        if s.files.mode == Mode::Edit {
+            s.close_file(tx);
+        } else {
+            s.hide_tools(tx);
+        }
+    } else if key.is_command('n') {
         s.new_thread(s.target.project.clone(), tx);
     } else if key.is_command('o') {
         s.pick_project(tx);
@@ -18,15 +44,22 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle(Panel::Palette);
         tx.focus("panel-field", false);
     } else if key.is_command('b') {
-        s.sidebar = !s.sidebar;
+        s.toggle_sidebar(tx);
     } else if key.is_command(',') {
         s.toggle(Panel::Settings);
     } else if key.is_command('f') {
+        if s.tools.active.is_some() && (s.tools.compact || s.tools.maximized) {
+            s.hide_tools(tx);
+        }
         s.sidebar = true;
         tx.focus("search", false);
     } else if key.is_command('q') {
-        tx.quit();
+        tx.request_quit();
     } else if key.key == Key::Escape {
+        if s.panel == Panel::Closed && s.tools.active.is_some() {
+            s.hide_tools(tx);
+            return true;
+        }
         s.panel = Panel::Closed;
         s.error = None;
         tx.focus("composer", false);
@@ -59,6 +92,14 @@ fn main() {
                 }
             }
         });
+    })
+    .on_quit_request(|s, _| {
+        if s.files.tabs.iter().any(|f| f.dirty() || f.saving()) {
+            s.panel = Panel::Quit;
+            rune::QuitResponse::Defer
+        } else {
+            rune::QuitResponse::Quit
+        }
     })
     .on_quit_cleanup(Duration::from_secs(9), |s, cleanup, _| {
         let transport = s.transport.take();

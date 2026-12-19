@@ -17,6 +17,7 @@ pub enum Panel {
     Workspace,
     Actions,
     Palette,
+    Quit,
 }
 
 #[derive(Clone, Default, Hash, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub struct Target {
 }
 
 pub struct Draft {
+    pub id: String,
     pub input: TextEdit,
     pub model: Option<Model>,
     pub access: String,
@@ -38,6 +40,7 @@ pub struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Self {
+            id: uuid::Uuid::new_v4().to_string(),
             input: TextEdit::new(""),
             model: None,
             access: String::new(),
@@ -100,6 +103,9 @@ impl Details {
 
 pub struct State {
     pub transport: Option<Transport>,
+    pub files: crate::files::Files,
+    pub tools: crate::files::Tools,
+    pub terminal: crate::terminal::Terminal,
     pub connection: String,
     pub live: bool,
     pub error: Option<String>,
@@ -129,6 +135,9 @@ impl Default for State {
     fn default() -> Self {
         Self {
             transport: None,
+            files: Default::default(),
+            tools: Default::default(),
+            terminal: Default::default(),
             connection: "starting".into(),
             live: false,
             error: None,
@@ -233,6 +242,12 @@ impl State {
         }
         Some(self.next_id)
     }
+    pub fn release(&mut self, watch: Option<u64>) {
+        if let Some(watch_id) = watch {
+            self.command(json!({"action":"release","watchId":watch_id}));
+        }
+    }
+
     pub fn thread_action(&mut self, action: &str) {
         if let Some(id) = &self.target.thread {
             self.command(json!({"action":action,"threadId":id}));
@@ -255,6 +270,8 @@ impl State {
                 }
                 draft
             });
+            self.switch_terminal(tx);
+            self.switch_files();
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -331,7 +348,7 @@ impl State {
         };
         let text = self.draft.input.text.clone();
         let mut request = json!({"action":"send","projectId":self.target.project, "threadId": self.target.thread,
-            "text":text,"modelSelection":model,"runtimeMode":self.access(),
+            "draftId":self.draft.id,"text":text,"modelSelection":model,"runtimeMode":self.access(),
             "interactionMode":self.draft.interaction,"dispatch":self.dispatch});
         if self.target.thread.is_none()
             && self.draft.worktree
@@ -368,6 +385,7 @@ impl State {
     ) {
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
+            self.files.failed(Some(id), &message);
             self.error = Some(message);
             return;
         }
@@ -378,10 +396,13 @@ impl State {
             } else {
                 self.drafts.get_mut(&pending.target)
             };
-            if let Some(draft) = draft
-                && draft.input.text == pending.text
-            {
-                draft.input.clear();
+            if let Some(draft) = draft {
+                if draft.input.text == pending.text {
+                    draft.input.clear();
+                }
+                if thread_id.as_deref() == Some(&draft.id) {
+                    draft.id = uuid::Uuid::new_v4().to_string();
+                }
             }
             if !active {
                 return;
@@ -413,6 +434,9 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::Terminals { terminals } => self.terminal.tabs = terminals,
+            Event::Files(reply) => self.file_reply(reply, tx),
+            Event::Terminal(frame) => self.terminal_output(frame, tx),
             Event::Connection { status, error } => {
                 if status != "connected" {
                     self.live = false;
@@ -439,6 +463,7 @@ impl State {
                         self.target.project = p.id.clone();
                         tx.focus("composer", false);
                     }
+                    self.switch_files();
                 }
             }
             Event::Providers {
@@ -491,6 +516,7 @@ impl State {
             } => self.finish(id, thread_id, project_id, error, tx),
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
+                self.files.failed(None, &message);
                 self.error = Some(message);
                 self.connection = "offline".into();
                 self.live = false;
@@ -580,6 +606,35 @@ mod tests {
             }));
             assert_eq!(s.details.items.len(), 1);
         });
+    }
+
+    #[test]
+    fn terminal_rows_fit_below_the_composer_when_the_panel_shrinks() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.open_terminal("term-1".into(), tx);
+            s.terminal.height = Some(170.);
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let [_, y, width, h] = rt.presented("terminal-screen-term-1").unwrap().0;
+        assert!(
+            h > 0. && y + h <= 680.,
+            "terminal exceeds the window at {y} + {h}"
+        );
+        rt.update(|s, tx| {
+            s.split_terminal(false, tx);
+            s.hide_terminal(tx);
+            s.toggle_terminal(tx);
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let [x1, _, w1, _] = rt.presented("terminal-screen-term-1").unwrap().0;
+        let [x2, _, w2, _] = rt.presented("terminal-screen-term-2").unwrap().0;
+        assert!(x1 + w1 <= x2 && w1 > 0. && w2 > 0. && w1 + w2 <= width);
+        assert_eq!(rt.state.terminal.pane().unwrap().id, "term-2");
     }
 
     #[test]
