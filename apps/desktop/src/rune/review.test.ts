@@ -38,5 +38,18 @@ it("preserves the default branch warning and never offers mutations to a read-on
     statusSummary(withPr, false).actions.map((item) => item.action),
     ["open"],
   );
+  const linked = statusSummary(
+    {
+      ...withPr,
+      pr: { ...withPr.pr, url: "https://gitlab.com/team/development/app/-/merge_requests/42" },
+    },
+    false,
+  );
+  assert.include(linked.pr, { host: "gitlab.com", repository: "team/development/app", number: 42 });
+  const unrelated = statusSummary(
+    { ...withPr, pr: { ...withPr.pr, url: "https://github.com/example/project/pull/5" } },
+    false,
+  );
+  assert.notProperty(unrelated.pr, "host");
   assert.isFalse(statusSummary(withPr, true).actions.some((item) => item.confirmDefault));
 });

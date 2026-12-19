@@ -53,6 +53,7 @@ import * as Stream from "effect/Stream";
 
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { makeClients } from "./clients.ts";
+import * as Forge from "./forge.ts";
 import * as Review from "./review.ts";
 import * as Attachments from "./attachments.ts";
 import * as Media from "./media.ts";
@@ -170,6 +171,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const providerSettings = Providers.make(clients, primary);
   const browser = Browser.make(clients, primary);
   const terminal = Terminal.make(clients);
+  const forge = Forge.make(clients);
   const review = Review.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
@@ -384,6 +386,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
         id,
         Stream.fromEffect(Checkpoints.read(environmentId, id, command.input)),
       );
+      return;
+    }
+    if (command.action === "forge") {
+      yield* clients.watch(id, forge(id, command));
       return;
     }
     if (command.action === "review") {
