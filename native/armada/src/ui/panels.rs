@@ -566,6 +566,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Settings => ("Settings", None),
         Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
+        Panel::Reference => ("Message context", None),
         Panel::Cli => ("Command line", None),
         Panel::Editors => ("Open in", None),
         Panel::OpenLink => ("Open link", None),
@@ -644,6 +645,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Peers
             | Panel::Tasks
             | Panel::Network
+            | Panel::Reference
             | Panel::Cli
             | Panel::Editors
             | Panel::OpenLink
@@ -688,6 +690,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Settings => settings(s, t, list),
         Panel::Providers => super::providers::view(s, t, list),
         Panel::Network => super::network::view(s, t, list),
+        Panel::Reference => super::context::view(s, t, list),
         Panel::Cli => super::cli::view(s, t, list),
         Panel::Editors => super::editors::view(s, t, list),
         Panel::OpenLink => super::links::enter(s, t, list),

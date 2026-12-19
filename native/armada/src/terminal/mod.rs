@@ -154,6 +154,29 @@ impl State {
             .filter(|tab| tab.thread_id == self.workspace_id())
     }
 
+    pub fn attach_terminal(&mut self) {
+        let Some(pane) = self.terminal.pane() else {
+            return;
+        };
+        let Some((start, end, text)) = pane.screen.selected_output() else {
+            self.error = Some("Select terminal output first.".into());
+            return;
+        };
+        if text.encode_utf16().take(64_001).count() > 64_000 {
+            self.error = Some("Select up to 64,000 characters of terminal output.".into());
+            return;
+        }
+        let name = self
+            .terminal_tabs()
+            .find(|tab| tab.terminal_id == pane.id)
+            .map(|tab| tab.label.trim())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&pane.id);
+        let request = json!({"kind":"terminal","terminalId":pane.id,"terminalLabel":name,
+            "lineStart":start,"lineEnd":end,"text":text});
+        self.request_reference(request);
+    }
+
     pub fn validate_terminal(&mut self) {
         if self.workspace.terminal_access == Access::Denied {
             self.detach_terminal(true);
@@ -555,6 +578,10 @@ impl State {
                 pane.paste = None;
                 pane.confirm_close = false;
             }
+            return true;
+        }
+        if key.is_command('i') && key.mods.shift && pane.screen.term.selection.is_some() {
+            self.attach_terminal();
             return true;
         }
         if find::shortcut(key, 'f') {

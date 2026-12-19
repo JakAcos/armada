@@ -18,7 +18,7 @@ pub struct DroppedPaths {
 
 #[derive(Clone, Serialize)]
 pub struct Attachment {
-    #[serde(skip)]
+    #[serde(rename = "localId")]
     pub id: Uuid,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,6 +180,7 @@ impl State {
                 .checking_paths
                 .values()
                 .any(|draft| draft == &self.draft.id)
+            && !self.references.busy()
             && self.private_input.pending.is_none()
             && self.panel != Panel::Private
             && !self.suggestion.expanding()

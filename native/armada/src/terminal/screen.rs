@@ -187,6 +187,21 @@ impl Screen {
         self.term.scroll_display(Scroll::Bottom);
     }
 
+    pub fn selected_output(&self) -> Option<(usize, usize, String)> {
+        let selected = self.term.selection.as_ref()?.to_range(&self.term)?;
+        let row = |line: Line| {
+            self.term
+                .history_size()
+                .saturating_add_signed(line.0 as isize)
+                + 1
+        };
+        let text = self
+            .term
+            .selection_to_string()
+            .filter(|text| !text.trim().is_empty())?;
+        Some((row(selected.start.line), row(selected.end.line), text))
+    }
+
     pub fn select(&mut self, x: f32, row: usize, clicks: u32, start: bool) {
         let view = self.view();
         let line = view.top + row.min(view.rows - 1) as i32;
@@ -277,10 +292,12 @@ mod tests {
         assert_eq!(selected(&mut screen, 1), "prompt");
         screen.update(None, "\r\n0123456789abc", false);
         assert_eq!(selected(&mut screen, 1), "6789ab");
+        assert_eq!(screen.selected_output(), Some((6, 6, "6789ab".to_owned())));
         screen.pan(5);
         assert_eq!(selected(&mut screen, 1), "123456");
         screen.reveal(Point::new(Line(-1), Column(0)));
         assert_eq!(selected(&mut screen, 1), "second");
+        assert_eq!(screen.selected_output(), Some((2, 2, "second".to_owned())));
         assert_eq!(screen.size, Grid::new(16, 5));
     }
 

@@ -36,6 +36,7 @@ pub enum Panel {
     Project,
     Projects,
     Capture,
+    Reference,
     Rename,
     RenameProject,
     Workspace,
@@ -80,6 +81,7 @@ impl std::hash::Hash for Target {
 pub struct Draft {
     pub id: String,
     pub input: TextEdit,
+    pub records: crate::context::Records,
     pub attachments: Vec<Attachment>,
     pub model: Option<Model>,
     pub fresh: Option<uuid::Uuid>,
@@ -95,6 +97,7 @@ impl Default for Draft {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             input: TextEdit::new(""),
+            records: Default::default(),
             attachments: Vec::new(),
             model: None,
             fresh: None,
@@ -111,6 +114,7 @@ struct PendingSend {
     id: u64,
     target: Target,
     text: String,
+    spans: Vec<crate::context::Span>,
     fresh: Option<uuid::Uuid>,
     attachments: Vec<Attachment>,
 }
@@ -239,6 +243,7 @@ pub struct State {
     pub sidebar_drag: Option<(rune::FileDragId, u64)>,
     pub preferred_editor: Option<String>,
     pub private_input: crate::private_input::PrivateInput,
+    pub references: crate::context::References,
     pub provider_settings: crate::providers::Settings,
     pub live: bool,
     pub error: Option<String>,
@@ -312,6 +317,7 @@ impl Default for State {
             sidebar_drag: None,
             preferred_editor: None,
             private_input: Default::default(),
+            references: Default::default(),
             provider_settings: Default::default(),
             live: false,
             error: None,
@@ -530,6 +536,7 @@ impl State {
             self.windows.cancel_close();
         }
         self.private_input = Default::default();
+        self.references.preview = None;
         self.library.organizer = Default::default();
         self.cancel_rewind();
         if self.panel == Panel::Providers {
@@ -637,6 +644,7 @@ impl State {
             return;
         }
         if changed {
+            self.cancel_reference();
             for id in std::mem::take(&mut self.checking_paths).into_keys() {
                 self.release(Some(id));
             }
@@ -788,6 +796,11 @@ impl State {
         let mut request = json!({"action":"send","cwd":self.workspace_cwd(),"projectId":self.target.project, "threadId": self.target.thread,
             "draftId":self.draft.id,"text":text,"attachments":self.draft.attachments,"modelSelection":model,"runtimeMode":self.access(),
             "interactionMode":self.draft.interaction,"dispatch":self.dispatch});
+        let mut spans = vec![];
+        if let Some(context) = self.draft.context() {
+            request["context"] = json!(&context);
+            spans = context.spans;
+        }
         if self.draft.fresh.is_some() {
             request["freshContext"] = json!(true);
         }
@@ -811,6 +824,7 @@ impl State {
                 id,
                 target: self.target.clone(),
                 text,
+                spans,
                 attachments: self.draft.attachments.clone(),
                 fresh: self.draft.fresh,
             });
@@ -827,6 +841,7 @@ impl State {
         tx: &mut Tx,
     ) {
         self.checking_paths.remove(&id);
+        self.references.failed(id);
         self.opening_client.take_if(|request| *request == id);
         self.queue_result(id, error.is_none(), tx);
         let pending = self.pending.take_if(|p| p.id == id);
@@ -871,8 +886,9 @@ impl State {
                 if draft.fresh == pending.fresh {
                     draft.fresh = None;
                 }
-                if draft.input.text == pending.text {
+                if draft.input.text == pending.text && draft.spans() == pending.spans {
                     draft.input.clear();
+                    draft.records.clear();
                 }
                 if thread_id.as_deref() == Some(&draft.id) {
                     draft.id = uuid::Uuid::new_v4().to_string();
@@ -912,6 +928,7 @@ impl State {
             Event::Window { .. } | Event::SaveConnections { .. } => {
                 unreachable!("handled by the private transport")
             }
+            Event::Reference(reply) => self.reference_reply(reply, tx),
             Event::SshPrompt(login) => {
                 self.connections.login = Some(login);
                 self.connections.password = TextEdit::new("").secure();
@@ -1231,6 +1248,7 @@ impl State {
                 self.error = Some(message);
                 self.opening_client = None;
                 self.checking_paths.clear();
+                self.references = Default::default();
                 self.suggestion = Default::default();
                 self.connection = "offline".into();
                 self.live = false;
@@ -1447,6 +1465,7 @@ mod tests {
                 target: s.target.clone(),
                 text: "first".into(),
                 attachments: s.draft.attachments.clone(),
+                spans: s.draft.spans(),
                 fresh: s.draft.fresh,
             });
             s.new_thread("second".into(), tx);
@@ -1475,6 +1494,7 @@ mod tests {
                     target: s.target.clone(),
                     text: "text".into(),
                     attachments: s.draft.attachments.clone(),
+                    spans: s.draft.spans(),
                     fresh: s.draft.fresh,
                 });
                 if error.is_none() {

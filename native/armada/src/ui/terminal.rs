@@ -299,6 +299,25 @@ fn toolbar(s: &State, pane: &Pane, t: Theme) -> El {
     } else if pane.status != "running" {
         bar = bar.child(label("Starting shell", 12., 450., t.muted));
     }
+    if s.can_attach()
+        && pane
+            .screen
+            .term
+            .selection
+            .as_ref()
+            .is_some_and(|selection| !selection.is_empty())
+    {
+        bar = bar.child(
+            t.chip("attach-terminal", "Add to prompt", &ic::PLUS)
+                .help(if cfg!(target_os = "macos") {
+                    "Add selected output (Cmd+Shift+I)"
+                } else {
+                    "Add selected output (Ctrl+Shift+I)"
+                })
+                .disabled(s.references.busy() || s.sending())
+                .on_press(State::attach_terminal),
+        );
+    }
     bar = bar
         .child(
             t.tool(

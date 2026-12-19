@@ -129,6 +129,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                         .wrap()
                         .selectable(true),
                 ));
+            bubble = super::context::references(bubble, item, t);
             bubble = super::media::links(bubble, item, t);
             block = block.pt(8.).pb(2.).child(bubble);
             if let Some(message) = item
@@ -171,6 +172,16 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                         }
                     }),
             );
+            if item.kind == "assistant_message"
+                && !item.text.trim().is_empty()
+                && s.can_attach()
+                && s.target.thread.is_some()
+            {
+                let reply = id.clone();
+                tools=tools.child(t.button(format!("reply-{id}"),"Reply")
+                    .disabled(s.references.busy()||s.sending())
+                    .on_press(move|s:&mut State|s.request_reference(json!({"kind":"response","threadId":s.target.thread,"itemId":reply}))));
+            }
             tools = super::plans::actions(s, item, t, tools);
             if let Some((source, run_id)) = s.details.fork_source(item) {
                 let run_id = run_id.to_owned();
