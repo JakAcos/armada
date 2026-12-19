@@ -41,12 +41,35 @@ pub enum Panel {
     Quit,
 }
 
-#[derive(Clone, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
     pub project: String,
     pub thread: Option<String>,
+}
+
+impl Target {
+    // A saved thread keeps its identity when it moves. New drafts belong to a project.
+    fn key(&self) -> (Option<&str>, bool, &str) {
+        (
+            self.environment.as_deref(),
+            self.thread.is_some(),
+            self.thread.as_deref().unwrap_or(&self.project),
+        )
+    }
+}
+
+impl PartialEq for Target {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl std::hash::Hash for Target {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
 }
 
 #[derive(Clone)]
@@ -912,6 +935,11 @@ impl State {
                     let was_archived = self.thread().map(|t| t.archived);
                     let gained_access = !self.workspace.operate && data.operate;
                     self.workspace = data;
+                    if let Some(thread) = self.thread()
+                        && thread.project_id != self.target.project
+                    {
+                        self.target.project = thread.project_id.clone();
+                    }
                     self.validate_private(tx);
                     self.validate_peers();
                     self.validate_move();
@@ -1279,6 +1307,37 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.draft.attachments.is_empty());
         assert!(!rt.state.can_send());
+    }
+
+    #[test]
+    fn project_changes_follow_the_thread_but_new_drafts_stay_with_their_project() {
+        let mut rt = runtime();
+        rt.update(|s,tx| {
+            let shell=|project:&str|serde_json::from_value::<Event>(json!({
+                "type":"shell","status":"live","data":{"operate":true,"projects":[
+                {"id":"project","title":"Source","workspaceRoot":"/work","pinned":false,"archived":false},
+                {"id":"second","title":"Other","workspaceRoot":"/other","pinned":false,"archived":false}],
+                "threads":[{"id":"one","title":"Review","projectId":project,
+                "modelSelection":{"instanceId":"test","model":"test"},"runtimeMode":"approval-required",
+                "interactionMode":"default","status":"completed","updatedAt":50,
+                "archived":false,"pinned":false,"settled":false,"attention":false}]}
+            })).unwrap();
+            s.draft.input.insert("start here");
+            s.receive(shell("project"),tx);
+            s.select_thread("one".into(),tx);
+            s.draft.input.insert("follow me");
+            s.receive(shell("second"),tx);
+            assert_eq!(s.target.project,"second");
+            assert_eq!(s.workspace_cwd(),Some("/other"));
+            assert_eq!(s.draft.input.text,"follow me");
+            s.new_thread("second".into(),tx);
+            assert!(s.draft.input.text.is_empty());
+            s.receive(shell("project"),tx);
+            s.select_thread("one".into(),tx);
+            assert_eq!(s.draft.input.text,"follow me");
+            s.new_thread("project".into(),tx);
+            assert_eq!(s.draft.input.text,"start here");
+        });
     }
 
     #[test]
