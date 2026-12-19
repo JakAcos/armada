@@ -33,6 +33,7 @@ import { remapComposerContextAttachments } from "@t3tools/shared/composerContext
 import * as Completions from "./completions.ts";
 import * as Attachments from "./attachments.ts";
 import type { Clients } from "./clients.ts";
+import * as Forge from "./forge.ts";
 import * as Review from "./review.ts";
 import * as Media from "./media.ts";
 import * as Files from "./files.ts";
@@ -148,6 +149,7 @@ const Command = Schema.Union([
   Media.Command,
   Files.Command,
   FileLinks.Command,
+  Forge.Command,
   Review.Command,
   Catalog.Command,
   Queued.Command,
@@ -310,6 +312,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "reference"
         | "release"
         | "files"
+        | "forge"
         | "review"
         | "catalog"
         | "rewind"

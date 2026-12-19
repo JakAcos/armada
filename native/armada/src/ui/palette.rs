@@ -175,6 +175,18 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         Run(State::open_search),
     );
     add(
+        "palette-pulls",
+        "Pull requests",
+        "PRs merge requests review stack checks source control",
+        Run(|s, tx| s.show_forge(crate::forge::Kind::Pulls, tx)),
+    );
+    add(
+        "palette-issues",
+        "Issues",
+        "tracker assigned mentions source control",
+        Run(|s, tx| s.show_forge(crate::forge::Kind::Issues, tx)),
+    );
+    add(
         "palette-import",
         "Import projects and threads",
         "agent history codex claude pi sessions conversations onboarding",

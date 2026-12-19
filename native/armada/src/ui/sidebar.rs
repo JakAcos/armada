@@ -556,6 +556,15 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                     )
                     .child(spacer())
                     .child(
+                        t.tool("pull-requests", "Pull requests", &forge::PULLS)
+                            .on_press(|s: &mut State, tx: &mut Tx| {
+                                s.show_forge(crate::forge::Kind::Pulls, tx)
+                            }),
+                    )
+                    .child(t.tool("issues", "Issues", &forge::ISSUES).on_press(
+                        |s: &mut State, tx: &mut Tx| s.show_forge(crate::forge::Kind::Issues, tx),
+                    ))
+                    .child(
                         t.tool("settings", "Settings", &SETTINGS)
                             .on_press(|s: &mut State| s.toggle(Panel::Settings)),
                     ),

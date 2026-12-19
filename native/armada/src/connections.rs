@@ -343,6 +343,8 @@ impl State {
         }
         self.alerts.dismiss_all();
         self.alerts.toast = None;
+        // Before the target moves, so the read is released on the machine that holds it.
+        self.release_forge();
         let previous = self.target.environment.clone();
         if !self.target.project.is_empty() {
             self.drafts
@@ -357,7 +359,7 @@ impl State {
         self.terminal.suspend();
         self.files.suspend();
         let height = self.terminal.height;
-        let review = std::mem::take(&mut self.review);
+        let review = self.fresh_review();
         self.connections.parked.insert(
             previous,
             Parked {

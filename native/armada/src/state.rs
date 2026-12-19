@@ -209,6 +209,7 @@ pub enum Tool {
     Relations,
     Checkpoints,
     Files,
+    Forge,
     Review,
 }
 
@@ -231,6 +232,7 @@ pub struct State {
     pub downloads: HashSet<u64>,
     pub transport: Option<Transport>,
     pub checkpoints: crate::checkpoints::Checkpoints,
+    pub forge: crate::forge::Forge,
     pub review: crate::review::Review,
     pub files: crate::files::Files,
     pub tools: Tools,
@@ -311,6 +313,7 @@ impl Default for State {
             downloads: HashSet::new(),
             transport: None,
             checkpoints: Default::default(),
+            forge: Default::default(),
             review: Default::default(),
             files: Default::default(),
             tools: Default::default(),
@@ -401,6 +404,7 @@ impl State {
     fn release_tool(&mut self) {
         match self.tools.active.take() {
             Some(Tool::Files) => self.release_files(),
+            Some(Tool::Forge) => self.release_forge(),
             Some(Tool::Review) => self.release_review(),
             Some(Tool::Checkpoints) => self.release_checkpoints(),
             Some(Tool::Browser) => self.release_browser(),
@@ -702,6 +706,11 @@ impl State {
             if !self.target.project.is_empty() {
                 self.drafts.insert(self.target.clone(), old);
             }
+            if self.target.project != target.project
+                || self.target.environment != target.environment
+            {
+                self.switch_forge_project();
+            }
             self.target = target;
             self.draft = self.drafts.remove(&self.target).unwrap_or_else(|| {
                 let mut draft = Draft::default();
@@ -919,6 +928,7 @@ impl State {
             self.move_failed(id, &message);
             self.devices.failed(id, &message);
             self.files.failed(Some(id), &message);
+            self.forge.failed(Some(id), &message);
             self.review.failed(Some(id), &message);
             self.rewind_failure(Some(id));
             if self.checkpoints.read == Some(id) {
@@ -1054,6 +1064,7 @@ impl State {
             Event::Family { id, failed } => self.family_response(id, failed),
             Event::Matches(reply) => self.search_result(reply),
             Event::Found(reply) => self.found(reply, tx),
+            Event::Forge(reply) => self.forge_reply(*reply, tx),
             Event::Review(reply) => self.review_reply(reply),
             Event::CheckpointDiff(reply) => self.checkpoint_reply(reply),
             Event::Rewind(reply) => self.rewind_reply(*reply, tx),
@@ -1318,6 +1329,7 @@ impl State {
                 self.connections.password = TextEdit::new("").secure();
                 self.rewind_failure(None);
                 self.files.failed(None, &message);
+                self.forge.failed(None, &message);
                 self.review.failed(None, &message);
                 if self.checkpoints.read.take().is_some() {
                     self.checkpoints.error = Some(message.clone());
@@ -1353,6 +1365,138 @@ mod tests {
         )
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
+    }
+
+    #[test]
+    fn switching_from_a_commit_to_the_whole_pull_request_replaces_reused_diff_rows() {
+        use crate::forge::Reference;
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let target = Reference::Pull {
+            project_id: "project".into(),
+            host: "forge.test".into(),
+            repository: "owner/app".into(),
+            number: 39,
+        };
+        rt.update(|s, tx| s.read_forge(target, tx));
+        let request = receive().unwrap();
+        let item = json!({
+            "project":"Armada","scope":"owner/app","displayKey":"#39","title":"Verify release",
+            "state":"open","labels":[],"updatedAt":"2026-05-01","url":"https://forge.test/owner/app/pull/39"
+        });
+        let reply = |id: serde_json::Value, kind: &str, data: serde_json::Value| {
+            serde_json::from_value(
+                json!({"type":"forge","id":id,"result":{"kind":kind,"data":data}}),
+            )
+            .unwrap()
+        };
+        rt.update(|s, tx| {
+            s.receive(
+                reply(
+                    request["id"].clone(),
+                    "pull",
+                    json!({
+                        "item":item,"body":"","headSha":"head-sha","supportsDiff":true
+                    }),
+                ),
+                tx,
+            );
+        });
+        let mut patch = |commit: Option<&str>, path: &str, first: &str| {
+            rt.update(|s, tx| s.forge_patch(commit.map(String::from), tx));
+            rt.frame(0.);
+            let sent = receive().unwrap();
+            assert_eq!(sent["command"]["request"]["input"]["commit"], json!(commit));
+            let patch = format!(
+                "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,2 +1,3 @@\n {first}\n common\n+another\n"
+            );
+            rt.update(|s, tx| {
+                s.receive(
+                    reply(
+                        sent["id"].clone(),
+                        "diff",
+                        json!({"patch":patch,"truncated":false}),
+                    ),
+                    tx,
+                )
+            });
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.);
+            rt.elements()
+                .into_iter()
+                .filter(|el| !el.exiting)
+                .filter_map(|el| el.text)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let first = patch(Some("rev-1"), "a.txt", "old-header");
+        assert!(first.contains("old-header"), "{first}");
+        let second = patch(None, "b.txt", "new-header");
+        assert!(
+            second.contains("new-header") && !second.contains("old-header"),
+            "{second}"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_forge_reply_ends_the_read_and_a_machine_switch_drops_the_reader() {
+        use crate::forge::{Reference, Tab};
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        rt.state.live = true;
+        let reply = |id: &serde_json::Value, kind: &str, data: serde_json::Value| {
+            serde_json::from_value(
+                json!({"type":"forge","id":id,"result":{"kind":kind,"data":data}}),
+            )
+            .unwrap()
+        };
+        let note = |id: &str| json!({"id":id,"body":id,"createdAt":"2026-05-01T00:00:00Z"});
+        rt.update(|s, tx| {
+            let target = Reference::Pull {
+                project_id: "project".into(),
+                host: "forge.test".into(),
+                repository: "owner/app".into(),
+                number: 39,
+            };
+            s.read_forge(target, tx);
+            let item = json!({
+                "project":"Armada","scope":"owner/app","displayKey":"#39","title":"Verify release",
+                "state":"open","labels":[],"updatedAt":"2026-05-01","url":"https://forge.test/owner/app/pull/39"
+            });
+            let detail = json!({"item":item,"body":"","supportsDiff":true});
+            s.receive(reply(&receive().unwrap()["id"], "pull", detail), tx);
+
+            s.forge_tab(Tab::Checks, tx);
+            s.receive(reply(&receive().unwrap()["id"], "checks", json!(null)), tx);
+            assert!(!s.forge.loading());
+            assert!(s.forge.error.is_some());
+
+            s.forge_tab(Tab::Conversation, tx);
+            let thread = json!({
+                "id":"thread","isResolved":false,"isOutdated":false,
+                "comments":[note("first")],"nextCommentsCursor":"next"
+            });
+            let activity =
+                json!({"truncated":false,"comments":[],"commits":[],"threads":[thread]});
+            s.receive(reply(&receive().unwrap()["id"], "activity", activity), tx);
+            s.older_comments(Some(0));
+            let page = json!({"comments":[note("first"), note("second")]});
+            s.receive(reply(&receive().unwrap()["id"], "replies", page), tx);
+            let replies = &s.forge.reader.activity.as_ref().unwrap().threads[0].comments;
+            let order: Vec<_> = replies.iter().map(|c| c.id.as_str()).collect();
+            assert_eq!(order, ["first", "second"]);
+
+            s.forge_tab(Tab::Checks, tx);
+            let held = receive().unwrap();
+            s.enter_environment(Some("build".into()), tx);
+            let released = receive().unwrap();
+            assert_eq!(released["command"]["watchId"], held["id"]);
+            assert_eq!(released["environmentId"], held["environmentId"]);
+            assert!(s.forge.selected.is_none() && !s.forge.loading());
+        });
     }
 
     #[test]

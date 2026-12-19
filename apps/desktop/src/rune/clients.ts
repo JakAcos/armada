@@ -32,6 +32,10 @@ import {
   createEnvironmentSessionAtoms,
 } from "@t3tools/client-runtime/state/session";
 import { createTerminalEnvironmentAtoms } from "@t3tools/client-runtime/state/terminal";
+import {
+  PullRequestDiffLoader,
+  PullRequestRefreshes,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
 import {
   type EnvironmentId,
@@ -70,6 +74,8 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
   );
   const httpBaseUrl = Effect.map(prepared, (connection) => connection.httpBaseUrl);
   const cache = yield* Persistence.EnvironmentCacheStore;
+  const refreshes = yield* PullRequestRefreshes.PullRequestRefreshes;
+  const diffLoader = yield* PullRequestDiffLoader.PullRequestDiffLoader;
   const statuses = yield* VcsStatuses.VcsStatuses;
   const servers = yield* EnvironmentServers.EnvironmentServers;
   const authorization = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
@@ -83,6 +89,8 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
       Layer.succeed(Persistence.EnvironmentCacheStore, cache),
       Layer.succeed(VcsStatuses.VcsStatuses, statuses),
+      Layer.succeed(PullRequestDiffLoader.PullRequestDiffLoader, diffLoader),
+      Layer.succeed(PullRequestRefreshes.PullRequestRefreshes, refreshes),
       Layer.succeed(EnvironmentServers.EnvironmentServers, servers),
       Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, authorization),
       Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, signer),

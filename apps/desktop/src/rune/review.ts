@@ -1,3 +1,4 @@
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { runEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -46,6 +47,7 @@ export const Command = Schema.Struct({ action: Schema.Literal("review"), request
 
 export function statusSummary(status: VcsStatusResult, canWrite: boolean) {
   const { workingTree, isDefaultRef } = status;
+  const link = status.pr && sourceControlClients.parseChangeRequestUrl(status.pr.url)?.link;
   return {
     isRepo: status.isRepo,
     canWrite,
@@ -56,7 +58,14 @@ export function statusSummary(status: VcsStatusResult, canWrite: boolean) {
     hasUpstream: status.hasUpstream,
     ahead: status.aheadCount,
     behind: status.behindCount,
-    pr: status.pr,
+    pr:
+      status.pr && link && link.number === status.pr.number
+        ? {
+            ...status.pr,
+            host: (link.authority ?? link.host).toLowerCase(),
+            repository: link.repository,
+          }
+        : status.pr,
     changes: status.hasWorkingTreeChanges,
     filesDigest: workingTree.filesDigest,
     root: workingTree.rootPath,
