@@ -10,6 +10,7 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   AuthRelayConfigureScope,
+  type AdvertisedEndpoint,
   type AuthAccessSnapshot,
   type AuthClientMetadata,
   type AuthGrantScope,
@@ -141,7 +142,7 @@ function summarize(data: AuthAccessSnapshot, state: AuthSessionState, denial: st
 }
 
 export function pairingTargets(
-  direct: readonly ServerDirectEndpoint[],
+  direct: readonly Pick<ServerDirectEndpoint, "httpBaseUrl">[],
   origin: string | undefined,
   credential: string,
 ) {
@@ -173,6 +174,7 @@ export function pairingTargets(
 }
 export function make(
   { runtime, registry, environmentId, server, auth }: Clients,
+  advertised: Effect.Effect<readonly AdvertisedEndpoint[]>,
   origin: Effect.Effect<string | undefined>,
 ) {
   const sessions = createEnvironmentSessionAtoms(runtime);
@@ -220,6 +222,9 @@ export function make(
         if (!canPair(state, request.scopes))
           return yield* denied("Choose only permissions granted to this session.");
         const base = yield* origin;
+        const targets = (yield* advertised).filter(
+          (endpoint) => endpoint.status !== "unavailable" && endpoint.reachability !== "loopback",
+        );
         const { id, credential, expiresAt } = yield* auth.createPairingCredential.run(registry, {
           environmentId,
           input: { ...(request.label ? { label: request.label } : {}), scopes: request.scopes },
@@ -230,7 +235,11 @@ export function make(
             credential,
             expiresAt: DateTime.toEpochMillis(expiresAt),
             expires: formatTime(expiresAt),
-            targets: pairingTargets(info?.directEndpoints ?? [], base, credential),
+            targets: pairingTargets(
+              [...targets, ...(info?.directEndpoints ?? [])],
+              base,
+              credential,
+            ),
           },
         };
       }

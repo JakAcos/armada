@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import * as Network from "./network.ts";
+import { backendChildEnvPatch } from "../backend/backendEnvironment.ts";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -33,10 +34,15 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
   }
   const t3Home =
     profile || (bundled ? path.join(home, ".armada") : path.join(root, ".t3", "armada"));
-  const host = "127.0.0.1";
+  const exposure = yield* Network.prepare(home, root, t3Home, bundled);
+  const {
+    bindHost: host,
+    port,
+    httpBaseUrl,
+    tailscaleServeEnabled,
+    tailscaleServePort,
+  } = yield* exposure.backendConfig;
   const client = path.join(root, bundled ? "server/client/index.html" : "apps/web/dist/index.html");
-  const port = yield* (yield* NetService.NetService).reserveLoopbackPort(host);
-  const httpBaseUrl = new URL("http://" + host + ":" + port);
   const secret = yield* (yield* SecureRandom.SecureRandom).uuidV4().pipe(Effect.orDie);
   const credential = yield* currentDesktopBootstrapToken(secret, yield* Clock.currentTimeMillis);
   const ready = yield* Deferred.make<void, BackendReadinessTimeoutError>();
@@ -61,6 +67,7 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
       ...(bundled ? [] : ["--auto-bootstrap-project-from-cwd"]),
     ],
     env: {
+      ...backendChildEnvPatch(),
       T3CODE_HOME: t3Home,
       ...(bundled ? { T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "false" } : {}),
     },
@@ -73,8 +80,8 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
       t3Home,
       desktopBootstrapSecret: secret,
       desktopBootstrapToken: credential,
-      tailscaleServeEnabled: false,
-      tailscaleServePort: 443,
+      tailscaleServeEnabled,
+      tailscaleServePort,
       desktopTelemetryFd: 4,
       desktopTelemetryControlFd: 5,
     },
@@ -94,6 +101,7 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
     !env.VITE_DEV_SERVER_URL && (yield* (yield* FileSystem.FileSystem).exists(client));
   return {
     run,
+    exposure,
     t3Home,
     bundled,
     ready: Deferred.await(ready),

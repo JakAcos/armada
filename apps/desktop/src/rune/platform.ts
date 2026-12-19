@@ -25,6 +25,7 @@ import type * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 
+import { DesktopServerExposure } from "../backend/DesktopServerExposure.ts";
 import * as Ssh from "./ssh.ts";
 import type * as Storage from "./storage.ts";
 
@@ -37,6 +38,7 @@ export const connect = Effect.fn("Armada.connect")(function* (
   backend: {
     readonly httpBaseUrl: string;
     readonly credential: string;
+    readonly exposure: DesktopServerExposure["Service"];
     readonly t3Home: string;
     readonly bundled: boolean;
   },
@@ -82,6 +84,7 @@ export const connect = Effect.fn("Armada.connect")(function* (
         }),
       ),
     }),
+    Layer.succeed(DesktopServerExposure, backend.exposure),
     Ssh.layer(backend, output, metadata),
     Connectivity.layer({ status: Effect.succeed("unknown"), changes: Stream.empty }),
   );

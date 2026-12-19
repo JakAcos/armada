@@ -9,6 +9,7 @@ mod connections;
 mod devices;
 mod files;
 mod media;
+mod network;
 mod profile;
 mod protocol;
 mod queue;
@@ -36,6 +37,9 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return false;
+    }
+    if s.network.saving.is_some() {
+        return true;
     }
     if key.mods.alt && key.is_command('l') {
         s.show_devices();

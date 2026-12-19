@@ -251,17 +251,7 @@ impl State {
             return;
         }
         let switching = request["type"] == "switch";
-        if switching
-            && (self.sending()
-                || self.pending_rewind.is_some()
-                || self.queue_busy.is_some()
-                || self.queue_edits.values().any(crate::queue::Edit::saving)
-                || self.review.busy()
-                || !self.downloads.is_empty()
-                || self.files.tabs.iter().any(Editor::saving)
-                || self.draft.attachments.iter().any(|a| a.path.is_none())
-                || self.suggestion.expanding())
-        {
+        if switching && self.action_in_progress() {
             self.connections.error =
                 Some("Wait for the current action to finish before switching.".into());
             return;

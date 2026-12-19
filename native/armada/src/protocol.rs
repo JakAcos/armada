@@ -201,6 +201,7 @@ pub enum Event {
         primary: bool,
     },
     Devices(Box<crate::devices::Reply>),
+    Network(crate::network::Reply),
     Notification(crate::alerts::Alert),
     Attachment {
         id: u64,

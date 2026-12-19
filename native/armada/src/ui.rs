@@ -7,6 +7,7 @@ mod diff;
 mod files;
 mod media;
 mod messages;
+mod network;
 mod panels;
 mod queue;
 mod requests;

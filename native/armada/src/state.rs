@@ -21,6 +21,7 @@ pub enum Panel {
     Connections,
     SshLogin,
     Devices,
+    Network,
     Project,
     Rename,
     RenameProject,
@@ -177,6 +178,7 @@ pub struct State {
     pub connection: String,
     pub connections: crate::connections::Connections,
     pub devices: crate::devices::Devices,
+    pub network: crate::network::Network,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -227,6 +229,7 @@ impl Default for State {
             connection: "starting".into(),
             connections: Default::default(),
             devices: Default::default(),
+            network: Default::default(),
             live: false,
             error: None,
             workspace: Workspace::default(),
@@ -342,10 +345,26 @@ impl State {
             || self.pending.is_some()
             || self.editing().is_some_and(crate::queue::Edit::saving)
     }
+    pub fn action_in_progress(&self) -> bool {
+        self.sending()
+            || self.pending_rewind.is_some()
+            || self.queue_busy.is_some()
+            || self.queue_edits.values().any(crate::queue::Edit::saving)
+            || self.review.busy()
+            || self.network.saving.is_some()
+            || self.opening_client.is_some()
+            || !self.downloads.is_empty()
+            || self.files.tabs.iter().any(crate::files::Editor::saving)
+            || self.draft.attachments.iter().any(|a| a.path.is_none())
+            || self.suggestion.expanding()
+    }
     pub fn toggle(&mut self, panel: Panel) {
         if self.preview.is_some()
             || self.rewind.is_some()
-            || matches!(self.panel, Panel::Connections | Panel::Devices)
+            || matches!(
+                self.panel,
+                Panel::Connections | Panel::Devices | Panel::Network
+            )
         {
             self.close_panel();
         }
@@ -379,6 +398,9 @@ impl State {
     }
     pub fn close_panel(&mut self) {
         self.cancel_rewind();
+        if self.panel == Panel::Network {
+            self.close_network();
+        }
         if self.panel == Panel::Devices {
             self.hide_devices();
         }
@@ -585,6 +607,8 @@ impl State {
         self.queue_result(id, error.is_none(), tx);
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
+            self.network.failed(id, &message);
+            self.devices.failed(id, &message);
             self.files.failed(Some(id), &message);
             self.review.failed(Some(id), &message);
             self.rewind_failure(Some(id));
@@ -670,6 +694,7 @@ impl State {
                 }
             }
             Event::Devices(reply) => self.device_reply(*reply, tx),
+            Event::Network(reply) => self.network_reply(reply, tx),
             Event::Notification(alert) => self.notify(alert, tx),
             Event::Attachment { id, result } => self.attachment_reply(id, result),
             Event::OpenClient { url, link_id } => {
@@ -795,6 +820,11 @@ impl State {
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
                 self.queue_failed();
+                self.network = Default::default();
+                self.devices = Default::default();
+                if matches!(self.panel, Panel::Devices | Panel::Network) {
+                    self.panel = Panel::Closed;
+                }
                 self.connections.stop_request();
                 self.connections.login = None;
                 self.connections.password = TextEdit::new("").secure();
