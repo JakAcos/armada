@@ -1,0 +1,262 @@
+import * as Operations from "@t3tools/client-runtime/operations";
+import { runEnvironmentCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  type EnvironmentId,
+  MessageId,
+  ModelSelection,
+  ProjectId,
+  ProviderApprovalDecision,
+  ProviderInteractionMode,
+  ProviderUserInputAnswers,
+  RunId,
+  RuntimeMode,
+  RuntimeRequestId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+const ThreadCommand = Schema.Struct({
+  action: Schema.Literals([
+    "archive",
+    "unarchive",
+    "pin",
+    "unpin",
+    "settle",
+    "unsettle",
+    "visit",
+    "unread",
+    "stop",
+    "unsnooze",
+    "resume",
+    "sideChat",
+  ]),
+  threadId: ThreadId,
+});
+const Send = Schema.Struct({
+  action: Schema.Literal("send"),
+  threadId: Schema.NullOr(ThreadId),
+  projectId: ProjectId,
+  text: TrimmedNonEmptyString,
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  dispatch: Schema.Literals(["auto", "queue", "steer", "restart"]),
+  worktree: Schema.optionalKey(
+    Schema.Struct({
+      projectCwd: TrimmedNonEmptyString,
+      baseBranch: Schema.optionalKey(TrimmedNonEmptyString),
+      branch: Schema.optionalKey(TrimmedNonEmptyString),
+      startFromOrigin: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+});
+const Command = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("select"), threadId: Schema.NullOr(ThreadId) }),
+  Schema.Struct({ action: Schema.Literal("addProject"), path: TrimmedNonEmptyString }),
+  Schema.Struct({
+    action: Schema.Literal("project"),
+    projectId: ProjectId,
+    title: Schema.optionalKey(TrimmedNonEmptyString),
+    pinned: Schema.optionalKey(Schema.Boolean),
+    archived: Schema.optionalKey(Schema.Boolean),
+  }),
+  ThreadCommand,
+  Schema.Struct({ action: Schema.Literal("history"), threadId: ThreadId }),
+  Schema.Struct({
+    action: Schema.Literal("rename"),
+    threadId: ThreadId,
+    title: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({ action: Schema.Literal("snooze"), threadId: ThreadId, until: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("fork"), threadId: ThreadId, runId: RunId }),
+  Schema.Struct({ action: Schema.Literal("cancelQueued"), threadId: ThreadId, runId: RunId }),
+  Schema.Struct({
+    action: Schema.Literal("approve"),
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+    feedback: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("answer"),
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    answers: ProviderUserInputAnswers,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("dismiss"),
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("setMode"),
+    threadId: ThreadId,
+    runtimeMode: RuntimeMode,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("setInteraction"),
+    threadId: ThreadId,
+    interactionMode: ProviderInteractionMode,
+  }),
+  Send,
+]);
+
+export const decodeId = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Int })),
+);
+
+export const decode = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Int,
+      command: Command,
+    }),
+  ),
+);
+
+const execute = Effect.fn("Armada.command")(function* (
+  command: Exclude<typeof Command.Type, { action: "select" | "history" }>,
+) {
+  const random = yield* SecureRandom.SecureRandom;
+  switch (command.action) {
+    case "addProject": {
+      const path = yield* Path.Path;
+      const workspaceRoot = path.resolve(command.path);
+      const projectId = ProjectId.make(yield* random.uuidV4());
+      yield* Operations.createProject({
+        projectId,
+        title: path.basename(workspaceRoot) || workspaceRoot,
+        workspaceRoot,
+      });
+      return { projectId };
+    }
+    case "project":
+      yield* Operations.updateProject(command);
+      break;
+    case "rename":
+      yield* Operations.updateThreadMetadata({ threadId: command.threadId, title: command.title });
+      break;
+    case "visit":
+      yield* Operations.visitThread({
+        threadId: command.threadId,
+        visitedAt: DateTime.formatIso(yield* DateTime.now),
+        opened: true,
+      });
+      break;
+    case "unread":
+      yield* Operations.markThreadUnread(command);
+      break;
+    case "pin":
+      yield* Operations.pinThread(command);
+      break;
+    case "unpin":
+      yield* Operations.unpinThread(command);
+      break;
+    case "settle":
+      yield* Operations.settleThread(command);
+      break;
+    case "unsettle":
+      yield* Operations.unsettleThread({ ...command, reason: "user" });
+      break;
+    case "snooze":
+      yield* Operations.snoozeThread({ threadId: command.threadId, snoozedUntil: command.until });
+      break;
+    case "unsnooze":
+      yield* Operations.unsnoozeThread({ ...command, reason: "user" });
+      break;
+    case "archive":
+      yield* Operations.archiveThread(command);
+      break;
+    case "unarchive":
+      yield* Operations.unarchiveThread(command);
+      break;
+    case "setMode":
+      yield* Operations.setThreadRuntimeMode(command);
+      break;
+    case "setInteraction":
+      yield* Operations.setThreadInteractionMode(command);
+      break;
+    case "stop":
+      yield* Operations.interruptThreadTurn(command);
+      break;
+    case "resume":
+      yield* Operations.resumeThreadQueue(command);
+      break;
+    case "cancelQueued":
+      yield* Operations.cancelQueuedRun(command);
+      break;
+    case "approve":
+      yield* Operations.respondToThreadApproval(command);
+      break;
+    case "answer":
+      yield* Operations.respondToThreadUserInput(command);
+      break;
+    case "dismiss":
+      yield* Operations.dismissThreadUserInput(command);
+      break;
+    case "fork":
+    case "sideChat": {
+      const threadId = ThreadId.make(yield* random.uuidV4());
+      const source = { sourceThreadId: command.threadId, targetThreadId: threadId };
+      if (command.action === "fork")
+        yield* Operations.forkThreadFromRun({ ...source, runId: command.runId });
+      else yield* Operations.forkSideChat(source);
+      return { threadId };
+    }
+    case "send": {
+      const { modelSelection, interactionMode, runtimeMode, projectId, text } = command;
+      const threadId = command.threadId ?? ThreadId.make(yield* random.uuidV4());
+      const messageId = MessageId.make(yield* random.uuidV4());
+      const title = Operations.deriveThreadTitleSeed({ text, attachments: [] });
+      const launch =
+        command.threadId === null
+          ? {
+              bootstrap: {
+                createThread: {
+                  projectId,
+                  title,
+                  modelSelection,
+                  interactionMode,
+                  runtimeMode,
+                  branch: null,
+                  worktreePath: null,
+                  createdAt: DateTime.formatIso(yield* DateTime.now),
+                },
+                ...(command.worktree === undefined ? {} : { prepareWorktree: command.worktree }),
+              },
+            }
+          : {};
+      yield* Operations.startThreadTurn({
+        threadId,
+        modelSelection,
+        interactionMode,
+        runtimeMode,
+        message: { messageId, role: "user", text, attachments: [] },
+        dispatchMode: command.dispatch,
+        ...launch,
+      });
+      return { threadId };
+    }
+  }
+  return {};
+});
+
+export const run = Effect.fn("Armada.run")(function* (
+  environmentId: EnvironmentId,
+  command: Parameters<typeof execute>[0],
+) {
+  const random = yield* SecureRandom.SecureRandom;
+  const path = yield* Path.Path;
+  return yield* runEnvironmentCommand(
+    environmentId,
+    execute(command).pipe(
+      Effect.provideService(SecureRandom.SecureRandom, random),
+      Effect.provideService(Path.Path, path),
+    ),
+  );
+});

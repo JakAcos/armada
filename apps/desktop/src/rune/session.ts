@@ -1,0 +1,175 @@
+import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  EnvironmentThreads,
+  shouldShowLoadEarlierControl,
+} from "@t3tools/client-runtime/state/threads";
+import type {
+  ThreadId,
+  EnvironmentId,
+  OrchestrationV2ShellSnapshot,
+  ServerConfig,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Commands from "./commands.ts";
+import { timeline } from "./timeline.ts";
+
+function shell(snapshot: OrchestrationV2ShellSnapshot) {
+  return {
+    projects: snapshot.projects.map(
+      ({ id, title, workspaceRoot, defaultModelSelection, pinnedAt, archivedAt }) => ({
+        id,
+        title,
+        workspaceRoot,
+        defaultModelSelection,
+        pinned: pinnedAt != null,
+        archived: archivedAt != null,
+      }),
+    ),
+    threads: snapshot.threads.map((thread) => ({
+      id: thread.id,
+      title: thread.title,
+      projectId: thread.projectId,
+      modelSelection: thread.modelSelection,
+      runtimeMode: thread.runtimeMode,
+      interactionMode: thread.interactionMode,
+      status: thread.status,
+      branch: thread.branch,
+      worktreePath: thread.worktreePath,
+      activeRunId: thread.activeRunId,
+      updatedAt: DateTime.toEpochMillis(thread.updatedAt),
+      archived: thread.archivedAt !== null,
+      pinned: thread.pinnedAt != null,
+      settled: thread.settledAt !== null,
+      snoozedUntil: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
+      attention: thread.pendingRuntimeRequest !== null,
+      error: thread.lastError,
+    })),
+  };
+}
+
+function providers(config: ServerConfig) {
+  return config.providers.map((provider) => ({
+    id: provider.instanceId,
+    name: provider.displayName ?? provider.driver,
+    driver: provider.driver,
+    enabled: provider.enabled,
+    installed: provider.installed,
+    status: provider.status,
+    message: provider.message,
+    models: provider.models.map(({ slug, name, isDefault }) => ({ slug, name, isDefault })),
+    runtimeModes: provider.supportedRuntimeModes,
+  }));
+}
+
+export const session = Effect.fn("Armada.session")(function* (
+  environmentId: EnvironmentId,
+  input: Queue.Dequeue<string>,
+  output: Queue.Enqueue<object>,
+) {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
+  const threads = yield* EnvironmentThreads.EnvironmentThreads;
+  const shells = yield* EnvironmentShells.EnvironmentShells;
+  const servers = yield* EnvironmentServers.EnvironmentServers;
+  const send = (event: object) => Queue.offer(output, event);
+  const details = SubscriptionRef.changes(selected).pipe(
+    Stream.switchMap((threadId) => {
+      if (threadId === null) return Stream.empty;
+      const project = timeline();
+      return threads.changes({ environmentId, threadId }).pipe(
+        Stream.map((state) => ({
+          type: "thread",
+          threadId,
+          status: state.status,
+          error: Option.match(state.error, {
+            onSome: (error) => error.message,
+            onNone: () => state.history.error,
+          }),
+          hasMore: shouldShowLoadEarlierControl(state.history),
+          loading: state.history.loading,
+          patch: Option.match(state.data, { onSome: project, onNone: () => null }),
+        })),
+      );
+    }),
+    Stream.runForEach(send),
+  );
+  const handle = Effect.fn("Armada.handle")(function* (line: string) {
+    const decoded = Commands.decode(line);
+    if (Option.isNone(decoded)) {
+      const id = Commands.decodeId(line);
+      const error = "The desktop request was invalid.";
+      yield* send(
+        Option.isSome(id)
+          ? { type: "result", id: id.value.id, error }
+          : { type: "error", message: error },
+      );
+      return;
+    }
+    const { id, command } = decoded.value;
+    if (command.action === "select") {
+      yield* SubscriptionRef.set(selected, command.threadId);
+      return;
+    }
+    const action =
+      command.action === "history"
+        ? threads.loadEarlier({ environmentId, threadId: command.threadId }).pipe(Effect.as({}))
+        : Commands.run(environmentId, command);
+    yield* Effect.matchEffect(action, {
+      onFailure: (error) =>
+        send({
+          type: "result",
+          id,
+          error: thrownErrorMessage(error) ?? "The server could not complete this action.",
+        }),
+      onSuccess: (result) => send({ type: "result", id, ...result }),
+    });
+  });
+  const projectEvents = shells.changes(environmentId).pipe(
+    Stream.runForEach((state) =>
+      send({
+        type: "shell",
+        environmentId,
+        status: state.status,
+        error: Option.match(state.error, { onSome: (error) => error.message, onNone: () => null }),
+        data: Option.match(state.snapshot, { onSome: shell, onNone: () => null }),
+      }),
+    ),
+  );
+  const serverEvents = servers.config(environmentId).pipe(
+    Stream.runForEach((config) =>
+      config === null
+        ? Effect.void
+        : send({
+            type: "providers",
+            providers: providers(config),
+            defaultModelSelection: config.settings.defaultModelSelection,
+            defaultRuntimeMode: config.settings.defaultRuntimeMode,
+          }),
+    ),
+  );
+  yield* Effect.all(
+    [
+      registry
+        .stateChanges(environmentId)
+        .pipe(
+          Stream.runForEach((state) =>
+            send({ type: "connection", status: state.phase, error: state.lastFailure?.detail }),
+          ),
+        ),
+      details,
+      projectEvents,
+      serverEvents,
+      Stream.fromQueue(input).pipe(Stream.runForEach(handle)),
+    ],
+    { concurrency: "unbounded" },
+  );
+});
