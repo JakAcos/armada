@@ -168,6 +168,16 @@ describe("renderCliShim", () => {
       "setup",
       "",
     ]);
+
+    const node = NodePath.join(root, "runtime", "node");
+    writeExecutable(node, '#!/bin/sh\nprintf %s "$T3CODE_TELEMETRY_ENABLED"\n');
+    const launcher = writeShim(root, {
+      kind: "direct",
+      executable: node,
+      entry: "/server/bin.mjs",
+      runtime: "node",
+    });
+    expect(run(launcher, ["serve"], { T3CODE_TELEMETRY_ENABLED: "true" }).stdout).toBe("false");
   });
 
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {

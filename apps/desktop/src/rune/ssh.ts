@@ -140,7 +140,7 @@ export const layer = (
         Layer.provide(
           SshEnvironmentManager.layer({
             resolveLauncherId: launcherId,
-            resolveCliRunner: Effect.succeed(runner),
+            resolveCliRunner: Effect.succeed({ ...runner, disableTelemetry: true }),
           }),
         ),
         Layer.provideMerge(Layer.effect(Prompts.Prompts, Prompts.make(output))),

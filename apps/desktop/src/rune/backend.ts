@@ -75,6 +75,7 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
     env: {
       ...backendChildEnvPatch(),
       T3CODE_HOME: t3Home,
+      T3CODE_TELEMETRY_ENABLED: "false",
       T3CODE_CLI_PATH: Option.getOrUndefined(launcher),
       ...(bundled ? { T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "false" } : {}),
     },

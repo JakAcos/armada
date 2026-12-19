@@ -1350,6 +1350,7 @@ const canBind = (port) =>
           origin: "http://127.0.0.1:" + port,
           startedAt: new Date().toISOString(),
           serverVersion: version,
+          telemetry: process.env.T3CODE_TELEMETRY_ENABLED,
         }),
       );
     });
@@ -1473,15 +1474,18 @@ const canBind = (port) =>
           }),
         ),
       );
-      const tryConnect = (archiveVersion: string) =>
+      const tryConnect = (archiveVersion: string, disableTelemetry = false) =>
         Effect.gen(function* () {
           const launch = `${root}/launch-${archiveVersion}.sh`;
-          yield* fs.writeFileString(launch, SshTunnel.buildRemoteLaunchScript({ archiveVersion }));
+          yield* fs.writeFileString(
+            launch,
+            SshTunnel.buildRemoteLaunchScript({ archiveVersion, disableTelemetry }),
+          );
           return yield* runScript(home, [launch, "test-state"]);
         });
-      const connect = (archiveVersion: string) =>
+      const connect = (archiveVersion: string, disableTelemetry = false) =>
         Effect.gen(function* () {
-          const result = yield* tryConnect(archiveVersion);
+          const result = yield* tryConnect(archiveVersion, disableTelemetry);
           assert.equal(result.exitCode, 0, result.stderr);
           const pid = yield* readManagedPid;
           launchedPids.add(pid);
@@ -1489,15 +1493,29 @@ const canBind = (port) =>
         });
       const timeoutDuringMigration = (waits: number) =>
         fs.writeFileString(`${home}/migration-timeouts`, String(waits));
-      return { tryConnect, connect, readManagedPid, readServerVersion, timeoutDuringMigration };
+      const readTelemetry = fs
+        .readFileString(`${home}/.t3/userdata/server-runtime.json`)
+        .pipe(Effect.map((raw) => (JSON.parse(raw) as { telemetry?: string }).telemetry));
+      return {
+        tryConnect,
+        connect,
+        readManagedPid,
+        readServerVersion,
+        readTelemetry,
+        timeoutDuringMigration,
+      };
     });
 
   it.live.skipIf(windowsHost)(
     "a reconnect from an older client keeps a newer managed server running",
     () =>
       Effect.gen(function* () {
-        const { connect, readServerVersion } = yield* prepareLaunch(["0.1.5", "0.1.6"]);
-        const newerPid = yield* connect("0.1.6");
+        const { connect, readServerVersion, readTelemetry } = yield* prepareLaunch([
+          "0.1.5",
+          "0.1.6",
+        ]);
+        const newerPid = yield* connect("0.1.6", true);
+        assert.equal(yield* readTelemetry, "false");
         assert.equal(yield* readServerVersion, "0.1.6");
 
         const pidAfterOlderClient = yield* connect("0.1.5");
