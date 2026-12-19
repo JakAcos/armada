@@ -6,6 +6,7 @@ mod connections;
 mod devices;
 mod diff;
 mod files;
+mod find;
 mod media;
 mod messages;
 mod network;
@@ -266,7 +267,7 @@ fn header(s: &State, t: Theme) -> El {
                     .on_press(State::toggle_files),
             );
     }
-    if s.project().is_some() && !s.archived {
+    if s.project().is_some() && !s.thread().is_some_and(|t| t.archived) {
         bar = bar.child(
             t.tool("terminal-toggle", "Toggle terminal", &terminal::ICON)
                 .fill(if s.terminal.pane().is_some() {
@@ -419,6 +420,9 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
         .child(t.separator());
     let maximized = s.terminal.pane().is_some() && s.terminal.maximized;
     if !maximized {
+        if s.library.find.open {
+            body = body.child(find::view(s, t));
+        }
         body = body.child(messages::view(s, t, pad));
     }
     if let Some(error) = s.error.as_ref().or(s.connections.failure.as_ref()) {

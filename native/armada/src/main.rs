@@ -9,6 +9,7 @@ mod completion;
 mod connections;
 mod devices;
 mod files;
+mod library;
 mod media;
 mod network;
 mod profile;
@@ -121,12 +122,18 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_sidebar(tx);
     } else if key.is_command(',') {
         s.toggle(Panel::Settings);
+    } else if key.is_command('f') && key.mods.alt {
+        s.open_search(tx);
     } else if key.is_command('f') {
-        if s.tools.active.is_some() && (s.tools.compact || s.tools.maximized) {
-            s.hide_tools(tx);
-        }
-        s.sidebar = true;
-        tx.focus("search", false);
+        s.show_find(tx);
+    } else if key.is_command('g') && s.library.find.open {
+        s.next_hit(key.mods.shift);
+    } else if key.key == Key::Escape && s.panel == Panel::Closed && s.library.find.open {
+        s.clear_find();
+        tx.focus("composer", false);
+    } else if key.key == Key::Escape && s.search.focused {
+        s.search.clear();
+        tx.focus("composer", false);
     } else if key.is_command('q') {
         tx.request_quit();
     } else if key.key == Key::Escape {
@@ -160,7 +167,10 @@ fn spec() -> AppSpec<State> {
     spec.poll = Some(|s, now, tx| {
         s.sync_paths();
         s.save_if_changed(now, tx);
-        s.devices.expire(now) | s.alerts.expire(now) | s.browser.tick(now, tx)
+        s.update_library(now, tx)
+            | s.devices.expire(now)
+            | s.alerts.expire(now)
+            | s.browser.tick(now, tx)
     });
     spec
 }

@@ -73,7 +73,7 @@ pub(super) fn patch(s: &State, t: Theme) -> El {
         } else {
             "review-patch"
         });
-    if !s.archived {
+    if !s.thread().is_some_and(|thread| thread.archived) {
         view = view.on_comment(|s: &mut State, lines, tx| {
             let path = if s.tools.active == Some(Tool::Checkpoints) {
                 let Some(item) = s.checkpoints.diff.files().get(lines.file) else {

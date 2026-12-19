@@ -86,6 +86,7 @@ pub struct Details {
     pub queue: Vec<crate::queue::QueuedRun>,
     pub rewindable: HashSet<String>,
     pending_fork_runs: Vec<String>,
+    pub gaps: HashMap<String, Vec<String>>,
     pub loading: bool,
     pub has_more: bool,
     pub expanded: HashSet<String>,
@@ -146,6 +147,7 @@ impl Details {
             self.rewindable.clear();
         }
         self.pending_fork_runs = patch.pending_fork_runs;
+        self.gaps = patch.gaps;
         true
     }
 }
@@ -199,6 +201,7 @@ pub struct State {
     pub queue_busy: Option<u64>,
     pub rewind: Option<crate::rewind::Request>,
     pub pending_rewind: Option<crate::rewind::Pending>,
+    pub library: crate::library::Library,
     pub search: TextEdit,
     pub field: TextEdit,
     pub feedback: TextEdit,
@@ -252,6 +255,7 @@ impl Default for State {
             queue_busy: None,
             rewind: None,
             pending_rewind: None,
+            library: Default::default(),
             search: TextEdit::new(""),
             field: TextEdit::new(""),
             feedback: TextEdit::new(""),
@@ -312,14 +316,11 @@ impl State {
     }
 
     pub fn project(&self) -> Option<&Project> {
-        self.workspace
-            .projects
-            .iter()
-            .find(|p| p.id == self.target.project)
+        self.projects().find(|p| p.id == self.target.project)
     }
     pub fn thread(&self) -> Option<&Thread> {
         let id = self.target.thread.as_ref()?;
-        self.workspace.threads.iter().find(|t| t.id == *id)
+        self.lookup_thread(id)
     }
     pub fn model(&self) -> Option<Model> {
         self.draft
@@ -500,6 +501,7 @@ impl State {
             self.switch_review();
             self.switch_checkpoints();
             self.switch_browser();
+            self.switch_family();
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -508,7 +510,7 @@ impl State {
             self.answer.clear();
             self.dispatch = "auto".into();
             self.command(json!({"action":"select","threadId":self.target.thread}));
-            if self.target.thread.is_some() && !self.archived {
+            if self.target.thread.is_some() && !self.thread().is_some_and(|t| t.archived) {
                 self.thread_action("visit");
             }
         }
@@ -517,7 +519,7 @@ impl State {
     }
     pub fn select_thread(&mut self, id: String, tx: &mut Tx) {
         self.alerts.dismiss(&id);
-        let Some(thread) = self.workspace.threads.iter().find(|t| t.id == id) else {
+        let Some(thread) = self.lookup_thread(&id) else {
             return;
         };
         let target = Target {
@@ -525,7 +527,10 @@ impl State {
             project: thread.project_id.clone(),
             thread: Some(id),
         };
-        self.archived = thread.archived;
+        self.archived = thread.archived
+            || self
+                .projects()
+                .any(|p| p.id == target.project && p.archived);
         self.switch(target, tx);
     }
     pub fn new_thread(&mut self, project: String, tx: &mut Tx) {
@@ -755,6 +760,10 @@ impl State {
                 }
             }
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
+            Event::Archives(reply) => self.archive_response(reply),
+            Event::Family { id, failed } => self.family_response(id, failed),
+            Event::Matches(reply) => self.search_result(reply),
+            Event::Found(reply) => self.found(reply, tx),
             Event::Review(reply) => self.review_reply(reply),
             Event::CheckpointDiff(reply) => self.checkpoint_reply(reply),
             Event::Rewind(reply) => self.rewind_reply(*reply, tx),
@@ -779,8 +788,24 @@ impl State {
                     self.error = error;
                 }
                 if let Some(data) = data {
+                    let was_archived = self.thread().map(|t| t.archived);
                     self.workspace = data;
                     if self.live {
+                        match (was_archived, self.thread().map(|t| t.archived)) {
+                            (Some(true), Some(false)) => {
+                                self.archived = false;
+                                self.switch_family();
+                            }
+                            (Some(false), Some(true)) => self.archived = true,
+                            (Some(false), None)
+                                if self.workspace.removed.as_ref()
+                                    == self.target.thread.as_ref() =>
+                            {
+                                self.archived = true;
+                                self.load_archive();
+                            }
+                            _ => (),
+                        }
                         self.restore_target(tx);
                     }
                     if self.target.project.is_empty()
@@ -831,6 +856,15 @@ impl State {
                 self.details.loading = loading || (patch.is_none() && status != "live");
                 if let Some(mut patch) = patch {
                     let first = patch.reset;
+                    if !first
+                        && patch.insert.len() > patch.remove
+                        && let Some(next) = self
+                            .details
+                            .items
+                            .get(patch.start.saturating_add(patch.remove))
+                    {
+                        tx.keep_on_screen(format!("item-{}", next.id));
+                    }
                     if let Some(turns) = patch.turns.take() {
                         self.update_checkpoints(turns);
                     }
@@ -842,6 +876,7 @@ impl State {
                         tx.scroll_to_bottom("conversation");
                     }
                 }
+                self.reveal_hit(tx);
             }
             Event::Result {
                 id,
@@ -1045,6 +1080,74 @@ mod tests {
         assert!(rt.state.panel == Panel::Closed);
         assert!(rt.state.connections.secret.text.is_empty());
         assert!(rt.state.draft.input.text.is_empty());
+    }
+
+    #[test]
+    fn loading_a_gap_keeps_the_next_prompt_in_place() {
+        let mut rt = runtime();
+        let page = |reset: bool, start: usize, first: usize, count: usize| {
+            let insert=(first..first+count).map(|n|json!({
+                "id":n.to_string(),"kind":"user_message","status":"completed","text":format!("Prompt {n}")
+            })).collect::<Vec<_>>();
+            serde_json::from_value(json!({"type":"thread","threadId":"reading","status":"live",
+                "loading":false,"hasMore":false,"patch":{"start":start,"remove":0,"reset":reset,
+                "insert":insert,"approvals":[],"userInputs":[]}}))
+            .unwrap()
+        };
+        rt.update(|s, tx| {
+            s.target.thread = Some("reading".into());
+            s.receive(page(true, 0, 20, 30), tx);
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.update(|_, tx| tx.scroll_center("item-35"));
+        rt.frame(0.);
+        rt.settle_all();
+        let (_, y) = rt.find("item-35").unwrap();
+        assert!((100.0..580.0).contains(&y));
+        rt.update(|s, tx| s.receive(page(false, 15, 0, 10), tx));
+        rt.frame(0.);
+        rt.settle_all();
+        let (_, after) = rt.find("item-35").unwrap();
+        assert!((after - y).abs() < 1., "Prompt moved from {y} to {after}");
+    }
+
+    #[test]
+    fn evicting_a_search_row_does_not_archive_the_conversation() {
+        let mut rt = runtime();
+        rt.update(|s,tx|{
+            let row=json!({"id":"old","projectId":"project","title":"Old match",
+                "modelSelection":{"instanceId":"test","model":"test"},
+                "runtimeMode":"approval-required","interactionMode":"default","status":"completed",
+                "updatedAt":50,"archived":false,"pinned":false,"settled":true,"attention":false});
+            let workspace=|rows:Value|serde_json::from_value(json!({"type":"shell","status":"live","data":{
+                "projects":[{"id":"project","title":"Armada","workspaceRoot":"/work","pinned":false,"archived":false}],
+                "threads":rows,"older":20
+            }})).unwrap();
+            s.receive(workspace(json!([row])),tx);
+            s.select_thread("old".into(),tx);
+            s.draft.input.insert("keep this draft");
+            s.receive(workspace(json!([])),tx);
+            assert!(!s.archived);
+            assert_eq!(s.target.thread.as_deref(),Some("old"));
+            s.receive(workspace(json!([row])),tx);
+            assert_eq!(s.draft.input.text,"keep this draft");
+            assert_eq!(s.thread().unwrap().title,"Old match");
+
+            let mut archived = workspace(json!([]));
+            if let Event::Shell{data:Some(data),..}=&mut archived{data.removed=Some("old".into());}
+            s.receive(archived,tx);
+            assert!(s.archived);
+            let mut entry=row.clone();
+            entry["archived"]=json!(true);
+            let archive=json!({"threads":[entry]});
+            s.library.archives.data=Some(serde_json::from_value(archive).unwrap());
+            assert!(s.thread().unwrap().archived);
+            s.receive(workspace(json!([row])),tx);
+            assert!(!s.archived);
+            assert!(!s.thread().unwrap().archived);
+            assert_eq!(s.draft.input.text,"keep this draft");
+        });
     }
 
     #[test]

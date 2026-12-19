@@ -71,7 +71,7 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
                 .workspace
                 .threads
                 .iter()
-                .find(|t| t.title.to_lowercase().contains(&title.to_lowercase()))
+                .find(|t| !t.hidden && t.title.to_lowercase().contains(&title.to_lowercase()))
                 && s.panel == Panel::Palette
             {
                 s.select_thread(thread.id.clone(), tx);
@@ -320,6 +320,14 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
     let Some(thread) = s.thread() else {
         return list;
     };
+    list = list
+        .child(line(t, "find-in-thread", "Find in conversation", false).on_press(State::show_find));
+    if let Some(id) = thread.parent.clone() {
+        list = list.child(
+            line(t, "parent-thread", "Open parent thread", false)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_related(id.clone(), tx)),
+        );
+    }
     list = list.child(line(t, "rename", "Rename thread", false).on_press(
         |s: &mut State, tx: &mut Tx| {
             s.panel = Panel::Rename;
@@ -362,6 +370,17 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
 
 fn palette(s: &State, t: Theme, mut list: El) -> El {
     let query = s.field.text.to_lowercase();
+    if "search threads and messages".contains(&query) {
+        list = list.child(
+            line(t, "search-threads", "Search threads and messages", false)
+                .on_press(State::open_search),
+        );
+    }
+    if s.thread().is_some() && "find in conversation".contains(&query) {
+        list = list.child(
+            line(t, "palette-find", "Find in conversation", false).on_press(State::show_find),
+        );
+    }
     if s.can_attach() && "attach files".contains(&query) {
         list = list.child(
             line(t, "palette-attach", "Attach files", false).on_press(State::pick_attachments),
@@ -492,7 +511,10 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             }
         }
     }
-    if s.project().is_some() && !s.archived && "toggle terminal".contains(&query) {
+    if s.project().is_some()
+        && !s.thread().is_some_and(|t| t.archived)
+        && "toggle terminal".contains(&query)
+    {
         list = list.child(
             line(t, "palette-terminal", "Toggle terminal", false).on_press(State::toggle_terminal),
         );
@@ -504,7 +526,7 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         .workspace
         .threads
         .iter()
-        .filter(|thread| thread.title.to_lowercase().contains(&query))
+        .filter(|thread| !thread.hidden && thread.title.to_lowercase().contains(&query))
     {
         let id = thread.id.clone();
         list = list.child(

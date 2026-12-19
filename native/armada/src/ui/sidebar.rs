@@ -1,7 +1,159 @@
 use super::*;
+use crate::{library::Filter, protocol::Thread};
+use std::collections::{HashMap, HashSet};
+
+fn filters(s: &State, t: Theme) -> El {
+    let mut bar = row().w_full().center_y().px(10.).gap(5.);
+    if s.archived {
+        bar = bar
+            .child(label("Archived", 12.5, 600., t.ink).grow(1.).pl(8.))
+            .child(
+                t.chip("reload-archive", "Refresh", &ic::CLOCK)
+                    .on_press(State::load_archive),
+            );
+    } else {
+        bar = bar.child(
+            t.chip(
+                "sidebar-filter",
+                s.library.filter.label(),
+                if s.library.filters_open {
+                    &ic::CHEVRON_UP
+                } else {
+                    &ic::CHEVRON_DOWN
+                },
+            )
+            .on_press(|s: &mut State| s.library.filters_open = !s.library.filters_open),
+        );
+        if s.library.filter != Filter::All {
+            bar = bar.child(t.tool("clear-filter", "Clear filter", &ic::CLOSE).on_press(
+                |s: &mut State| {
+                    s.library.filter = Filter::All;
+                    s.library.filters_open = false;
+                },
+            ));
+        }
+        bar = bar.child(spacer()).child(
+            t.tool("palette", "Command palette", &ic::KEYBOARD)
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.toggle(Panel::Palette);
+                    tx.focus("panel-field", false);
+                }),
+        );
+    }
+    let mut view = col().w_full().pb(4.).child(bar);
+    if s.library.filters_open && !s.archived {
+        let mut menu = col().w_full().px(12.).gap(2.);
+        for pick in [
+            Filter::All,
+            Filter::Unread,
+            Filter::Working,
+            Filter::Snoozed,
+            Filter::Settled,
+            Filter::Starred,
+        ] {
+            menu = menu.child(
+                t.button(format!("choose-{}", pick.label()), pick.label())
+                    .w_full()
+                    .fill(if s.library.filter == pick {
+                        t.tint
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.library.filter = pick;
+                        s.library.filters_open = false;
+                        tx.scroll_to_y("project-list", 0.);
+                    }),
+            );
+        }
+        view = view.child(menu);
+    }
+    view
+}
+
+fn thread_row(s: &State, t: Theme, thread: &Thread) -> El {
+    let id = thread.id.clone();
+    let selected = s.target.thread.as_ref() == Some(&id);
+    let status = if thread.attention {
+        dot(t.warning)
+    } else if thread.active_run_id.is_some() {
+        dot(t.ok)
+    } else if thread.pinned {
+        icon(&ic::STAR_FILLED, 12.).color(t.accent)
+    } else if thread.status == "failed" {
+        dot(t.error)
+    } else if thread.snoozed_until.is_some() {
+        icon(&ic::CLOCK, 13.).color(t.muted)
+    } else if thread.settled {
+        icon(&ic::CHECK, 13.).color(t.muted)
+    } else if thread.unread {
+        dot(t.accent)
+    } else {
+        el().size(5., 5.).radius(3.).fill(if selected {
+            t.accent
+        } else {
+            t.muted.alpha(0.45)
+        })
+    };
+    let hit = s.library.matches.get(&id).filter(|_| !s.archived);
+    let mut copy = col().w(0.).grow(1.).min_w(0.).gap(2.).child(
+        label(
+            &thread.title,
+            13.,
+            if selected || thread.unread {
+                610.
+            } else {
+                420.
+            },
+            if selected { t.accent } else { t.ink },
+        )
+        .w_full()
+        .truncate(),
+    );
+    if let Some(hit) = hit {
+        let author = if hit.source == "user" {
+            "You"
+        } else {
+            "Assistant"
+        };
+        let suffix = hit
+            .hits
+            .filter(|count| *count > 1)
+            .map(|count| format!("  ·  {count} hits"))
+            .unwrap_or_default();
+        copy = copy
+            .child(label(format!("{author}{suffix}"), 11., 530., t.accent))
+            .child(
+                label(&hit.snippet, 12., 420., t.muted)
+                    .w_full()
+                    .wrap()
+                    .max_lines(3),
+            );
+    } else if let Some(group) = &thread.group {
+        copy = copy.child(label(&group.name, 11.5, 490., t.muted).truncate());
+    }
+    row()
+        .key(format!("thread-{id}"))
+        .role("button")
+        .focusable(true)
+        .label(&thread.title)
+        .w_full()
+        .min_h(33.)
+        .py(6.)
+        .pl(12.)
+        .pr(9.)
+        .gap(7.)
+        .radius(8.)
+        .center_y()
+        .fill(if selected { t.tint } else { Color::TRANSPARENT })
+        .hover_fill(if selected { t.tint } else { t.hover })
+        .child(el().w(14.).center().child(status))
+        .child(copy)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_match(id.clone(), tx))
+}
 
 pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
-    let query = s.search.text.to_lowercase();
+    let query = s.search.text.trim().to_lowercase();
     let mut sidebar = col()
         .w(width)
         .h_full()
@@ -21,7 +173,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                 ),
         )
         .child(
-            row().w_full().px(12.).pb(14.).child(
+            row().w_full().px(12.).pb(6.).child(
                 row()
                     .grow(1.)
                     .h(34.)
@@ -37,53 +189,98 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                             .key("search")
                             .label("Search threads")
                             .single_line()
-                            .placeholder("Search threads", t.muted)
+                            .placeholder(
+                                if s.archived {
+                                    "Search archive"
+                                } else {
+                                    "Search threads and messages"
+                                },
+                                t.muted,
+                            )
                             .color(t.ink)
                             .grow(1.)
                             .shrink()
-                            .on_edit(|s: &mut State| &mut s.search),
+                            .on_edit(|s: &mut State| &mut s.search)
+                            .on_input_change(|_: &mut State, tx| tx.request_poll()),
                     )
                     .child(if query.is_empty() {
-                        t.tool("palette", "Command palette", &ic::KEYBOARD)
-                            .on_press(|s: &mut State, tx: &mut Tx| {
-                                s.toggle(Panel::Palette);
-                                tx.focus("panel-field", false);
-                            })
+                        el()
                     } else {
                         t.tool("clear-search", "Clear search", &ic::CLOSE)
                             .on_press(|s: &mut State| s.search.clear())
                     }),
             ),
         );
+    sidebar = sidebar.child(filters(s, t));
     let mut projects = s
-        .workspace
-        .projects
-        .iter()
+        .projects()
         .filter(|p| !p.archived || s.archived)
         .collect::<Vec<_>>();
     projects.sort_by_key(|p| !p.pinned);
     let mut list = col().w_full().px(10.).gap(9.);
+    let archived = &s.library.archives;
+    let mut by_project: HashMap<&str, Vec<&Thread>> = HashMap::new();
+    let mut listed = HashSet::new();
+    for thread in s.workspace.threads.iter().chain(
+        archived
+            .data
+            .iter()
+            .filter(|_| s.archived)
+            .flat_map(|data| &data.threads),
+    ) {
+        if !listed.insert(&thread.id) || thread.hidden || !s.library.filter.includes(thread) {
+            continue;
+        }
+        if thread.listed == Some(false) && s.target.thread.as_ref() != Some(&thread.id) {
+            continue;
+        }
+        by_project
+            .entry(&thread.project_id)
+            .or_default()
+            .push(thread);
+    }
+    let mut found = false;
     for p in projects {
         let id = p.id.clone();
         let collapsed = s.collapsed.contains(&id) && query.is_empty();
-        let mut threads = s
-            .workspace
-            .threads
-            .iter()
-            .filter(|thread| {
-                thread.project_id == p.id
-                    && (thread.archived || p.archived) == s.archived
-                    && (thread.title.to_lowercase().contains(&query)
-                        || p.title.to_lowercase().contains(&query))
-            })
-            .collect::<Vec<_>>();
-        if threads.is_empty() && (!query.is_empty() || (s.archived && !p.archived)) {
+        let mut threads = by_project.remove(id.as_str()).unwrap_or_default();
+        let all = query.is_empty() || p.title.to_lowercase().contains(&query);
+        threads.retain(|thread| {
+            (thread.archived || p.archived) == s.archived
+                && (all
+                    || thread.title.to_lowercase().contains(&query)
+                    || thread
+                        .tags
+                        .iter()
+                        .any(|tag| tag.to_lowercase().contains(query.trim_start_matches('#')))
+                    || thread
+                        .group
+                        .as_ref()
+                        .is_some_and(|group| group.name.to_lowercase().contains(&query))
+                    || thread
+                        .branch
+                        .as_ref()
+                        .is_some_and(|branch| branch.to_lowercase().contains(&query))
+                    || (!s.archived
+                        && (s.library.titles.contains(&thread.id)
+                            || s.library.matches.contains_key(&thread.id))))
+        });
+        if threads.is_empty()
+            && (!query.is_empty() || s.library.filter != Filter::All || (s.archived && !p.archived))
+        {
             continue;
         }
-        threads.sort_by_key(|thread| (!thread.pinned, std::cmp::Reverse(thread.updated_at)));
+        found = true;
+        threads.sort_by_key(|thread| {
+            (
+                !s.library.matches.contains_key(&thread.id),
+                !thread.pinned,
+                std::cmp::Reverse(thread.updated_at),
+            )
+        });
         let project = id.clone();
         let menu = id.clone();
-        let mut group = col().w_full().gap(1.).child(
+        let mut group = col().key(format!("group-{id}")).w_full().gap(1.).child(
             row()
                 .w_full()
                 .gap(1.)
@@ -145,61 +342,53 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
         );
         if !collapsed {
             for thread in threads {
-                let id = thread.id.clone();
-                let selected = s.target.thread.as_ref() == Some(&id);
-                let status = if thread.attention {
-                    dot(t.warning)
-                } else if thread.active_run_id.is_some() {
-                    dot(t.ok)
-                } else if thread.pinned {
-                    icon(&ic::STAR_FILLED, 12.).color(t.accent)
-                } else if thread.status == "failed" {
-                    dot(t.error)
-                } else if thread.snoozed_until.is_some() {
-                    icon(&ic::CLOCK, 13.).color(t.muted)
-                } else if thread.settled {
-                    icon(&ic::CHECK, 13.).color(t.muted)
-                } else {
-                    el().size(5., 5.).radius(3.).fill(if selected {
-                        t.accent
-                    } else {
-                        t.muted.alpha(0.45)
-                    })
-                };
-                group = group.child(
-                    row()
-                        .key(format!("thread-{id}"))
-                        .role("button")
-                        .focusable(true)
-                        .label(&thread.title)
-                        .w_full()
-                        .h(33.)
-                        .pl(12.)
-                        .pr(9.)
-                        .gap(7.)
-                        .radius(8.)
-                        .center_y()
-                        .fill(if selected { t.tint } else { Color::TRANSPARENT })
-                        .hover_fill(if selected { t.tint } else { t.hover })
-                        .child(el().w(14.).center().child(status))
-                        .child(
-                            label(
-                                &thread.title,
-                                13.,
-                                if selected { 560. } else { 420. },
-                                if selected { t.accent } else { t.ink },
-                            )
-                            .grow(1.)
-                            .shrink()
-                            .truncate(),
-                        )
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            s.select_thread(id.clone(), tx)
-                        }),
-                );
+                group = group.child(thread_row(s, t, thread));
             }
         }
         list = list.child(group);
+    }
+    let note = if s.archived && archived.failed {
+        Some("Could not load the archive.")
+    } else if s.archived && archived.loading {
+        Some("Loading archived threads")
+    } else if s.library.failed {
+        Some("Message search unavailable")
+    } else if s.library.searching {
+        Some("Searching messages")
+    } else if !found && !query.is_empty() {
+        Some("No matching threads")
+    } else if !found && s.archived {
+        Some("No archived threads")
+    } else if !found && s.library.filter != Filter::All {
+        Some("No threads in this view")
+    } else {
+        None
+    };
+    if let Some(note) = note {
+        list = list.child(
+            label(note, 12.5, 480., t.muted)
+                .px(8.)
+                .py(10.)
+                .w_full()
+                .wrap(),
+        );
+    }
+    if s.workspace.older > 0
+        && !s.archived
+        && query.is_empty()
+        && matches!(s.library.filter, Filter::All | Filter::Settled)
+    {
+        let title = match s.workspace.paging.as_str() {
+            "failed" => "Retry earlier threads".to_owned(),
+            "pending" => "Loading threads".to_owned(),
+            _ => format!("Load earlier threads ({})", s.workspace.older),
+        };
+        list = list.child(
+            t.button("older-threads", title)
+                .w_full()
+                .disabled(s.workspace.paging == "pending")
+                .on_press(State::more_settled),
+        );
     }
     sidebar = sidebar.child(scroll("project-list").child(list)).child(
         col()
@@ -221,7 +410,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                             },
                             &ic::CLOCK,
                         )
-                        .on_press(|s: &mut State| s.archived = !s.archived),
+                        .on_press(State::show_archive),
                     )
                     .child(spacer())
                     .child(

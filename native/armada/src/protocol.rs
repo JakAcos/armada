@@ -78,11 +78,29 @@ pub struct Thread {
     pub settled: bool,
     pub snoozed_until: Option<i64>,
     pub attention: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub unread: bool,
+    pub listed: Option<bool>,
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub group: Option<Group>,
     pub error: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct Group {
+    pub name: String,
+}
+
 #[derive(Default, Deserialize)]
+#[serde(default)]
 pub struct Workspace {
+    pub removed: Option<String>,
+    pub older: usize,
+    pub paging: String,
     pub projects: Vec<Project>,
     pub threads: Vec<Thread>,
 }
@@ -94,6 +112,7 @@ pub struct Item {
     pub run_id: Option<String>,
     pub source_thread_id: Option<String>,
     pub message_id: Option<String>,
+    pub deferred: Option<u32>,
     #[serde(default)]
     pub forkable: bool,
     #[serde(default)]
@@ -182,6 +201,8 @@ pub struct Patch {
     pub queued: Option<Vec<crate::queue::QueuedRun>>,
     #[serde(default)]
     pub pending_fork_runs: Vec<String>,
+    #[serde(default)]
+    pub gaps: std::collections::HashMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -210,6 +231,13 @@ pub enum Event {
     },
     Devices(Box<crate::devices::Reply>),
     Network(crate::network::Reply),
+    Archives(crate::library::Archives),
+    Family {
+        id: u64,
+        failed: bool,
+    },
+    Matches(crate::library::Matches),
+    Found(crate::library::Found),
     ProviderSettings(Box<crate::providers::protocol::Reply>),
     BrowserTabs(crate::browser::protocol::Tabs),
     Browser(Box<crate::browser::protocol::Reply>),
