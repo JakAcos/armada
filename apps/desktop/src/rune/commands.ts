@@ -19,6 +19,7 @@ import * as Peers from "./peers.ts";
 import * as Tasks from "./tasks.ts";
 import * as Workflows from "./workflows.ts";
 import * as Preferences from "./preferences.ts";
+import * as Imports from "./imports.ts";
 import * as Linked from "./linked.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
@@ -140,6 +141,7 @@ const Command = Schema.Union([
   Tasks.Command,
   Workflows.Command,
   Preferences.Command,
+  Imports.Command,
   Linked.Command,
   Devices.Command,
   Terminal.Command,
@@ -303,6 +305,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "providerSettings"
         | "library"
         | "preferences"
+        | "imports"
         | "privateInput"
         | "reference"
         | "release"
