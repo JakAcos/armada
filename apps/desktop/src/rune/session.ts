@@ -148,7 +148,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   );
   const library = yield* Library.make(clients);
   const providerSettings = Providers.make(clients, primary);
-  const browser = Browser.make(clients);
+  const browser = Browser.make(clients, primary);
   const terminal = Terminal.make(clients);
   const review = Review.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);

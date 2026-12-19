@@ -63,6 +63,12 @@ const Input = Schema.Union([
 
 const viewing = { watchId: Schema.Int };
 const Request = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("openFile"),
+    threadId: ThreadId,
+    path: Schema.NonEmptyString,
+    cwd: Schema.NonEmptyString,
+  }),
   Schema.Struct({ type: Schema.Literal("open"), input: PreviewOpenInput }),
   Schema.Struct({ type: Schema.Literal("close"), input: PreviewCloseInput }),
   Schema.Struct({ type: Schema.Literal("adjust"), input: PreviewAdjustInput }),

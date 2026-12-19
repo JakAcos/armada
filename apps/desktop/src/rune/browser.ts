@@ -2,7 +2,11 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
 import { createServerBrowserTabsAtom } from "@t3tools/client-runtime/state/serverBrowserTabs";
-import type { ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, type ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
+import { runEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
+import { previewDocument } from "./links.ts";
 import { resolveAddressBarInput } from "@t3tools/shared/preview";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -23,7 +27,7 @@ const address = (text: string) =>
   });
 const error = (message: string) => ({ kind: "error" as const, message });
 
-export function make(clients: Clients) {
+export function make(clients: Clients, primary: EnvironmentId) {
   const { runtime, registry, environmentId, watch } = clients;
   const preview = createPreviewEnvironmentAtoms(runtime);
   const sessions = createServerBrowserTabsAtom(preview);
@@ -56,6 +60,22 @@ export function make(clients: Clients) {
     request: Exclude<Request, { type: "attach" | "servers" | "view" | "painted" | "input" }>,
   ) {
     switch (request.type) {
+      case "openFile": {
+        const { path, threadId, cwd } = request;
+        if (environmentId !== primary || !previewDocument(path))
+          return error("Open HTML and PDF documents on This computer.");
+        const inside = mediaFileReference(path, cwd).relativePath !== undefined;
+        const signed = yield* runEnvironmentRpcCommand(environmentId, WS_METHODS.assetsCreateUrl, {
+          resource: { _tag: inside ? "workspace-file" : "media-file", threadId, path },
+        });
+        const url = resolveAssetUrl(yield* clients.httpBaseUrl, signed.relativeUrl);
+        if (!url) return error("Could not prepare the document for preview.");
+        const tab = yield* preview.open.run(registry, {
+          environmentId,
+          input: { threadId, runtime: "server", url },
+        });
+        return { kind: "opened", tab };
+      }
       case "open": {
         const url = request.input.url ? yield* address(request.input.url) : undefined;
         const tab = yield* preview.open.run(registry, {

@@ -5,6 +5,7 @@ import {
   resolveCustomSnooze,
   resolveSnoozePresets,
 } from "@t3tools/client-runtime/state/thread-settled";
+import { createEnsureScratchCommand } from "@t3tools/client-runtime/state/projects";
 import * as Cli from "./cli.ts";
 import * as Editors from "./editors.ts";
 import * as PrivateInput from "./privateInput.ts";
@@ -125,6 +126,13 @@ const Command = Schema.Union([
   Checkpoints.Command,
   Rewind.Command,
   Completions.Command,
+  Schema.Struct({ action: Schema.Literal("ensureScratch") }),
+  Schema.Struct({
+    action: Schema.Literal("createThread"),
+    projectId: ProjectId,
+    title: TrimmedNonEmptyString,
+    modelSelection: ModelSelection,
+  }),
   Schema.Struct({ action: Schema.Literal("openClient") }),
   Schema.Struct({ action: Schema.Literal("cancelPairing"), linkId: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("release"), watchId: Schema.Int }),
@@ -265,6 +273,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "queue"
         | "complete"
         | "attachment"
+        | "ensureScratch"
         | "openClient"
         | "cancelPairing";
     }
@@ -274,6 +283,20 @@ const execute = Effect.fn("Armada.command")(function* (
 ) {
   const random = yield* SecureRandom.SecureRandom;
   switch (command.action) {
+    case "createThread": {
+      const threadId = ThreadId.make(yield* random.uuidV4());
+      yield* Operations.createThread({
+        threadId,
+        projectId: command.projectId,
+        modelSelection: command.modelSelection,
+        title: command.title,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      return { threadId };
+    }
     case "addProject": {
       const workspaceRoot = normalizeProjectPathForDispatch(command.path);
       const projectId = ProjectId.make(yield* random.uuidV4());
@@ -446,9 +469,15 @@ export const run = Effect.fn("Armada.run")(function* (
   clients: Clients,
   command:
     | Parameters<typeof execute>[0]
-    | Extract<typeof Command.Type, { action: "snoozeOptions" | "groupsEnabled" }>,
+    | Extract<typeof Command.Type, { action: "snoozeOptions" | "groupsEnabled" | "ensureScratch" }>,
 ) {
   const { environmentId, registry, server } = clients;
+  if (command.action === "ensureScratch") {
+    return yield* createEnsureScratchCommand(clients.runtime).run(registry, {
+      environmentId,
+      input: {},
+    });
+  }
   if (command.action === "mergeBack") {
     const current = yield* runEnvironmentRpcCommand(
       clients.environmentId,
