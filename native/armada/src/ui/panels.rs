@@ -38,6 +38,7 @@ fn close(s: &mut State, tx: &mut Tx) {
     if s.cli.saving()
         || s.export.pending.is_some()
         || s.peers.pending.is_some()
+        || s.moves.pending.is_some()
         || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
         || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
@@ -407,6 +408,14 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_related(id.clone(), tx)),
         );
     }
+    if s.move_closed() {
+        return list;
+    }
+    if s.can_move() {
+        list = list.child(
+            line(t, "thread-move", "Move to another machine", false).on_press(State::show_move),
+        );
+    }
     if !s.workspace.operate {
         return list.child(
             label(
@@ -590,6 +599,11 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
                 false,
             )
             .on_press(State::open_thread_window),
+        );
+    }
+    if s.can_move() && "move to another machine transfer conversation handoff".contains(&query) {
+        list = list.child(
+            line(t, "palette-move", "Move to another machine", false).on_press(State::show_move),
         );
     }
     if s.workspace.peer_support && "linked machines link environment agent peer".contains(&query) {
@@ -926,6 +940,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Editors => ("Open in", None),
         Panel::OpenLink => ("Open link", None),
         Panel::Incoming => ("Review link", None),
+        Panel::Move => (super::moves::title(s), None),
         Panel::Peers => (super::peers::title(s), None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
@@ -956,7 +971,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         .role("dialog")
         .a11y_modal()
         .label(title)
-        .w(if panel == Panel::Peers {
+        .w(if matches!(panel, Panel::Peers | Panel::Move) {
             538f32
         } else if panel == Panel::Providers {
             632f32
@@ -987,6 +1002,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::SshLogin
             | Panel::Connections
             | Panel::Devices
+            | Panel::Move
             | Panel::Peers
             | Panel::Network
             | Panel::Cli
@@ -1036,6 +1052,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::OpenLink => super::links::enter(s, t, list),
         Panel::Incoming => super::links::view(s, t, list),
         Panel::SavePlan => super::plans::save(s, t, list),
+        Panel::Move => super::moves::view(s, t, list),
         Panel::Peers => super::peers::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
@@ -1144,6 +1161,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 s.provider_settings.scroll_key()
             } else if panel == Panel::Organize {
                 s.library.organizer.page.title()
+            } else if panel == Panel::Move {
+                super::moves::title(s)
             } else if panel == Panel::Peers {
                 super::peers::title(s)
             } else if panel == Panel::Devices {

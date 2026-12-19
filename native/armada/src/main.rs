@@ -14,6 +14,7 @@ mod files;
 mod library;
 mod links;
 mod media;
+mod moves;
 mod network;
 mod peers;
 mod plans;
@@ -69,9 +70,9 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if matches!(
         s.panel,
-        Panel::Incoming | Panel::OpenLink | Panel::SavePlan | Panel::Peers
+        Panel::Incoming | Panel::OpenLink | Panel::SavePlan | Panel::Peers | Panel::Move
     ) {
-        if s.export.pending.is_some() || s.peers.pending.is_some() {
+        if s.export.pending.is_some() || s.peers.pending.is_some() || s.moves.pending.is_some() {
             return true;
         }
         if key.key == Key::Escape && !s.inbox.busy() && !s.connections.switching() {
@@ -157,6 +158,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if key.mods.shift && key.is_command('b') && s.thread().is_some() {
         s.toggle_browser(tx);
+    } else if key.mods.alt && key.is_command('m') && s.can_move() {
+        s.show_move();
     } else if key.mods.alt && key.is_command('p') {
         s.show_providers();
     } else if key.mods.alt && key.mods.shift && key.is_command('l') {
@@ -291,7 +294,7 @@ fn spec() -> AppSpec<State> {
         s.sync_paths();
         s.save_if_changed(now, tx);
         s.update_library(now, tx)
-            | s.next_link()
+            | s.next_link(tx)
             | s.devices.expire(now)
             | s.alerts.expire(now)
             | s.browser.tick(now, tx)

@@ -83,6 +83,14 @@ pub struct Thread {
     #[serde(default)]
     pub can_snooze: bool,
     #[serde(default)]
+    pub can_move: bool,
+    #[serde(default)]
+    pub can_start: bool,
+    #[serde(default)]
+    pub adopt: bool,
+    #[serde(rename = "move")]
+    pub movement: Option<crate::moves::Movement>,
+    #[serde(default)]
     pub woke: bool,
     pub attention: bool,
     #[serde(default)]
@@ -112,6 +120,11 @@ pub struct Workspace {
     pub peer_support: bool,
     #[serde(rename = "peerAnswer")]
     pub peer_answer: bool,
+    #[serde(rename = "move")]
+    pub move_threads: bool,
+    #[serde(rename = "cancelMove")]
+    pub cancel_move: bool,
+    pub adopt: bool,
     pub authorizing: bool,
     pub operate: bool,
     #[serde(rename = "privateInputs")]
@@ -146,6 +159,7 @@ pub struct Item {
     pub deletions: Option<u64>,
     pub exit_code: Option<i32>,
     pub child_thread_id: Option<String>,
+    pub handoff_request: Option<crate::moves::Card>,
     pub link_request: Option<crate::peers::Card>,
     pub secret: Option<crate::private_input::Card>,
     pub plan: Option<crate::plans::Plan>,
@@ -258,6 +272,7 @@ pub enum Event {
         primary: bool,
     },
     Peers(Box<crate::peers::Reply>),
+    Move(Box<crate::moves::Reply>),
     Devices(Box<crate::devices::Reply>),
     PrivateInput(crate::private_input::Reply),
     Network(crate::network::Reply),

@@ -325,6 +325,7 @@ impl State {
         self.connections.page = Page::List;
         self.private_input = Default::default();
         self.peers = Default::default();
+        self.moves = Default::default();
         self.panel = Panel::Closed;
         if self.target.environment == id {
             return;
