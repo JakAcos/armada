@@ -254,6 +254,7 @@ pub struct State {
     pub library: crate::library::Library,
     pub search: TextEdit,
     pub field: TextEdit,
+    pub picker_key: Option<String>,
     pub feedback: TextEdit,
     pub answer: TextEdit,
     pub panel: Panel,
@@ -321,6 +322,7 @@ impl Default for State {
             library: Default::default(),
             search: TextEdit::new(""),
             field: TextEdit::new(""),
+            picker_key: None,
             feedback: TextEdit::new(""),
             answer: TextEdit::new(""),
             panel: Panel::Closed,
@@ -460,6 +462,7 @@ impl State {
             || self.suggestion.expanding()
     }
     pub fn toggle(&mut self, panel: Panel) {
+        self.picker_key = None;
         if self.preview.is_some()
             || self.rewind.is_some()
             || matches!(
@@ -737,7 +740,8 @@ impl State {
         }
         let Some(model) = self.model() else {
             self.error = Some("Choose a model before sending.".into());
-            self.panel = Panel::Models;
+            self.toggle(Panel::Models);
+            tx.focus("panel-field", false);
             return;
         };
         if self
@@ -749,7 +753,8 @@ impl State {
                 "This provider is disabled here. Choose another model or enable it in Providers."
                     .into(),
             );
-            self.panel = Panel::Models;
+            self.toggle(Panel::Models);
+            tx.focus("panel-field", false);
             return;
         }
         let text = self.draft.input.text.clone();
@@ -1209,6 +1214,70 @@ mod tests {
     }
 
     #[test]
+    fn the_palette_activates_the_visible_command_and_tracks_the_selection_by_identity() {
+        let mut rt = runtime();
+        fn open(rt: &mut Runtime<State>, query: &str) {
+            rt.update(|s, tx| {
+                s.toggle(Panel::Palette);
+                tx.focus("panel-field", false)
+            });
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.);
+            rt.key(rune::KeyEvent::from(rune::Key::Text(query.into())));
+            rt.frame(0.);
+            assert_eq!(rt.state.field.text, query);
+        }
+        open(&mut rt, "settings");
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert!(rt.state.panel == Panel::Settings);
+        open(&mut rt, "zoom");
+        rt.key(rune::KeyEvent::from(rune::Key::Down));
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert_eq!(rt.state.zoom_level, -1);
+        open(&mut rt, "zoom");
+        rt.key(rune::KeyEvent::from(rune::Key::Up));
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert_eq!(rt.state.zoom_level, 0);
+        rt.update(|s, _| {
+            s.workspace.threads = ["one", "two"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id":id, "projectId":"project", "title":format!("Deploy {id}"),
+                        "runtimeMode":"approval-required", "interactionMode":"default",
+                        "status":"completed", "updatedAt":50,
+                        "modelSelection":{"instanceId":"test", "model":"test"},
+                        "archived":false, "pinned":false, "settled":false, "attention":false
+                    }))
+                    .unwrap()
+                })
+                .into();
+        });
+        open(&mut rt, "deploy");
+        rt.key(rune::KeyEvent::from(rune::Key::Down));
+        rt.frame(0.);
+        rt.update(|s, _| {
+            assert_eq!(s.picker_key.as_deref(), Some("jump-two"));
+            s.workspace.threads.pop();
+        });
+        rt.frame(0.);
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert!(rt.state.panel == Panel::Palette && rt.state.thread().is_none());
+        rt.key(rune::KeyEvent::from(rune::Key::Down));
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert_eq!(rt.state.target.thread.as_deref(), Some("one"));
+        open(&mut rt, "unavailable action");
+        rt.key(rune::KeyEvent::from(rune::Key::Enter));
+        rt.frame(0.);
+        assert!(rt.state.panel == Panel::Palette);
+    }
+
+    #[test]
     fn inspected_keys_stay_out_of_drafts_and_cannot_cross_a_thread_switch() {
         use crate::private_input::{Position, Stage};
         let mut rt = runtime();
@@ -1649,7 +1718,7 @@ mod tests {
                 "status":"ready","models":[{"slug":"first","name":"First"},{"slug":"other","name":"Other"}]}]
         })).unwrap();
         rt.update(|s, tx| s.receive(event, tx));
-        for key in ["models", "model-my-instance-other"] {
+        for key in ["models", "model-11:my-instance:other"] {
             rt.frame(0.);
             rt.settle_all();
             rt.frame(0.);
@@ -1690,6 +1759,30 @@ mod tests {
             json!(rt.state.model().unwrap().options),
             json!([{"id":"fastMode","value":false}])
         );
+        fn choose(rt: &mut Runtime<State>, panel: Panel, query: &str, direction: rune::Key) {
+            rt.update(|s, tx| {
+                s.toggle(panel);
+                tx.focus("panel-field", false)
+            });
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.);
+            for key in [rune::Key::Text(query.into()), direction, rune::Key::Enter] {
+                rt.key(rune::KeyEvent::from(key));
+                rt.frame(0.);
+            }
+        }
+        choose(&mut rt, Panel::Models, "local", rune::Key::Up);
+        assert!(rt.state.panel == Panel::Closed);
+        assert_eq!(
+            json!(rt.state.model().unwrap().options),
+            json!([{"id":"fastMode","value":false}])
+        );
+        choose(&mut rt, Panel::Models, "first", rune::Key::Down);
+        assert_eq!(rt.state.model().unwrap().model, "first");
+        assert!(rt.state.model().unwrap().options.is_empty());
+        choose(&mut rt, Panel::Commands, "$check", rune::Key::Down);
+        assert_eq!(rt.state.draft.input.text, "$check-all ");
     }
 
     #[test]

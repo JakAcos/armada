@@ -42,11 +42,11 @@ fn hint(t: Theme, body: &str) -> El {
         .py(3.)
 }
 
-fn entry(t: Theme, item: &Entry, index: usize, selected: bool) -> El {
+fn entry(t: Theme, item: &Entry, key: String, selected: bool) -> El {
     let insert = item.insert.clone();
     let title = item.label.as_deref().unwrap_or(&insert);
     let mut button = row()
-        .key(format!("command-{index}"))
+        .key(key)
         .role("button")
         .label(title)
         .focusable(true)
@@ -70,10 +70,32 @@ fn entry(t: Theme, item: &Entry, index: usize, selected: bool) -> El {
     button.on_press(move |s: &mut State, tx: &mut Tx| s.insert_command(&insert, tx))
 }
 
+fn key(item: &Entry) -> String {
+    format!("insert-{}", item.insert)
+}
+
+pub(super) fn keys(s: &State) -> Vec<String> {
+    s.commands(s.field.text.trim())
+        .map(|item| key(&item))
+        .collect()
+}
+
+pub(super) fn submit(s: &mut State, tx: &mut Tx) {
+    let choice = s
+        .commands(s.field.text.trim())
+        .enumerate()
+        .find(|(index, item)| picker::highlighted(s, *index, &key(item)));
+    if let Some((_, item)) = choice {
+        s.insert_command(&item.insert, tx);
+    }
+}
+
 pub(super) fn commands(s: &State, t: Theme, mut list: El) -> El {
     let mut empty = true;
     for (index, item) in s.commands(s.field.text.trim()).enumerate() {
-        list = list.child(entry(t, &item, index, index == 0));
+        let key = key(&item);
+        let selected = picker::highlighted(s, index, &key);
+        list = list.child(entry(t, &item, key, selected));
         empty = false;
     }
     if s.catalog.scanning {
@@ -128,7 +150,12 @@ pub(super) fn suggestions(s: &State, t: Theme, composer: El) -> El {
     let mut menu = col().key("suggestions").w_full().gap(2.);
     let selected = s.suggestion.index.min(entries.len() - 1);
     for (index, item) in entries.into_iter().enumerate() {
-        menu = menu.child(entry(t, &item, index, index == selected));
+        menu = menu.child(entry(
+            t,
+            &item,
+            format!("command-{index}"),
+            index == selected,
+        ));
     }
     composer
         .child(menu)

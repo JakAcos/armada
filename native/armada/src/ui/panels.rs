@@ -1,5 +1,4 @@
 use super::*;
-use crate::protocol::Model;
 
 pub(super) fn line(
     t: Theme,
@@ -34,7 +33,7 @@ pub(super) fn line(
         })
 }
 
-fn close(s: &mut State, tx: &mut Tx) {
+pub(super) fn close(s: &mut State, tx: &mut Tx) {
     if s.cli.saving()
         || s.export.pending.is_some()
         || s.peers.pending.is_some()
@@ -59,6 +58,12 @@ fn close(s: &mut State, tx: &mut Tx) {
     tx.focus("composer", false);
 }
 pub(super) fn submit(s: &mut State, tx: &mut Tx) {
+    match s.panel {
+        Panel::Palette => return palette::submit(s, tx),
+        Panel::Models => return models::submit(s, tx),
+        Panel::Commands => return catalog::submit(s, tx),
+        _ => {}
+    }
     let title = s.field.text.trim();
     if title.is_empty() {
         return;
@@ -81,138 +86,9 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
         }
         Panel::Project => s.submit_project(tx),
         Panel::Attach => s.attach_paths(&[title.into()], tx),
-        Panel::Commands => {
-            let Some(item) = s.commands(title).next() else {
-                return;
-            };
-            s.insert_command(&item.insert, tx);
-            return;
-        }
-        Panel::Models | Panel::Palette => {
-            if let Some(thread) = s
-                .workspace
-                .threads
-                .iter()
-                .find(|t| !t.hidden && t.title.to_lowercase().contains(&title.to_lowercase()))
-                && s.panel == Panel::Palette
-            {
-                s.select_thread(thread.id.clone(), tx);
-            } else {
-                return;
-            }
-        }
         _ => return,
     }
     close(s, tx);
-}
-
-pub(super) fn models(s: &State, t: Theme, mut list: El) -> El {
-    let task = s.panel == Panel::Tasks;
-    let (selected, query, project, catalog) = if task {
-        (
-            s.tasks.form.model_selection.clone(),
-            s.tasks.query.text.to_lowercase(),
-            &s.tasks.form.project_id,
-            &s.tasks.catalog,
-        )
-    } else {
-        (
-            s.model(),
-            s.field.text.to_lowercase(),
-            &s.target.project,
-            &s.catalog,
-        )
-    };
-    for provider in &s.providers {
-        if !provider.enabled_for(project) {
-            continue;
-        }
-        let models = catalog
-            .models(provider)
-            .iter()
-            .filter(|m| {
-                format!("{} {} {}", provider.name, m.slug, m.name)
-                    .to_lowercase()
-                    .contains(&query)
-            })
-            .collect::<Vec<_>>();
-        if !query.is_empty() && models.is_empty() && !provider.name.to_lowercase().contains(&query)
-        {
-            continue;
-        }
-        list = list.child(
-            row()
-                .w_full()
-                .gap(8.)
-                .center_y()
-                .h(30.)
-                .px(9.)
-                .child(dot(if provider.status == "ready" {
-                    t.ok
-                } else {
-                    t.warning
-                }))
-                .child(label(&provider.name, 12.5, 620., t.muted)),
-        );
-        if !task && (!provider.installed || provider.status != "ready") {
-            let id = provider.id.clone();
-            list = list.child(
-                t.button(format!("setup-{id}"), format!("Set up {}", provider.name))
-                    .on_press(move |s: &mut State| {
-                        s.show_providers();
-                        if s.panel == Panel::Providers {
-                            s.provider_settings.selected = Some(id.clone());
-                            s.provider_page(crate::providers::Page::Detail);
-                        }
-                    }),
-            );
-        }
-        if models.is_empty() {
-            list = list.child(
-                label(
-                    provider.message.as_deref().unwrap_or("No models available"),
-                    12.,
-                    440.,
-                    t.muted,
-                )
-                .w_full()
-                .wrap()
-                .px(9.),
-            );
-        }
-        for model in models {
-            let pick = Model {
-                instance_id: provider.id.clone(),
-                model: model.slug.clone(),
-                options: Vec::new(),
-            };
-            let active = selected
-                .as_ref()
-                .is_some_and(|m| m.instance_id == pick.instance_id && m.model == pick.model);
-            list = list.child(
-                line(
-                    t,
-                    format!("model-{}-{}", pick.instance_id, pick.model),
-                    &model.name,
-                    active,
-                )
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    if task {
-                        if !active {
-                            s.task_model(pick.clone())
-                        }
-                        s.task_back(tx);
-                    } else {
-                        if !active {
-                            s.pick_model(pick.clone())
-                        }
-                        close(s, tx);
-                    }
-                }),
-            );
-        }
-    }
-    list
 }
 
 fn access(s: &State, t: Theme, mut list: El) -> El {
@@ -535,319 +411,6 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
     list
 }
 
-fn palette(s: &State, t: Theme, mut list: El) -> El {
-    let query = s.field.text.to_lowercase();
-    let here = !s.popped();
-    if s.project_destination(&crate::projects::Page::Create)
-        && "new project create project".contains(&query)
-    {
-        list = list.child(
-            line(t, "palette-create-project", "New project", false).on_press(State::new_project),
-        );
-    }
-    if s.can_change_workspace()
-        && "move thread to project change workspace folder scratch promote".contains(&query)
-    {
-        list = list.child(
-            line(t, "palette-project-move", "Change workspace", false)
-                .on_press(State::change_workspace),
-        );
-    }
-    if "open link paste url armada".contains(&query) {
-        list = list
-            .child(line(t, "palette-link", "Open link", false).on_press(State::open_link_panel));
-    }
-    if s.thread().is_some() && "copy thread link".contains(&query) {
-        list = list.child(
-            line(t, "palette-copy-link", "Copy thread link", false)
-                .on_press(State::copy_thread_link),
-        );
-    }
-    if here
-        && s.workspace.operate
-        && let Some(thread) = s.thread()
-        && !thread.archived
-    {
-        if "tags and groups organize".contains(&query) {
-            list = list.child(
-                line(t, "palette-organize", "Tags and groups", false).on_press(State::organize),
-            );
-        }
-        if "snooze wake".contains(&query) && (thread.can_snooze || thread.snoozed_until.is_some()) {
-            list = list.child(
-                line(t, "palette-snooze", "Snooze or wake thread", false)
-                    .on_press(State::snooze_menu),
-            );
-        }
-    }
-    if here
-        && s.thread().is_some()
-        && "related conversations side chats forks subagents merge back".contains(&query)
-    {
-        list = list.child(
-            line(t, "palette-links", "Related conversations", false)
-                .on_press(State::show_relations),
-        );
-    }
-    if "search threads and messages".contains(&query) {
-        list = list.child(
-            line(t, "search-threads", "Search threads and messages", false)
-                .on_press(State::open_search),
-        );
-    }
-    if here && s.thread().is_some() && "find in conversation".contains(&query) {
-        list = list.child(
-            line(t, "palette-find", "Find in conversation", false).on_press(State::show_find),
-        );
-    }
-    if "scheduled tasks automations webhooks".contains(&query) {
-        list = list
-            .child(line(t, "palette-tasks", "Scheduled tasks", false).on_press(State::show_tasks));
-    }
-    if "capture window screenshot snapshot global shortcut".contains(&query) {
-        list = list.child(
-            line(t, "palette-capture", "Window capture", false).on_press(State::show_capture),
-        );
-    }
-    if s.can_attach() && "attach files".contains(&query) {
-        list = list.child(
-            line(t, "palette-attach", "Attach files", false).on_press(State::pick_attachments),
-        );
-    }
-    if s.can_attach() && "attach a file by path".contains(&query) {
-        list = list.child(
-            line(t, "palette-attach-path", "Attach a file by path", false).on_press(
-                |s: &mut State, tx: &mut Tx| {
-                    s.toggle(Panel::Attach);
-                    tx.focus("panel-field", false);
-                },
-            ),
-        );
-    }
-    if here
-        && s.workspace.operate
-        && s.thread().is_some()
-        && !s.busy()
-        && "restart agent session".contains(&query)
-    {
-        list = list.child(
-            line(t, "palette-restart-session", "Restart agent session", false)
-                .on_press(|s: &mut State| s.thread_action("restartSession")),
-        );
-    }
-    if "providers settings accounts sign in models configure".contains(&query) {
-        list = list.child(
-            line(t, "palette-providers", "Providers", false).on_press(State::show_providers),
-        );
-    }
-    if "connections pair remote environment".contains(&query) {
-        list = list.child(
-            line(t, "palette-connections", "Connections", false).on_press(State::show_connections),
-        );
-    }
-    if s.thread().is_some_and(|thread| !thread.archived)
-        && "pop out thread open in new window".contains(&query)
-    {
-        list = list.child(
-            line(
-                t,
-                "palette-popout",
-                if here {
-                    "Open thread in a new window"
-                } else {
-                    "Show thread window"
-                },
-                false,
-            )
-            .on_press(State::open_thread_window),
-        );
-    }
-    if s.can_move() && "move to another machine transfer conversation handoff".contains(&query) {
-        list = list.child(
-            line(t, "palette-move", "Move to another machine", false).on_press(State::show_move),
-        );
-    }
-    if s.workspace.peer_support && "linked machines link environment agent peer".contains(&query) {
-        list = list
-            .child(line(t, "palette-peers", "Linked machines", false).on_press(State::show_peers));
-    }
-    if "device access pair permissions authorized clients revoke".contains(&query) {
-        list = list.child(
-            line(t, "palette-devices", "Device access", false).on_press(State::show_devices),
-        );
-    }
-    if here && s.project().is_some() && (!s.local() || s.workspace.operate) {
-        if "open workspace in editor file manager".contains(&query) {
-            list = list.child(
-                line(
-                    t,
-                    "palette-open-workspace",
-                    "Open workspace in editor",
-                    false,
-                )
-                .on_press(|s: &mut State| s.show_editors(false)),
-            );
-        }
-        if s.external_file() && "open file in editor reveal".contains(&query) {
-            list = list.child(
-                line(t, "palette-open-file", "Open file in editor", false)
-                    .on_press(|s: &mut State| s.show_editors(true)),
-            );
-        }
-    }
-    if s.local() && "command line t3 cli install path".contains(&query) {
-        list = list.child(line(t, "palette-cli", "Command line", false).on_press(State::show_cli));
-    }
-    if s.local() && "network access lan tailscale serve".contains(&query) {
-        list = list.child(
-            line(t, "palette-network", "Network access", false).on_press(State::show_network),
-        );
-    }
-    if here
-        && s.thread().is_some()
-        && s.browser.available
-        && "browser preview web page local server".contains(&query)
-    {
-        list = list.child(
-            line(t, "palette-preview", "Browser preview", false).on_press(State::show_browser),
-        );
-    }
-    if s.local() && "open in browser".contains(&query) {
-        list = list.child(
-            line(t, "palette-browser", "Open in browser", false).on_press(State::open_client),
-        );
-    }
-    for (key, title, panel) in [
-        ("palette-models", "Choose model", Panel::Models),
-        (
-            "palette-traits",
-            "Model options and reasoning",
-            Panel::Traits,
-        ),
-        (
-            "palette-commands",
-            "Provider commands and skills",
-            Panel::Commands,
-        ),
-        ("palette-permission", "Change permissions", Panel::Access),
-        ("palette-settings", "Settings", Panel::Settings),
-        ("palette-project", "Open project by path", Panel::Project),
-        ("palette-workspace", "Workspace", Panel::Workspace),
-    ] {
-        if (here || matches!(panel, Panel::Project | Panel::Settings))
-            && title.to_lowercase().contains(&query)
-        {
-            list = list.child(line(t, key, title, false).on_press(
-                move |s: &mut State, tx: &mut Tx| {
-                    s.toggle(panel);
-                    tx.focus("panel-field", false);
-                },
-            ));
-        }
-    }
-    if here && s.project().is_some() {
-        if s.thread().is_some() && "thread changes and checkpoints".contains(&query) {
-            list = list.child(
-                line(
-                    t,
-                    "palette-checkpoints",
-                    "Thread changes and checkpoints",
-                    false,
-                )
-                .on_press(|s: &mut State| s.show_checkpoints(crate::checkpoints::Page::All)),
-            );
-        }
-        for (key, title, page) in [
-            (
-                "palette-diff",
-                "Review changes",
-                crate::review::Page::Changes,
-            ),
-            (
-                "palette-history",
-                "Commit history",
-                crate::review::Page::History,
-            ),
-            (
-                "palette-branches",
-                "Switch or create branch",
-                crate::review::Page::Branches,
-            ),
-        ] {
-            if title.to_lowercase().contains(&query) {
-                list = list.child(
-                    line(t, key, title, false)
-                        .on_press(move |s: &mut State, tx: &mut Tx| s.show_review(page, tx)),
-                );
-            }
-        }
-        for (key, title, mode) in [
-            ("palette-files", "Browse files", Mode::Browse),
-            ("palette-find-file", "Find file", Mode::Find),
-            ("palette-search", "Search in files", Mode::Search),
-            ("palette-create", "Create file", Mode::New),
-        ] {
-            if (mode != Mode::New || s.workspace.writable) && title.to_lowercase().contains(&query)
-            {
-                list = list.child(
-                    line(t, key, title, false)
-                        .on_press(move |s: &mut State, tx: &mut Tx| s.show_files(mode, tx)),
-                );
-            }
-        }
-    }
-    if here
-        && s.project().is_some()
-        && !s.thread().is_some_and(|t| t.archived)
-        && "toggle terminal".contains(&query)
-    {
-        list = list.child(
-            line(t, "palette-terminal", "Toggle terminal", false).on_press(State::toggle_terminal),
-        );
-    }
-    use crate::shell::Zoom;
-    for (key, title, action) in [
-        ("palette-zoom-in", "Zoom in", Zoom::In),
-        ("palette-zoom-out", "Zoom out", Zoom::Out),
-        (
-            "palette-zoom-reset",
-            "Actual size (reset zoom)",
-            Zoom::Reset,
-        ),
-    ] {
-        if title.to_lowercase().contains(&query) {
-            list = list.child(line(t, key, title, false).on_press(move |s: &mut State| {
-                s.close_panel();
-                s.zoom(action);
-            }));
-        }
-    }
-    if "toggle full screen fullscreen".contains(&query) {
-        list = list.child(line(t, "fullscreen", "Toggle full screen", false).on_press(
-            |s: &mut State, tx: &mut Tx| {
-                s.close_panel();
-                tx.toggle_full_screen();
-            },
-        ));
-    }
-    if query.is_empty() {
-        list = list.child(t.separator());
-    }
-    for thread in s
-        .workspace
-        .threads
-        .iter()
-        .filter(|thread| !thread.hidden && thread.title.to_lowercase().contains(&query))
-    {
-        let id = thread.id.clone();
-        list = list.child(
-            line(t, format!("jump-{id}"), &thread.title, false)
-                .on_press(move |s: &mut State, tx: &mut Tx| s.select_thread(id.clone(), tx)),
-        );
-    }
-    list
-}
-
 fn workspace(s: &State, t: Theme, mut list: El) -> El {
     if s.project().is_some() && (!s.local() || s.workspace.operate) {
         list = list.child(
@@ -1107,6 +670,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 .border(1., t.line)
                 .fill(t.bg)
                 .on_edit(|s: &mut State| &mut s.field)
+                .on_key_preview(picker::navigate)
+                .on_input_change(picker::changed)
                 .on_submit(submit),
         );
     }
@@ -1114,7 +679,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     let list = match panel {
         Panel::Private => super::private_input::view(s, t, list),
         Panel::SshLogin => super::connections::login(s, t, list),
-        Panel::Models => models(s, t, list),
+        Panel::Models => models::view(s, t, list),
         Panel::Traits => super::catalog::traits(s, t, list),
         Panel::Commands => super::catalog::commands(s, t, list),
         Panel::Access => access(s, t, list),
@@ -1136,7 +701,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Workspace => workspace(s, t, list),
         Panel::Actions => actions(s, t, list),
         Panel::Organize => super::organize::view(s, t, list),
-        Panel::Palette => palette(s, t, list),
+        Panel::Palette => super::palette::view(s, t, list),
         Panel::Rewind => rewind(s, t, list),
         Panel::Quit => {
             let saving = s.editors().any(|(_, f)| f.saving());
