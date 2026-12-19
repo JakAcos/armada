@@ -37,6 +37,7 @@ import * as PrivateInput from "./privateInput.ts";
 import * as Composer from "./composerContext.ts";
 import { destinations } from "./fileLinks.ts";
 import { queueProjection } from "./queue.ts";
+import { reportCard } from "./reports.ts";
 
 export function approvalText(text: string | undefined) {
   if (text === undefined) return undefined;
@@ -177,6 +178,8 @@ function display(
           : {}),
       };
     }
+    case "feedback_request":
+      return reportCard(item, visibility);
     case "secret_request":
       return PrivateInput.card(item, visibility);
     case "handoff_request":

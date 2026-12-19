@@ -32,6 +32,7 @@ mod projects;
 mod providers;
 mod queue;
 mod relations;
+mod reports;
 mod requests;
 mod review;
 mod sidebar;

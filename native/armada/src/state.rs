@@ -20,6 +20,7 @@ pub enum Panel {
     Rewind,
     Settings,
     Preferences,
+    Report,
     Cli,
     Editors,
     OpenLink,
@@ -241,6 +242,7 @@ pub struct State {
     pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
     pub preferences: crate::preferences::Preferences,
+    pub report: crate::reports::Preview,
     pub tasks: crate::tasks::Tasks,
     pub workflows: crate::workflows::Workflows,
     pub devices: crate::devices::Devices,
@@ -317,6 +319,7 @@ impl Default for State {
             devices: Default::default(),
             peers: Default::default(),
             preferences: Default::default(),
+            report: Default::default(),
             tasks: Default::default(),
             workflows: Default::default(),
             capture: Default::default(),
@@ -474,6 +477,7 @@ impl State {
             || self.review.busy()
             || self.private_input.pending.is_some()
             || self.peers.pending.is_some()
+            || self.report.pending.is_some()
             || self.preferences.pending.is_some()
             || self.tasks.pending.is_some()
             || self.workflows.busy()
@@ -505,6 +509,7 @@ impl State {
                 Panel::Connections
                     | Panel::Devices
                     | Panel::Peers
+                    | Panel::Report
                     | Panel::Preferences
                     | Panel::Tasks
                     | Panel::Workflows
@@ -600,6 +605,9 @@ impl State {
             let flows = std::mem::take(&mut self.workflows);
             self.release(flows.watch);
             self.release(flows.read);
+        }
+        if self.panel == Panel::Report {
+            self.report = Default::default();
         }
         if self.panel == Panel::Preferences {
             let old = std::mem::take(&mut self.preferences);
@@ -1211,6 +1219,16 @@ impl State {
                 ) {
                     return;
                 }
+                if self.report.pending == Some(id) {
+                    self.report.pending = None;
+                    if error.is_some() {
+                        self.report.error = error;
+                    } else {
+                        self.close_panel();
+                        tx.focus("composer", false);
+                    }
+                    return;
+                }
                 if self.private_input.pending == Some(id) {
                     self.private_input.pending = None;
                     if self.panel == Panel::Private {
@@ -1248,6 +1266,7 @@ impl State {
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
                 self.peers = Default::default();
+                self.report = Default::default();
                 self.preferences = Default::default();
                 self.tasks = Default::default();
                 if self.panel == Panel::Workflows {
@@ -1264,6 +1283,7 @@ impl State {
                     self.panel,
                     Panel::Devices
                         | Panel::Peers
+                        | Panel::Report
                         | Panel::Preferences
                         | Panel::Tasks
                         | Panel::Move

@@ -2,11 +2,55 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { decode } from "./commands.ts";
 import { inspect } from "./privateInput.ts";
+import { reportCard } from "./reports.ts";
 import { ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { approvalText, content, splice } from "./timeline.ts";
+import { initializeGT } from "gt-i18n";
+
+await initializeGT({ defaultLocale: "en" });
 
 describe("Rune desktop protocol", () => {
+  it("offers the scrubbed outline first, even for an answered report with conversation text", () => {
+    const trace = {
+      turns: 1,
+      textTurns: 1,
+      truncated: false,
+      entries: [{ turn: 1, type: "user", length: 11, text: "private log" }],
+    } as const;
+    const preview = {
+      kind: "bug",
+      subject: "editor",
+      expected: "Open",
+      actual: "Closed",
+      workaround: "",
+      trace,
+    } as const;
+    const answered = reportCard({ preview, feedbackStatus: "sent" }, "local");
+    assert.isFalse(answered.report.pending);
+    assert.notInclude(JSON.stringify(answered.report.outline), "private log");
+    assert.include(JSON.stringify(answered.report.conversation), "private log");
+    const pending = {
+      preview: { ...preview, trace: null },
+      feedbackStatus: "pending",
+      conversationTrace: trace,
+    } as const;
+    assert.isTrue(reportCard(pending, "local").report.pending);
+    assert.isFalse(reportCard(pending, "inherited").report.pending);
+    assert.isFalse(reportCard(pending, "synthetic").report.pending);
+    assert.isUndefined(
+      reportCard({ preview: pending.preview, feedbackStatus: "pending" }, "local").report
+        .conversation,
+    );
+    const command = { action: "declineReport", threadId: "thread", itemId: "item" };
+    assert.isTrue(Option.isSome(decode(JSON.stringify({ id: 7, command }))));
+    assert.isTrue(
+      Option.isNone(
+        decode(JSON.stringify({ id: 8, command: { ...command, action: "sendReport" } })),
+      ),
+    );
+  });
+
   it("replaces only changed rows when an answer streams, history grows, or a checkpoint rewinds", () => {
     const rows = ["request", "partial", "tool"];
     const apply = (next: string[]) => {

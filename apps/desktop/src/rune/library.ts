@@ -169,6 +169,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
     clients.server.configValueAtom(environmentId),
     offersLinkedEnvironments,
   );
+  const answerReport = clients.server.answerFeedbackRequest.permissionAtom(environmentId);
   const answer = clients.server.answerSecretRequest.permissionAtom(environmentId);
   const store = clients.server.storePastedSecret.permissionAtom(environmentId);
   const privateInputs = Atom.make((get) => {
@@ -271,6 +272,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       cancelMove: get(cancelMove),
       adopt: get(adopt),
       peerAnswer: get(peerAnswer),
+      answerReport: get(answerReport),
       configure: get(writeSettings),
       writable: get(writeFile),
       terminalAccess: get(clients.terminalAccess),
