@@ -99,9 +99,21 @@ export const session = Effect.fn("Armada.session")(function* (
   input: Queue.Dequeue<string>,
   output: Queue.Enqueue<object>,
   webOrigin: string | undefined,
+  resume: EnvironmentId | null | undefined,
 ) {
-  yield* Connections.observe(output).pipe(Effect.forkScoped);
   let active = target.environmentId;
+  if (resume && resume !== active) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const entry = (yield* SubscriptionRef.get(registry.entries)).get(resume);
+    if (Connections.resolveSwitch(entry) === undefined) active = resume;
+    else
+      yield* Queue.offer(output, {
+        type: "environmentChanged",
+        environmentId: active,
+        primary: true,
+      });
+  }
+  yield* Connections.observe(output).pipe(Effect.forkScoped);
   while (true) {
     const selected = yield* workspace(
       active,

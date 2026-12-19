@@ -35,15 +35,23 @@ fn runtime() -> io::Result<Command> {
     Ok(command)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Bootstrap {
+    document: Option<String>,
+    environment_id: Option<String>,
+}
+
 pub struct Transport {
     pub app: AppHandle<State>,
     pub images: rune::ImageCache,
     writer: SyncSender<Request>,
     child: Child,
+    vault: thread::JoinHandle<()>,
 }
 
 impl Transport {
-    pub fn start(handle: AppHandle<State>) -> io::Result<Self> {
+    pub fn start(handle: AppHandle<State>, environment_id: Option<String>) -> io::Result<Self> {
         let app = handle.clone();
         let waker = handle.clone();
         let images = rune::ImageCache::new(std::sync::Arc::new(move || waker.update(|_, _| {})))
@@ -55,13 +63,31 @@ impl Transport {
                     .with_max_source_alloc(160 * 1024 * 1024),
             );
         let mut child = runtime()?
+            .arg("--native")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
         let mut input = child.stdin.take().expect("piped stdin");
         let output = child.stdout.take().expect("piped stdout");
         let (writer, requests) = sync_channel::<Request>(64);
+        let (load, initial) = sync_channel(1);
+        let (save, snapshots) = sync_channel(4);
+        let storage = handle.clone();
+        let vault = thread::spawn(move || crate::profile::vault::run(storage, load, snapshots));
         thread::spawn(move || {
+            let Ok(document) = initial.recv() else { return };
+            if serde_json::to_writer(
+                &mut input,
+                &Bootstrap {
+                    document,
+                    environment_id,
+                },
+            )
+            .is_err()
+                || input.write_all(b"\n").is_err()
+            {
+                return;
+            }
             for request in requests {
                 if serde_json::to_writer(&mut input, &request).is_err()
                     || input.write_all(b"\n").is_err()
@@ -80,6 +106,9 @@ impl Transport {
                     Ok(_) => {}
                 }
                 match serde_json::from_slice::<Event>(&frame) {
+                    Ok(Event::SaveConnections { document }) => {
+                        let _ = save.send(document);
+                    }
                     Ok(event) => {
                         let fatal = matches!(event, Event::Fatal { .. });
                         handle.update(move |s, tx| s.receive(event, tx));
@@ -113,6 +142,7 @@ impl Transport {
             images,
             writer,
             child,
+            vault,
         })
     }
 
@@ -125,5 +155,6 @@ impl Transport {
     pub fn shutdown(mut self) {
         drop(self.writer);
         let _ = self.child.wait();
+        let _ = self.vault.join();
     }
 }

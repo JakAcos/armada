@@ -288,6 +288,20 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
             }
         }
     };
+    if c.temporary {
+        list = list.child(
+            label(
+                "Secure storage is unavailable. Connection changes last until you quit.",
+                13.,
+                470.,
+                t.warning,
+            )
+            .key("storage-unavailable")
+            .w_full()
+            .wrap()
+            .padding(7.),
+        );
+    }
     if let Some(error) = &c.error {
         list = list.child(
             label(error, 13., 470., t.error)

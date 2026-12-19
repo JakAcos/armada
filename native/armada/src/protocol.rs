@@ -183,12 +183,16 @@ pub struct Patch {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    SaveConnections {
+        document: String,
+    },
+    StorageUnavailable,
     Environments {
         environments: Vec<crate::connections::Environment>,
     },
     EnvironmentStatus(crate::connections::Status),
     EnvironmentChanged {
-        id: u64,
+        id: Option<u64>,
         environment_id: String,
         primary: bool,
     },

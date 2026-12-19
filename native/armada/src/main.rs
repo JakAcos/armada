@@ -154,7 +154,7 @@ fn main() {
         handle.update(move |s, _| {
             if s.transport.is_none() {
                 s.alerts.register(session.clone(), false);
-                match Transport::start(session) {
+                match Transport::start(session, s.target.environment.clone()) {
                     Ok(transport) => s.transport = Some(transport),
                     Err(error) => {
                         s.connection = "offline".into();

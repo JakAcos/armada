@@ -1,4 +1,5 @@
 mod disk;
+pub(crate) mod vault;
 
 use crate::attachments::SavedFile;
 use crate::protocol::Model;
@@ -134,16 +135,13 @@ impl Snapshot {
         }
     }
     fn apply(self, s: &mut State, directory: &Path) {
-        for target in self
-            .other_targets
-            .into_iter()
-            .chain(std::iter::once(self.target))
-        {
+        for target in self.other_targets {
             s.connections
                 .recent
                 .insert(target.environment.clone(), target);
         }
-        s.profile.resume = s.connections.recent.remove(&None);
+        s.target.environment = self.target.environment.clone();
+        s.profile.resume = Some(self.target);
         s.profile.placement = self.placement;
         s.theme = self.theme;
         s.hide_skills = self.hide_skills;

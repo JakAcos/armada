@@ -61,6 +61,7 @@ pub struct Connections {
     pub secret: TextEdit,
     pub code: bool,
     pub error: Option<String>,
+    pub temporary: bool,
     pub request: Option<u64>,
     switching: bool,
 }
@@ -78,6 +79,7 @@ impl Default for Connections {
             code: false,
             request: None,
             error: None,
+            temporary: false,
             switching: false,
         }
     }
@@ -189,6 +191,7 @@ impl State {
             && (self.sending()
                 || self.pending_rewind.is_some()
                 || self.queue_busy.is_some()
+                || self.queue_edits.values().any(crate::queue::Edit::saving)
                 || self.review.busy()
                 || !self.downloads.is_empty()
                 || self.files.tabs.iter().any(Editor::saving)
@@ -255,6 +258,9 @@ impl State {
             self.connections
                 .recent
                 .insert(previous.clone(), self.target.clone());
+        }
+        if let Some(resume) = self.profile.resume.take() {
+            self.connections.recent.insert(previous.clone(), resume);
         }
         self.terminal.suspend();
         self.files.suspend();

@@ -632,6 +632,8 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::SaveConnections { .. } => unreachable!("handled by the private transport"),
+            Event::StorageUnavailable => self.connections.temporary = true,
             Event::Environments { environments } => self.connections.update(environments),
             Event::EnvironmentStatus(status) => {
                 self.connections
@@ -643,7 +645,7 @@ impl State {
                 environment_id,
                 primary,
             } => {
-                if self.connections.request == Some(id) {
+                if self.connections.request == id {
                     self.enter_environment((!primary).then_some(environment_id), tx);
                 }
             }
