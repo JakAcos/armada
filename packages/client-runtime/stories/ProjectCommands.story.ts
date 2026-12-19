@@ -1,4 +1,9 @@
-import { AuthFilesystemWriteScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ProjectId,
+} from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 
 import type { EnvironmentProject } from "../src/state/models.ts";
@@ -95,7 +100,7 @@ describe("Spec: Project Commands and Optimistic File Overlays", () => {
     return Story.make({ name: "project-open-scratch-arrival", hosts: [target] })(
       Commands.serveProjectFiles(target, {
         scratchProjectId: SCRATCH_PROJECT_ID,
-        scopes: [AuthFilesystemWriteScope],
+        scopes: [AuthOrchestrationOperateScope],
       }),
       Commands.connect(target),
 
