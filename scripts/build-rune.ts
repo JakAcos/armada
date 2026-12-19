@@ -96,6 +96,7 @@ const assemble = Effect.fn("rune.assemble")(function* () {
         bundle: true,
         minify: true,
         legalComments: "external",
+        external: ["ffi-rs"],
         banner: {
           js: 'import {createRequire} from "node:module"; const require = createRequire(import.meta.url);',
         },

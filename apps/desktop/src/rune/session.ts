@@ -5,6 +5,8 @@ import {
 import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
+import { DesktopServerExposure } from "../backend/DesktopServerExposure.ts";
+import * as Network from "./network.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
@@ -144,8 +146,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const next = yield* Deferred.make<{ environmentId: EnvironmentId; id: number }>();
   const clients = yield* makeClients(environmentId, output);
   const { auth } = clients;
+  const exposure = yield* DesktopServerExposure;
   const devices = Devices.make(
     clients,
+    environmentId === primary && webOrigin ? exposure.getAdvertisedEndpoints : Effect.succeed([]),
     SubscriptionRef.get(registry.entries).pipe(
       Effect.map((entries) => {
         if (environmentId === primary) return webOrigin;
@@ -227,6 +231,13 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       )
         yield* action.pipe(Effect.forkScoped);
       else yield* action;
+      return;
+    }
+    if (command.action === "network") {
+      yield* clients.watch(
+        id,
+        Stream.fromEffect(Network.handle(clients, primary, id, command.request)),
+      );
       return;
     }
     if (command.action === "devices") {

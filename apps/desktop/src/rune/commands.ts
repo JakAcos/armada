@@ -1,3 +1,4 @@
+import * as Network from "./network.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
@@ -83,6 +84,7 @@ const Send = Schema.Struct({
 );
 const Command = Schema.Union([
   Connections.Command,
+  Network.Command,
   Devices.Command,
   Terminal.Command,
   Media.Command,
