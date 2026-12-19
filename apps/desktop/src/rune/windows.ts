@@ -1,4 +1,3 @@
-import type { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
@@ -7,7 +6,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Commands from "./commands.ts";
-import { session } from "./session.ts";
+import * as Cause from "effect/Cause";
 
 const control = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -23,12 +22,16 @@ function frame(windowId: number, event: object) {
   return { type: "window", windowId, event };
 }
 
-export const serve = Effect.fn("Armada.windows")(function* (
-  target: PrimaryConnectionTarget,
+export const serve = Effect.fn("Armada.windows")(function* <E, R>(
   input: Queue.Dequeue<string>,
   output: Queue.Enqueue<object>,
-  webOrigin: string | undefined,
   resume: EnvironmentId | null | undefined,
+  session: (
+    commands: Queue.Dequeue<Commands.Request>,
+    events: Queue.Enqueue<object>,
+    environmentId: EnvironmentId | null | undefined,
+    popout: boolean,
+  ) => Effect.Effect<never, E, R>,
 ) {
   const main = yield* Queue.bounded<Commands.Request>(64);
   const windows = new Map<number, Queue.Queue<Commands.Request>>();
@@ -42,17 +45,19 @@ export const serve = Effect.fn("Armada.windows")(function* (
     const events = yield* Queue.bounded<object>(64);
     windows.set(id, commands);
     yield* Effect.raceFirst(
-      session(target, commands, events, webOrigin, environmentId, true),
+      session(commands, events, environmentId, true),
       Stream.fromQueue(events).pipe(
         Stream.runForEach((event) => Queue.offer(output, frame(id, event))),
       ),
     ).pipe(
       Effect.scoped,
-      Effect.catchCause(() =>
-        Queue.offer(
-          output,
-          frame(id, { type: "fatal", message: "The thread window disconnected." }),
-        ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Queue.offer(
+              output,
+              frame(id, { type: "fatal", message: "The thread window disconnected." }),
+            ),
       ),
       Effect.ensuring(Effect.sync(() => windows.delete(id))),
       Effect.ensuring(Queue.shutdown(commands)),
@@ -84,7 +89,7 @@ export const serve = Effect.fn("Armada.windows")(function* (
     yield* Queue.offer(output, windowId === undefined ? event : frame(windowId, event));
   });
   return yield* Effect.raceFirst(
-    session(target, main, output, webOrigin, resume, false),
+    session(main, output, resume, false),
     Queue.take(input).pipe(Effect.flatMap(route), Effect.forever),
   );
 });
