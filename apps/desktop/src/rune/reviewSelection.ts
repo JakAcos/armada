@@ -1,3 +1,4 @@
+import { detectPastedSecrets } from "@t3tools/client-runtime/secret-request";
 import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
@@ -43,6 +44,13 @@ export const Edit = Schema.Struct({
   record: ReviewCommentContextRecord,
   comment: Comment,
 });
+
+export function containsCredential(record: ReviewCommentContextRecord) {
+  const source = isFileReviewSectionId(record.sectionId)
+    ? record.diff
+    : record.diff.replace(/^[+ -]/gm, "");
+  return Boolean(detectPastedSecrets(source) || detectPastedSecrets(record.text));
+}
 
 export function build(request: typeof Selection.Type | typeof Edit.Type, id: string) {
   const text = request.comment.trim();

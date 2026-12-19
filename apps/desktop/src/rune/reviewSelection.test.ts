@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { build, type Selection } from "./reviewSelection.ts";
+import { build, containsCredential, type Selection } from "./reviewSelection.ts";
 
 const lines: (typeof Selection.Type)["target"]["lines"] = [
   {
@@ -72,4 +72,25 @@ it("switches file comments to plain code excerpts when the note is removed", () 
   assert.equal(next.rangeLabel, "L79");
   assert.equal(next.diff, "unchanged");
   assert.equal(next.startIndex, 78);
+});
+
+it("checks diff content without its change markers for credentials before it reaches the prompt", () => {
+  const credential = "ghp_" + "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 36);
+  const original = build(
+    {
+      kind: "excerpt",
+      comment: "check",
+      target: {
+        sectionId: "working-tree",
+        sectionTitle: "Uncommitted changes",
+        filePath: ".env",
+        startIndex: 0,
+        lines: [{ ...lines[1]!, content: "GITHUB_TOKEN=" + credential }],
+      },
+    },
+    "one",
+  );
+  assert.isTrue(containsCredential(original));
+  assert.isTrue(containsCredential({ ...original, diff: "", text: credential }));
+  assert.isFalse(containsCredential({ ...original, diff: "+GITHUB_TOKEN=example" }));
 });

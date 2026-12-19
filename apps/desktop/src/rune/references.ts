@@ -61,7 +61,7 @@ export const resolve = Effect.fn("Armada.references.resolve")(function* (
     case "revise": {
       const random = yield* SecureRandom.SecureRandom;
       const record = Review.build(request, yield* random.uuidV4());
-      if (detectPastedSecrets(record.diff) || detectPastedSecrets(record.text)) {
+      if (Review.containsCredential(record)) {
         return {
           ...event,
           error: "This selection or note may contain a secret. Exclude it or use private paste.",
