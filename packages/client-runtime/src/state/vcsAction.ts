@@ -23,12 +23,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runStreamGuarded, RpcPermissionGuard } from "../rpc/client.ts";
-import {
-  createRuntimeCommand,
-  runStreamInEnvironment,
-  type AtomCommand,
-  type AtomCommandResult,
-} from "./runtime.ts";
+import { createRuntimeCommand, runStreamInEnvironment, type AtomCommandResult } from "./runtime.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import { invalidateCachedVcsRefs } from "./vcsRefInvalidation.ts";
@@ -468,10 +463,7 @@ export function applyVcsActionProgressEvent(
 export function createVcsActionManager<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
 ) {
-  const runStackedActionCommands = new Map<
-    string,
-    AtomCommand<RunVcsStackedActionInput, GitRunStackedActionResult, unknown>
-  >();
+  const runStackedActionCommands = new Map<string, ReturnType<typeof makeRunStackedAction>>();
   const getRunStackedActionCommand = (requestedTarget: VcsActionTarget) => {
     const targetKey = getVcsActionTargetKey(requestedTarget);
     const commandKey =
@@ -485,21 +477,24 @@ export function createVcsActionManager<R, E>(
     if (existing !== undefined) {
       return existing;
     }
+    const command = makeRunStackedAction(requestedTarget, targetKey, commandKey);
+    runStackedActionCommands.set(commandKey, command);
+    return command;
+  };
+  const makeRunStackedAction = (
+    requestedTarget: VcsActionTarget,
+    targetKey: string | null,
+    commandKey: string,
+  ) => {
     const target = targetKey === null ? null : parseVcsActionTargetKey(targetKey);
     const stateAtom = targetKey === null ? EMPTY_VCS_ACTION_ATOM : vcsActionStateAtom(targetKey);
-    const command = createRuntimeCommand<
-      EnvironmentRegistry | Persistence.EnvironmentCacheStore | R,
-      E,
-      RunVcsStackedActionInput,
-      GitRunStackedActionResult,
-      unknown
-    >(runtime, {
+    return createRuntimeCommand(runtime, {
       label: `vcs-action:run-stacked:${commandKey}`,
       scheduler: vcsCommandScheduler,
       concurrency: { mode: "serial", key: () => commandKey },
       execute: Effect.fn("VcsAction.runStackedAction")(function* (
         input: RunVcsStackedActionInput,
-        registry,
+        registry: AtomRegistry.AtomRegistry,
       ) {
         if (target === null) {
           return yield* new VcsActionUnavailableError({
@@ -583,8 +578,6 @@ export function createVcsActionManager<R, E>(
         );
       }),
     });
-    runStackedActionCommands.set(commandKey, command);
-    return command;
   };
 
   const setState = (
