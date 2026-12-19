@@ -21,10 +21,13 @@ import * as Stream from "effect/Stream";
 import type { Clients } from "./clients.ts";
 import { label } from "./composerContext.ts";
 import * as Review from "./reviewSelection.ts";
+import * as Page from "./browserNote.ts";
+import * as DateTime from "effect/DateTime";
 
 export const Command = Schema.Struct({
   action: Schema.Literal("reference"),
   request: Schema.Union([
+    Page.Note,
     Review.Selection,
     Review.Edit,
     Schema.Struct({
@@ -57,6 +60,16 @@ export const resolve = Effect.fn("Armada.references.resolve")(function* (
       ?.title;
   };
   switch (request.kind) {
+    case "page": {
+      const random = yield* SecureRandom.SecureRandom;
+      const note = Page.prepare(
+        request,
+        yield* random.uuidV4(),
+        DateTime.formatIso(yield* DateTime.now),
+      );
+      if (!note.record) return { ...event, error: note.error };
+      return { ...reply(note.record), image: note.image };
+    }
     case "excerpt":
     case "revise": {
       const random = yield* SecureRandom.SecureRandom;
