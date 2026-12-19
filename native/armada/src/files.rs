@@ -684,6 +684,7 @@ mod tests {
                 s.editors()
                     .any(|(host, f)| host == "This computer" && f.dirty())
             );
+            assert!(s.restart_blocker().is_some());
             s.files.tabs.push(Editor::new(
                 "/work".into(),
                 "src/first.rs".into(),
@@ -696,6 +697,10 @@ mod tests {
             assert_eq!(s.files.tabs[0].code.text, "local edit");
             assert_eq!(s.draft.input.text, "local draft");
             assert_eq!(s.editors().filter(|(_, f)| f.dirty()).count(), 2);
+            s.files.tabs[0].code = TextEdit::new("old");
+            assert!(!s.files.tabs[0].dirty());
+            assert!(s.restart_blocker().is_some());
+            s.files.tabs[0].code = TextEdit::new("local edit");
             s.connection_command(json!({"type":"forget","environmentId":"build"}));
             assert!(
                 s.connections

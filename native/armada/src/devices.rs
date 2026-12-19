@@ -114,6 +114,15 @@ pub struct Devices {
 }
 
 impl Devices {
+    pub fn failed(&mut self, id: u64, message: &str) {
+        if self.watch == Some(id) {
+            *self = Self::default();
+        } else if self.request.take_if(|r| *r == id).is_none() {
+            return;
+        }
+        self.error = Some(message.into());
+    }
+
     pub fn preset(&mut self, read_only: bool) {
         if let Some(data) = &self.data {
             self.selected = data

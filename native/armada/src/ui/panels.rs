@@ -30,6 +30,9 @@ fn line(t: Theme, key: impl rune::IntoMemoKey, title: impl Into<String>, checked
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
+    if s.panel == Panel::Network && s.network.saving.is_some() {
+        return;
+    }
     if s.connections.login.is_some() {
         s.answer_ssh(false);
         return;
@@ -202,11 +205,15 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
         .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
         .child(line(t, "settings-devices", "Device access", false).on_press(State::show_devices));
     if s.local() {
-        list = list.child(
-            line(t, "open-client", "Open in browser", false)
-                .help("Pair the web client with this computer in your default browser")
-                .on_press(State::open_client),
-        );
+        list = list
+            .child(
+                line(t, "network-settings", "Network access", false).on_press(State::show_network),
+            )
+            .child(
+                line(t, "open-client", "Open in browser", false)
+                    .help("Pair the web client with this computer in your default browser")
+                    .on_press(State::open_client),
+            );
     }
     list = list
         .child(t.separator())
@@ -401,6 +408,11 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
     if "device access pair permissions authorized clients revoke".contains(&query) {
         list = list.child(
             line(t, "palette-devices", "Device access", false).on_press(State::show_devices),
+        );
+    }
+    if s.local() && "network access lan tailscale serve".contains(&query) {
+        list = list.child(
+            line(t, "palette-network", "Network access", false).on_press(State::show_network),
         );
     }
     if s.local() && "open in browser".contains(&query) {
@@ -647,6 +659,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => ("Commands and skills", Some("Search commands and skills")),
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
+        Panel::Network => ("Network access", None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -688,7 +701,10 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 .child(spacer())
                 .child(t.tool("close-panel", "Close", &ic::CLOSE).on_press(close)),
         );
-    if matches!(panel, Panel::SshLogin | Panel::Connections | Panel::Devices) {
+    if matches!(
+        panel,
+        Panel::SshLogin | Panel::Connections | Panel::Devices | Panel::Network
+    ) {
         content = content.modal_tx(true, close).on_escape(close);
     }
     if let Some(placeholder) = placeholder {
@@ -717,6 +733,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => super::catalog::commands(s, t, list),
         Panel::Access => access(s, t, list),
         Panel::Settings => settings(s, t, list),
+        Panel::Network => super::network::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),
@@ -814,6 +831,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         col()
             .key(if panel == Panel::Devices {
                 super::devices::scroll_key(&s.devices.page)
+            } else if panel == Panel::Network && s.network.change.is_some() {
+                "confirm-network"
             } else {
                 "panel-scroll"
             })
