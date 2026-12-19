@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { assert, it } from "@effect/vitest";
 import { preview, saveDownload } from "./media.ts";
-import { describeFile } from "./attachments.ts";
+import { describeFile, inspect } from "./attachments.ts";
 
 it("trusts the image header over the extension and keeps other files out of the image pipeline", () => {
   const png = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
@@ -19,6 +19,26 @@ it("trusts the image header over the extension and keeps other files out of the 
   assert.equal(describeFile("notes.png", text.length, text).mimeType, "application/octet-stream");
   assert.equal(describeFile("notes.PDF", 100, new Uint8Array()).mimeType, "application/pdf");
 });
+
+it.effect("only opted-in images carry window details into the message", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* fs.makeTempFileScoped();
+    const file = { path, name: "Screenshot.png" };
+    const capture = { appName: "Editor", windowTitle: "Report", capturedAt: 86400000 };
+    yield* fs.writeFileString(path, "a replacement file");
+    assert.isUndefined((yield* inspect({ ...file, capture })).source);
+    yield* fs.writeFile(path, Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+    assert.isUndefined((yield* inspect(file)).source);
+    const shot = yield* inspect({ ...file, capture });
+    assert.deepEqual(shot.source, {
+      ...capture,
+      kind: "snap-shot",
+      capturedAt: "1970-01-02T00:00:00.000Z",
+    });
+    assert.notProperty(shot.upload, "source");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect("a download publishes only complete bytes and never replaces an existing file", () =>
   Effect.gen(function* () {
