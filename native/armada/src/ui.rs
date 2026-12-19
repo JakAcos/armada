@@ -3,6 +3,7 @@ mod messages;
 mod panels;
 mod requests;
 mod sidebar;
+mod terminal;
 
 use crate::state::{Panel, State};
 use rune::{
@@ -208,6 +209,17 @@ fn header(s: &State, t: Theme) -> El {
                 .shrink()
                 .window_drag(),
         );
+    if s.project().is_some() && !s.archived {
+        bar = bar.child(
+            t.tool("terminal-toggle", "Toggle terminal", &terminal::ICON)
+                .fill(if s.terminal.pane.is_some() {
+                    t.tint
+                } else {
+                    Color::TRANSPARENT
+                })
+                .on_press(State::toggle_terminal),
+        );
+    }
     if s.target.thread.is_some() {
         bar = bar.child(
             t.tool("actions", "Thread actions", &MENU)
@@ -243,8 +255,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .grow(1.)
         .h_full()
         .child(header(s, t))
-        .child(t.separator())
-        .child(messages::view(s, t, pad));
+        .child(t.separator());
+    let maximized = s.terminal.pane.is_some() && s.terminal.maximized;
+    if !maximized {
+        body = body.child(messages::view(s, t, pad));
+    }
     if let Some(error) = &s.error {
         body = body.child(
             row()
@@ -267,9 +282,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
         );
     }
-    body = body
-        .child(requests::view(s, t, pad, height).key("requests"))
-        .child(composer::view(s, t, pad, available).key("compose"));
+    if !maximized {
+        body = body
+            .child(requests::view(s, t, pad, height).key("requests"))
+            .child(composer::view(s, t, pad, available).key("compose"));
+    }
+    if let Some(pane) = &s.terminal.pane {
+        body = body.child(terminal::view(s, pane, t, height));
+    }
     root = root.child(body);
     if s.panel != Panel::Closed {
         root = root.child(panels::view(s, t, width, height).key("overlay"));

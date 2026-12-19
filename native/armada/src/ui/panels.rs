@@ -280,6 +280,11 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             ));
         }
     }
+    if s.project().is_some() && !s.archived && "toggle terminal".contains(&query) {
+        list = list.child(
+            line(t, "palette-terminal", "Toggle terminal", false).on_press(State::toggle_terminal),
+        );
+    }
     if query.is_empty() {
         list = list.child(t.separator());
     }

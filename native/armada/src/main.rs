@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod protocol;
 mod state;
+mod terminal;
 mod transport;
 mod ui;
 
@@ -10,7 +11,9 @@ use std::time::Duration;
 use transport::Transport;
 
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if key.is_command('n') {
+    if key.is_command('`') {
+        s.toggle_terminal(tx);
+    } else if key.is_command('n') {
         s.new_thread(s.target.project.clone(), tx);
     } else if key.is_command('o') {
         s.pick_project(tx);

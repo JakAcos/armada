@@ -26,6 +26,7 @@ pub struct Target {
 }
 
 pub struct Draft {
+    pub id: String,
     pub input: TextEdit,
     pub model: Option<Model>,
     pub access: String,
@@ -38,6 +39,7 @@ pub struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Self {
+            id: uuid::Uuid::new_v4().to_string(),
             input: TextEdit::new(""),
             model: None,
             access: String::new(),
@@ -100,6 +102,7 @@ impl Details {
 
 pub struct State {
     pub transport: Option<Transport>,
+    pub terminal: crate::terminal::Terminal,
     pub connection: String,
     pub live: bool,
     pub error: Option<String>,
@@ -129,6 +132,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             transport: None,
+            terminal: Default::default(),
             connection: "starting".into(),
             live: false,
             error: None,
@@ -255,6 +259,7 @@ impl State {
                 }
                 draft
             });
+            self.switch_terminal(tx);
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -331,7 +336,7 @@ impl State {
         };
         let text = self.draft.input.text.clone();
         let mut request = json!({"action":"send","projectId":self.target.project, "threadId": self.target.thread,
-            "text":text,"modelSelection":model,"runtimeMode":self.access(),
+            "draftId":self.draft.id,"text":text,"modelSelection":model,"runtimeMode":self.access(),
             "interactionMode":self.draft.interaction,"dispatch":self.dispatch});
         if self.target.thread.is_none()
             && self.draft.worktree
@@ -378,10 +383,13 @@ impl State {
             } else {
                 self.drafts.get_mut(&pending.target)
             };
-            if let Some(draft) = draft
-                && draft.input.text == pending.text
-            {
-                draft.input.clear();
+            if let Some(draft) = draft {
+                if draft.input.text == pending.text {
+                    draft.input.clear();
+                }
+                if thread_id.as_deref() == Some(&draft.id) {
+                    draft.id = uuid::Uuid::new_v4().to_string();
+                }
             }
             if !active {
                 return;
@@ -413,6 +421,8 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::Terminals { terminals } => self.terminal.tabs = terminals,
+            Event::Terminal(frame) => self.terminal_output(frame, tx),
             Event::Connection { status, error } => {
                 if status != "connected" {
                     self.live = false;
@@ -580,6 +590,23 @@ mod tests {
             }));
             assert_eq!(s.details.items.len(), 1);
         });
+    }
+
+    #[test]
+    fn terminal_rows_fit_below_the_composer_when_the_panel_shrinks() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.open_terminal("term-1".into(), tx);
+            s.terminal.height = Some(170.);
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let [_, y, _, h] = rt.presented("terminal-screen").unwrap().0;
+        assert!(
+            h > 0. && y + h <= 680.,
+            "terminal exceeds the window at {y} + {h}"
+        );
     }
 
     #[test]
