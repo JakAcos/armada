@@ -22,9 +22,18 @@ import {
   createServerEnvironmentAtoms,
   EnvironmentServers,
 } from "@t3tools/client-runtime/state/server";
-import { EnvironmentSessions } from "@t3tools/client-runtime/state/session";
+import {
+  EnvironmentSessions,
+  createEnvironmentSessionAtoms,
+} from "@t3tools/client-runtime/state/session";
+import { createTerminalEnvironmentAtoms } from "@t3tools/client-runtime/state/terminal";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
-import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  WS_METHODS,
+  AuthTerminalReadScope,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Effect from "effect/Effect";
@@ -78,6 +87,15 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     ),
   );
   const auth = createAuthEnvironmentAtoms(runtime);
+  const terminal = createTerminalEnvironmentAtoms(runtime);
+  const terminalWrite = terminal.write.permissionAtom(environmentId);
+  const session = createEnvironmentSessionAtoms(runtime).sessionStateValueAtom(environmentId);
+  const terminalAccess = Atom.make((get) => {
+    const state = get(session);
+    if (!state) return "waiting";
+    if (get(terminalWrite)) return "operate";
+    return sessionGrantsScope(state, AuthTerminalReadScope) ? "read" : "denied";
+  });
   const writeFile = createEnvironmentRpcCommand(runtime, {
     label: "armada:projects:write-file",
     tag: WS_METHODS.projectsWriteFile,
@@ -99,6 +117,8 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     );
   return {
     runtime,
+    terminal,
+    terminalAccess,
     shells: createEnvironmentShellAtoms(runtime),
     projects: createProjectWorkspaceCommands(runtime),
     peers: createPeerLinkEnvironmentAtoms(runtime),

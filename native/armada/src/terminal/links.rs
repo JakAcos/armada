@@ -46,12 +46,14 @@ struct File {
 
 impl Screen {
     fn hit(&self, column: usize, row: usize) -> Option<Hit> {
-        if column >= self.size.cols || row >= self.size.rows {
+        let view = self.view();
+        if column >= view.cols || row >= view.rows {
             return None;
         }
         let grid = self.term.grid();
         let last = grid.last_column();
-        let y = Line(row as i32 - grid.display_offset() as i32);
+        let y = Line(view.top + row as i32);
+        let column = view.left + column;
         let mut point = Point::new(y, Column(column));
         if grid[point].flags.contains(Flags::WIDE_CHAR_SPACER) {
             point.column = Column(column.checked_sub(1)?);

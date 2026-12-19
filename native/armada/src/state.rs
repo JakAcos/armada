@@ -1012,6 +1012,7 @@ impl State {
                     let was_archived = self.thread().map(|t| t.archived);
                     let gained_access = !self.workspace.operate && data.operate;
                     self.workspace = data;
+                    self.validate_terminal();
                     if let Some(thread) = self.thread()
                         && thread.project_id != self.target.project
                     {
@@ -1248,11 +1249,13 @@ mod tests {
         let mut state = State::default();
         state.target.project = "project".into();
         state.live = true;
-        state.workspace = serde_json::from_value(json!({"operate":true,"projects":[{
+        state.workspace = serde_json::from_value(
+            json!({"operate":true,"terminalAccess":"operate","projects":[{
             "id":"project","title":"Armada","workspaceRoot":"/work","pinned":false,"archived":false
         },{
             "id":"second","title":"Other","workspaceRoot":"/another","pinned":false,"archived":false
-        }],"threads":[]}))
+        }],"threads":[]}),
+        )
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
     }

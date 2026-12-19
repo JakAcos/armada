@@ -271,6 +271,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       peerAnswer: get(peerAnswer),
       configure: get(writeSettings),
       writable: get(writeFile),
+      terminalAccess: get(clients.terminalAccess),
       authorizing: auth === null,
       operate: auth !== null && sessionGrantsScope(auth, AuthOrchestrationOperateScope),
     };

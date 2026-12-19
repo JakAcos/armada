@@ -4,12 +4,22 @@ pub mod links;
 pub mod screen;
 
 use crate::state::{Panel, State};
-use alacritty_terminal::{grid::Scroll, term::TermMode};
+use alacritty_terminal::term::TermMode;
 use rune::{Drag, Key, KeyEvent, Phase, Tx, WheelEvent};
 use screen::{Grid, Screen};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Access {
+    #[default]
+    Waiting,
+    Denied,
+    Read,
+    Operate,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,7 +57,7 @@ pub struct Pane {
     pub error: Option<String>,
     pid: Option<u32>,
     watch: Option<u64>,
-    viewport: Option<Grid>,
+    horizontal: f32,
     scroll_accumulator: f32,
 }
 
@@ -120,7 +130,7 @@ impl Pane {
             confirm_close: false,
             pid: None,
             watch: None,
-            viewport: None,
+            horizontal: 0.,
             error: None,
             paste: None,
             scroll_accumulator: 0.,
@@ -144,10 +154,39 @@ impl State {
             .filter(|tab| tab.thread_id == self.workspace_id())
     }
 
+    pub fn validate_terminal(&mut self) {
+        if self.workspace.terminal_access == Access::Denied {
+            self.detach_terminal(true);
+            self.terminal.tabs.clear();
+        }
+        if self.workspace.terminal_access != Access::Operate {
+            for pane in &mut self.terminal.panes {
+                pane.paste = None;
+                pane.confirm_close = false;
+            }
+        }
+    }
+
     pub fn toggle_terminal(&mut self, tx: &mut Tx) {
         self.panel = Panel::Closed;
         if self.terminal.pane().is_some() {
             self.hide_terminal(tx);
+        } else if matches!(
+            self.workspace.terminal_access,
+            Access::Denied | Access::Waiting
+        ) {
+            self.error = Some(
+                if self.workspace.terminal_access == Access::Waiting {
+                    "Wait for the server to finish connecting."
+                } else {
+                    "This connection cannot read terminals."
+                }
+                .into(),
+            );
+        } else if self.workspace.terminal_access == Access::Read
+            && self.terminal_tabs().next().is_none()
+        {
+            self.error = Some("This connection can only view existing terminals.".into());
         } else if !self.restore_terminal(true, tx) {
             let id = self
                 .terminal_tabs()
@@ -169,11 +208,13 @@ impl State {
     }
 
     pub fn new_terminal(&mut self, tx: &mut Tx) {
-        self.open_terminal(self.next_terminal_id(), tx);
+        if self.workspace.terminal_access == Access::Operate {
+            self.open_terminal(self.next_terminal_id(), tx);
+        }
     }
 
     pub fn split_terminal(&mut self, vertical: bool, tx: &mut Tx) {
-        if self.terminal.pane().is_none() {
+        if self.terminal.pane().is_none() || self.workspace.terminal_access != Access::Operate {
             return;
         }
         let id = self.next_terminal_id();
@@ -208,6 +249,12 @@ impl State {
         if self.project().is_none() || !self.live || self.thread().is_some_and(|t| t.archived) {
             return;
         }
+        if self.workspace.terminal_access != Access::Operate
+            && !(self.workspace.terminal_access == Access::Read
+                && self.terminal_tabs().any(|tab| tab.terminal_id == id))
+        {
+            return;
+        }
         let thread = self.workspace_id().to_string();
         if let Some(index) = self.terminal.panes.iter().position(|p| p.id == id) {
             self.terminal.active = index;
@@ -215,7 +262,7 @@ impl State {
                 self.terminal.panes[index].status.as_str(),
                 "exited" | "error"
             ) {
-                let grid = self.terminal.panes[index].viewport;
+                let grid = self.terminal.panes[index].screen.viewport;
                 self.replace_terminal(Pane::new(thread, id));
                 if let Some(size) = grid {
                     self.measure_terminal(index, size);
@@ -252,6 +299,9 @@ impl State {
 
     fn restore_terminal(&mut self, show: bool, tx: &mut Tx) -> bool {
         if self.project().is_none() || !self.live || self.thread().is_some_and(|t| t.archived) {
+            return false;
+        }
+        if self.workspace.terminal_access != Access::Operate {
             return false;
         }
         let thread = self.workspace_id().to_string();
@@ -295,16 +345,18 @@ impl State {
         let Some(pane) = self.terminal.panes.get_mut(index) else {
             return;
         };
-        if pane.viewport == Some(size) {
+        if pane.screen.viewport == Some(size) {
             return;
         }
         let initial = pane.watch.is_none();
-        pane.viewport = Some(size);
+        pane.screen.viewport = Some(size);
         let mut input = json!({
             "threadId":pane.thread, "terminalId":pane.id, "cols":size.cols, "rows":size.rows
         });
         if !initial {
-            self.terminal_request("resize", input);
+            if self.workspace.terminal_access == Access::Operate {
+                self.terminal_request("resize", input);
+            }
             return;
         }
         let Some(project) = self.project() else {
@@ -375,7 +427,9 @@ impl State {
     }
 
     pub fn clear_terminal(&mut self) {
-        if let Some(pane) = self.terminal.pane() {
+        if self.workspace.terminal_access == Access::Operate
+            && let Some(pane) = self.terminal.pane()
+        {
             self.terminal_request(
                 "clear",
                 json!({"threadId":pane.thread, "terminalId":pane.id}),
@@ -384,6 +438,10 @@ impl State {
     }
 
     pub fn close_terminal(&mut self, tx: &mut Tx) {
+        if self.workspace.terminal_access != Access::Operate {
+            self.hide_terminal(tx);
+            return;
+        }
         let Some(pane) = self.terminal.pane() else {
             return;
         };
@@ -413,7 +471,11 @@ impl State {
         let Some(pane) = self.terminal.panes.get_mut(index) else {
             return;
         };
-        if pane.status != "running" || data.is_empty() || !self.live {
+        if self.workspace.terminal_access != Access::Operate
+            || pane.status != "running"
+            || data.is_empty()
+            || !self.live
+        {
             return;
         }
         if !reply {
@@ -430,6 +492,9 @@ impl State {
     }
 
     pub fn paste_terminal(&mut self, data: &str) {
+        if self.workspace.terminal_access != Access::Operate {
+            return;
+        }
         let Some(pane) = self.terminal.pane_mut() else {
             return;
         };
@@ -514,6 +579,9 @@ impl State {
             tx.copy(text);
             pane.screen.term.selection = None;
         } else if key.is_command('v') || (key.key == Key::Insert && key.mods.shift) {
+            if self.workspace.terminal_access != Access::Operate {
+                return true;
+            }
             let watch = pane.watch;
             tx.read_clipboard(move |s: &mut State, data, _| {
                 if s.terminal.pane().is_some_and(|p| p.watch == watch) {
@@ -523,11 +591,9 @@ impl State {
         } else if key.is_command('k') && key.mods.logo {
             self.clear_terminal();
         } else if key.mods.shift && matches!(key.key, Key::PageUp | Key::PageDown) {
-            pane.screen.term.scroll_display(if key.key == Key::PageUp {
-                Scroll::PageUp
-            } else {
-                Scroll::PageDown
-            });
+            let rows = pane.screen.view().rows as i32;
+            pane.screen
+                .scroll(if key.key == Key::PageUp { rows } else { -rows });
         } else if let Some(bytes) = input::encode(key, pane.screen.mode(TermMode::APP_CURSOR)) {
             self.write_terminal(bytes, false);
         } else {
@@ -576,7 +642,8 @@ impl State {
             }
             return;
         }
-        if pane.screen.mode(TermMode::MOUSE_MODE)
+        if self.workspace.terminal_access == Access::Operate
+            && pane.screen.mode(TermMode::MOUSE_MODE)
             && pane.screen.mode(TermMode::SGR_MOUSE)
             && !tx.mods().shift
         {
@@ -609,13 +676,21 @@ impl State {
         let Some(pane) = self.terminal.panes.get_mut(index) else {
             return false;
         };
+        if pane.screen.view().cols < pane.screen.size.cols && (event.dx != 0. || event.mods.shift) {
+            pane.horizontal += if event.dx != 0. { event.dx } else { event.dy } / width;
+            let columns = (pane.horizontal as i32).clamp(-100, 100);
+            pane.horizontal -= columns as f32;
+            pane.screen.pan(columns);
+            return true;
+        }
         pane.scroll_accumulator += event.dy / height;
         let lines = (pane.scroll_accumulator as i32).clamp(-50, 50);
         if lines == 0 {
             return true;
         }
         pane.scroll_accumulator -= lines as f32;
-        if pane.screen.mode(TermMode::MOUSE_MODE)
+        if self.workspace.terminal_access == Access::Operate
+            && pane.screen.mode(TermMode::MOUSE_MODE)
             && pane.screen.mode(TermMode::SGR_MOUSE)
             && !event.mods.shift
         {
@@ -627,14 +702,17 @@ impl State {
                 format!("\x1b[<{code};{x};{y}M").repeat(lines.unsigned_abs() as usize),
                 false,
             );
-        } else if pane.screen.mode(TermMode::ALT_SCREEN) && !event.mods.shift {
+        } else if self.workspace.terminal_access == Access::Operate
+            && pane.screen.mode(TermMode::ALT_SCREEN)
+            && !event.mods.shift
+        {
             self.write_pane(
                 index,
                 if lines > 0 { "\x1bOA" } else { "\x1bOB" }.repeat(lines.unsigned_abs() as usize),
                 false,
             );
         } else {
-            pane.screen.term.scroll_display(Scroll::Delta(lines));
+            pane.screen.scroll(lines);
         }
         true
     }

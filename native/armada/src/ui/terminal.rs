@@ -1,6 +1,6 @@
 use super::*;
 use crate::terminal::{
-    Pane,
+    Access, Pane,
     screen::{Grid, Screen, color},
 };
 use alacritty_terminal::{
@@ -116,13 +116,14 @@ pub(super) fn cells(
 ) -> El {
     let content = screen.term.renderable_content();
     let grid = screen.term.grid();
-    for y in 0..screen.size.rows {
-        let row_index = Line(y as i32 - content.display_offset as i32);
+    let view = screen.view();
+    for y in 0..view.rows {
+        let row_index = Line(view.top + y as i32);
         let mut line = String::with_capacity(screen.size.cols);
         let mut spans = Vec::new();
         let mut current: Option<Style> = None;
         let mut start = 0;
-        for x in 0..screen.size.cols {
+        for x in view.left..view.left + view.cols {
             let point = Point::new(row_index, Column(x));
             let cell = &grid[point];
             if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -175,7 +176,7 @@ pub(super) fn cells(
                 .key(format!("line-{y}"))
                 .font(font)
                 .h(LINE)
-                .w(screen.size.cols as f32 * advance + 1.)
+                .w(view.cols as f32 * advance + 1.)
                 .max_lines(1),
         );
     }
@@ -286,7 +287,10 @@ fn toolbar(s: &State, pane: &Pane, t: Theme) -> El {
                 }),
         )
         .child(tabs);
-    if pane.status == "error" || pane.status == "exited" {
+    let read_only = s.workspace.terminal_access != Access::Operate;
+    if read_only {
+        bar = bar.child(label("Read only", 12., 520., t.muted));
+    } else if pane.status == "error" || pane.status == "exited" {
         let id = pane.id.clone();
         bar = bar.child(
             t.button("terminal-restart", "Restart shell")
@@ -310,22 +314,27 @@ fn toolbar(s: &State, pane: &Pane, t: Theme) -> El {
         )
         .child(
             t.tool("split-terminal", "Split right", &SIDE)
+                .disabled(read_only)
                 .on_press(|s: &mut State, tx: &mut Tx| s.split_terminal(false, tx)),
         )
         .child(
             t.tool("split-terminal-down", "Split down", &SPLIT_DOWN)
+                .disabled(read_only)
                 .on_press(|s: &mut State, tx: &mut Tx| s.split_terminal(true, tx)),
         );
     bar.child(
         t.tool("terminal-new", "New terminal", &ic::PLUS)
+            .disabled(read_only)
             .on_press(State::new_terminal),
     )
     .child(
         t.tool("terminal-clear", "Clear terminal", &ic::DASH)
+            .disabled(read_only)
             .on_press(State::clear_terminal),
     )
     .child(
         t.tool("terminal-kill", "Close terminal", &TRASH)
+            .disabled(read_only)
             .on_press(State::close_terminal),
     )
     .child(

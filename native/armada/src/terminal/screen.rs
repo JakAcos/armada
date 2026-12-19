@@ -50,9 +50,19 @@ impl EventListener for Replies {
     }
 }
 
+pub struct View {
+    pub top: i32,
+    pub left: usize,
+    pub rows: usize,
+    pub cols: usize,
+}
+
 pub struct Screen {
     pub term: Term<Replies>,
     pub size: Grid,
+    pub viewport: Option<Grid>,
+    top: Option<usize>,
+    left: Option<usize>,
     parser: Processor,
     replies: Receiver<Event>,
 }
@@ -67,6 +77,9 @@ impl Screen {
         Self {
             term: Term::new(config, &size, Replies(tx)),
             size,
+            viewport: None,
+            top: None,
+            left: None,
             parser: Processor::new(),
             replies,
         }
@@ -75,7 +88,10 @@ impl Screen {
     pub fn update(&mut self, size: Option<Grid>, data: &str, reset: bool) -> Vec<String> {
         let size = size.map_or(self.size, |g| Grid::new(g.cols, g.rows));
         if reset {
-            *self = Self::new(size);
+            *self = Self {
+                viewport: self.viewport,
+                ..Self::new(size)
+            };
         } else if size != self.size {
             self.term.resize(size);
             self.size = size;
@@ -109,14 +125,75 @@ impl Screen {
         self.term.mode().intersects(mode)
     }
 
+    // A read-only viewer cannot resize the owner's PTY. Keep its grid intact and pan locally.
+    pub fn view(&self) -> View {
+        let viewport = self.viewport.unwrap_or(self.size);
+        let rows = viewport.rows.min(self.size.rows);
+        let cols = viewport.cols.min(self.size.cols);
+        let grid = self.term.grid();
+        let cursor = grid.cursor.point;
+        let top = if grid.display_offset() > 0 {
+            -(grid.display_offset() as i32)
+        } else {
+            self.top
+                .unwrap_or_else(|| (cursor.line.0.max(0) as usize + 1).saturating_sub(rows))
+                .min(self.size.rows - rows) as i32
+        };
+        let left = self
+            .left
+            .unwrap_or_else(|| (cursor.column.0 + 1).saturating_sub(cols))
+            .min(self.size.cols - cols);
+        View {
+            top,
+            left,
+            rows,
+            cols,
+        }
+    }
+
+    fn set_top(&mut self, top: i32) {
+        let offset = self.term.grid().display_offset() as i32;
+        self.term
+            .scroll_display(Scroll::Delta(-top.min(0) - offset));
+        let max = (self.size.rows - self.view().rows) as i32;
+        self.top = (top < max).then_some(top.max(0) as usize);
+    }
+
+    pub fn scroll(&mut self, lines: i32) {
+        self.set_top(self.view().top - lines);
+    }
+
+    pub fn pan(&mut self, columns: i32) {
+        let view = self.view();
+        self.left = Some(
+            (view.left as i32 - columns).clamp(0, (self.size.cols - view.cols) as i32) as usize,
+        );
+    }
+
+    pub fn reveal(&mut self, point: Point) {
+        let view = self.view();
+        if point.line.0 < view.top || point.line.0 >= view.top + view.rows as i32 {
+            self.set_top(point.line.0 - (view.rows / 2) as i32);
+        }
+        if point.column.0 < view.left || point.column.0 >= view.left + view.cols {
+            self.left = Some(point.column.0.saturating_sub(view.cols / 3));
+        }
+    }
+
     pub fn scroll_to_bottom(&mut self) {
+        self.left = None;
+        self.top = None;
         self.term.selection = None;
         self.term.scroll_display(Scroll::Bottom);
     }
 
     pub fn select(&mut self, x: f32, row: usize, clicks: u32, start: bool) {
-        let line = row.min(self.size.rows - 1) as i32 - self.term.grid().display_offset() as i32;
-        let point = Point::new(Line(line), Column((x as usize).min(self.size.cols - 1)));
+        let view = self.view();
+        let line = view.top + row.min(view.rows - 1) as i32;
+        let point = Point::new(
+            Line(line),
+            Column(view.left + (x as usize).min(view.cols - 1)),
+        );
         let side = if x.fract() < 0.5 {
             Side::Left
         } else {
@@ -182,6 +259,30 @@ fn palette(colors: &Colors, i: usize) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_observers_follow_the_prompt_without_resizing_the_pty() {
+        let mut screen = Screen::new(Grid::new(16, 5));
+        screen.viewport = Some(Grid::new(8, 2));
+        screen.update(None, "start\r\nsecond\r\nthird\r\nfourth\r\nprompt", false);
+        let selected = |screen: &mut Screen, row| {
+            screen.select(0., row, 1, true);
+            screen.select(5.9, row, 1, false);
+            screen.term.selection_to_string().unwrap()
+        };
+        assert_eq!(selected(&mut screen, 1), "prompt");
+        screen.scroll(3);
+        assert_eq!(selected(&mut screen, 1), "second");
+        screen.scroll(-3);
+        assert_eq!(selected(&mut screen, 1), "prompt");
+        screen.update(None, "\r\n0123456789abc", false);
+        assert_eq!(selected(&mut screen, 1), "6789ab");
+        screen.pan(5);
+        assert_eq!(selected(&mut screen, 1), "123456");
+        screen.reveal(Point::new(Line(-1), Column(0)));
+        assert_eq!(selected(&mut screen, 1), "second");
+        assert_eq!(screen.size, Grid::new(16, 5));
+    }
 
     #[test]
     fn redraws_progress_and_only_answers_live_cursor_queries() {

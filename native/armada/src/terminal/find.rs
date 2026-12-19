@@ -129,7 +129,7 @@ impl Pane {
             };
         }
         let selected = &find.matches[find.index];
-        self.screen.term.scroll_to_point(*selected.start());
+        self.screen.reveal(*selected.start());
         self.screen.select_range(*selected.start(), *selected.end());
     }
 }
