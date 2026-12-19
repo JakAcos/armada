@@ -173,6 +173,17 @@ fn thread_row(s: &State, t: Theme, thread: &Thread) -> El {
 pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
     let query = s.search.text.trim().to_lowercase();
     let mut sidebar = col()
+        .key("project-drop")
+        .accepts_drag(|s: &State, _| s.panel == Panel::Closed && !s.windows.detached())
+        .on_drop_files(State::open_local_folders)
+        .on_drop_hover(|s: &mut State, over, tx| {
+            s.folder_drag = over;
+            if over {
+                s.sidebar_drag = tx.drag_id().map(|id| (id, tx.frame_id()));
+            } else if let Some((_, left)) = &mut s.sidebar_drag {
+                *left = tx.frame_id();
+            }
+        })
         .w(width)
         .h_full()
         .fill(t.side)
@@ -235,6 +246,31 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                     }),
             ),
         );
+    if s.folder_drag && s.panel == Panel::Closed {
+        sidebar = sidebar.child(
+            col()
+                .key("open-folders-hint")
+                .w_full()
+                .px(10.)
+                .pb(6.)
+                .child(
+                    row()
+                        .w_full()
+                        .padding(12.)
+                        .gap(8.)
+                        .center_y()
+                        .radius(9.)
+                        .fill(t.tint)
+                        .border(1., t.accent)
+                        .child(icon(&ic::FOLDER_OPEN, 18.).color(t.accent))
+                        .child(
+                            label("Drop folders to open on this computer", 13., 560., t.accent)
+                                .grow(1.)
+                                .wrap(),
+                        ),
+                ),
+        );
+    }
     sidebar = sidebar.child(filters(s, t));
     let mut projects = s
         .projects()

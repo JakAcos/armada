@@ -2,6 +2,7 @@ use crate::state::{Panel, State};
 use rune::Tx;
 use serde::Deserialize;
 use serde_json::json;
+use std::path::PathBuf;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +15,37 @@ pub struct Activation {
 }
 
 impl State {
+    pub fn open_local_folders(&mut self, paths: &[PathBuf], _: &mut Tx) {
+        self.folder_drag = false;
+        if self.panel != Panel::Closed || self.windows.detached() || paths.is_empty() {
+            return;
+        }
+        if paths.len() > 16 {
+            self.error = Some("Open up to 16 folders at a time.".into());
+            return;
+        }
+        let Some(folders) = paths
+            .iter()
+            .map(|p| {
+                p.to_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 65_536)
+                    .map(str::to_owned)
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            self.error = Some("Could not read a folder path.".into());
+            return;
+        };
+        let sent = self
+            .transport
+            .as_ref()
+            .ok_or("The desktop is still starting.")
+            .and_then(|t| t.open_folders(folders));
+        if let Err(message) = sent {
+            self.error = Some(message.into())
+        }
+    }
+
     pub fn activate(&mut self, request: Activation) {
         if self.windows.detached() {
             return;

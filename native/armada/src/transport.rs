@@ -47,6 +47,9 @@ struct Bootstrap {
 #[derive(serde::Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 enum Wire {
+    OpenFolders {
+        open_folders: Vec<String>,
+    },
     Acknowledge {
         activation_id: u64,
         thread_id: Option<String>,
@@ -268,6 +271,10 @@ impl Transport {
         self.writer
             .try_send(Some(packet))
             .map_err(|_| "The server is busy or disconnected. Try again.")
+    }
+
+    pub fn open_folders(&self, open_folders: Vec<String>) -> Result<(), &'static str> {
+        self.enqueue(Wire::OpenFolders { open_folders })
     }
 
     pub fn acknowledge(

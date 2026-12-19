@@ -18,6 +18,17 @@ const activation = Schema.decodeUnknownOption(
   ),
 );
 
+const folders = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      openFolders: Schema.Array(Schema.NonEmptyString.check(Schema.isMaxLength(65536))).check(
+        Schema.isMaxLength(16),
+      ),
+      windowId: Schema.optionalKey(Schema.Never),
+    }),
+  ),
+);
+
 const control = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -42,7 +53,10 @@ export const serve = Effect.fn("Armada.windows")(function* <E, R>(
     environmentId: EnvironmentId | null | undefined,
     popout: boolean,
   ) => Effect.Effect<never, E, R>,
-  acknowledge?: (activationId: number, threadId: ThreadId | null) => void,
+  launcher?: {
+    readonly acknowledge: (activationId: number, threadId: ThreadId | null) => void;
+    readonly openFolders: (paths: ReadonlyArray<string>) => void;
+  },
 ) {
   const main = yield* Queue.bounded<Commands.Request>(64);
   const windows = new Map<number, Queue.Queue<Commands.Request>>();
@@ -85,10 +99,15 @@ export const serve = Effect.fn("Armada.windows")(function* <E, R>(
       if (mailbox) yield* Queue.offer(mailbox, request.value);
       return;
     }
-    if (acknowledge) {
+    if (launcher) {
       const reply = activation(line);
       if (Option.isSome(reply)) {
-        acknowledge(reply.value.activationId, reply.value.threadId);
+        launcher.acknowledge(reply.value.activationId, reply.value.threadId);
+        return;
+      }
+      const request = folders(line);
+      if (Option.isSome(request)) {
+        launcher.openFolders(request.value.openFolders);
         return;
       }
     }

@@ -1,3 +1,4 @@
+import * as FileSystem from "effect/FileSystem";
 import * as NodeOS from "node:os";
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { handleDesktopAppActivationRequest } from "@t3tools/client-runtime/desktop-app-activation";
@@ -144,6 +145,14 @@ export const listen = Effect.fn("Armada.activation.listen")(function* (
   broker.registerRenderer((request) => {
     Queue.offerUnsafe(inbox, request);
   });
+  const handle = (request: DesktopAppActivationRequest) => {
+    const done = Deferred.makeUnsafe<void>();
+    closed.set(request, done);
+    return broker.request(request).finally(() => {
+      Deferred.doneUnsafe(done, Effect.void);
+    });
+  };
+  yield* Effect.addFinalizer(() => Effect.sync(() => broker.close()));
   const server = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () =>
@@ -151,13 +160,7 @@ export const listen = Effect.fn("Armada.activation.listen")(function* (
           ...address,
           platform,
           userId,
-          handle(request) {
-            const done = Deferred.makeUnsafe<void>();
-            closed.set(request, done);
-            return broker.request(request).finally(() => {
-              Deferred.doneUnsafe(done, Effect.void);
-            });
-          },
+          handle,
           cancel: (requestId) => broker.cancel(requestId),
           onReclaimError: () => {
             Queue.offerUnsafe(output, {
@@ -168,18 +171,13 @@ export const listen = Effect.fn("Armada.activation.listen")(function* (
         }),
       catch: () => "unavailable" as const,
     }),
-    (server) =>
-      Effect.promise(async () => {
-        broker.close();
-        await server.close();
-      }),
+    (server) => Effect.promise(() => server.close()),
   ).pipe(Effect.orElseSucceed(() => null));
   if (!server) {
     yield* Queue.offer(output, {
       type: "error",
       message: "Could not listen for local CLI requests.",
     });
-    return undefined;
   }
   let serial = 0;
   let current: { id: number; response: Deferred.Deferred<ThreadId | null> } | undefined;
@@ -220,7 +218,41 @@ export const listen = Effect.fn("Armada.activation.listen")(function* (
     );
   });
   yield* Stream.fromQueue(inbox).pipe(Stream.runForEach(process), Effect.forkScoped);
-  return (id: number, thread: ThreadId | null) => {
-    if (current?.id === id) Deferred.doneUnsafe(current.response, Effect.succeed(thread));
+  const folders = yield* Queue.bounded<ReadonlyArray<string>>(16);
+  const fs = yield* FileSystem.FileSystem;
+  const random = yield* SecureRandom.SecureRandom;
+  const addFolder = Effect.fn("Armada.activation.folder")(function* (workspaceRoot: string) {
+    const folder =
+      path.isAbsolute(workspaceRoot) &&
+      (yield* fs.stat(workspaceRoot).pipe(Effect.orElseSucceed(() => null)))?.type === "Directory";
+    if (!folder || !(platform === "linux" || platform === "darwin" || platform === "win32")) {
+      yield* Queue.offer(output, {
+        type: "error",
+        message:
+          "Drop a folder on the sidebar to open it. Drop files in a conversation to attach them.",
+      });
+      return;
+    }
+    const requestId = yield* random.uuidV4().pipe(Effect.orDie);
+    const result = yield* Effect.promise(() =>
+      handle({ version: 1, type: "open-workspace", requestId, workspaceRoot, platform }),
+    );
+    if (!result.ok) yield* Queue.offer(output, { type: "error", message: result.message });
+  });
+  yield* Stream.fromQueue(folders).pipe(
+    Stream.runForEach((paths) => Effect.forEach(paths, addFolder, { discard: true })),
+    Effect.forkScoped,
+  );
+  return {
+    acknowledge(id: number, thread: ThreadId | null) {
+      if (current?.id === id) Deferred.doneUnsafe(current.response, Effect.succeed(thread));
+    },
+    openFolders(paths: ReadonlyArray<string>) {
+      if (!Queue.offerUnsafe(folders, paths))
+        Queue.offerUnsafe(output, {
+          type: "error",
+          message: "Finish opening the previous folders and try again.",
+        });
+    },
   };
 });

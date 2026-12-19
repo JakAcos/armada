@@ -233,6 +233,8 @@ pub struct State {
     pub editors: crate::editors::Picker,
     pub inbox: crate::links::Inbox,
     pub activation: Option<crate::activation::Activation>,
+    pub folder_drag: bool,
+    pub sidebar_drag: Option<(rune::FileDragId, u64)>,
     pub preferred_editor: Option<String>,
     pub private_input: crate::private_input::PrivateInput,
     pub provider_settings: crate::providers::Settings,
@@ -302,6 +304,8 @@ impl Default for State {
             editors: Default::default(),
             inbox: Default::default(),
             activation: None,
+            folder_drag: false,
+            sidebar_drag: None,
             preferred_editor: None,
             private_input: Default::default(),
             provider_settings: Default::default(),
@@ -702,9 +706,13 @@ impl State {
             tx,
         );
     }
-    pub fn submit_project(&mut self, _tx: &mut Tx) {
+    pub fn submit_project(&mut self, tx: &mut Tx) {
         let path = self.field.text.trim();
-        if !path.is_empty() {
+        if self.local() && std::path::Path::new(path).is_absolute() {
+            let folder = path.into();
+            self.close_panel();
+            self.open_local_folders(&[folder], tx);
+        } else if !path.is_empty() {
             self.command(json!({"action":"addProject","path":path}));
         }
     }
@@ -714,6 +722,7 @@ impl State {
             tx.focus("panel-field", false);
             return;
         }
+        self.close_panel();
         tx.open_folder(
             rune::FileDialogOptions {
                 title: "Open project".into(),
@@ -721,10 +730,7 @@ impl State {
             },
             |s: &mut Self, answer, tx| match answer {
                 _ if !s.local() => {}
-                Ok(Some(folder)) => {
-                    s.field = TextEdit::new(folder.to_string_lossy());
-                    s.submit_project(tx);
-                }
+                Ok(Some(folder)) => s.open_local_folders(&[folder], tx),
                 Ok(None) => {}
                 Err(_) => {
                     s.toggle(Panel::Project);
@@ -1467,6 +1473,20 @@ mod tests {
         rt.frame(0.);
         let file = std::env::temp_dir().join("example.md");
         let at = rt.find("composer").expect("composer");
+        let sidebar = rt.find("project-drop").expect("sidebar");
+        let folder = std::env::temp_dir().join("project");
+        rt.drag_files(vec![folder.clone()], Some(sidebar));
+        rt.frame(0.);
+        assert!(rt.state.folder_drag);
+        rt.drag_files_to(Some(at));
+        rt.drop_files(vec![folder], Some(at));
+        rt.frame(0.);
+        assert!(rt.state.draft.attachments.is_empty());
+
+        rt.drag_files(vec![file.clone()], Some(sidebar));
+        rt.frame(0.);
+        rt.drag_files_to(Some(at));
+        rt.frame(0.);
         rt.drop_files(vec![file.clone(), file], Some(at));
         rt.frame(0.);
         rt.settle_all();

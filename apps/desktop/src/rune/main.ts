@@ -51,7 +51,7 @@ const main = Effect.gen(function* () {
       Storage.layer(initial?.document ?? undefined, output),
     );
     return yield* Effect.gen(function* () {
-      const acknowledge = native
+      const launcher = native
         ? yield* Activation.listen(backend.t3Home, target.environmentId, output)
         : undefined;
       return yield* serve(
@@ -60,7 +60,7 @@ const main = Effect.gen(function* () {
         initial?.environmentId,
         (commands, events, environmentId, popout) =>
           session(target, commands, events, backend.webOrigin, environmentId, popout),
-        acknowledge,
+        launcher,
       );
     }).pipe(Effect.provide(layer));
   });

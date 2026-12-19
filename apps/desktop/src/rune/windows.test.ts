@@ -7,6 +7,7 @@ it.effect("isolates matching request IDs and drops late requests after a window 
   Effect.gen(function* () {
     const input = yield* Queue.unbounded<string>();
     const output = yield* Queue.unbounded<object>();
+    const opened: string[] = [];
     const activations: Array<[number, string | null]> = [];
     yield* serve(
       input,
@@ -17,8 +18,13 @@ it.effect("isolates matching request IDs and drops late requests after a window 
           Effect.flatMap(({ id, command }) => Queue.offer(events, { id, command, environmentId })),
           Effect.forever,
         ),
-      (id, thread) => {
-        activations.push([id, thread]);
+      {
+        acknowledge(id, thread) {
+          activations.push([id, thread]);
+        },
+        openFolders(paths) {
+          opened.push(...paths);
+        },
       },
     ).pipe(Effect.forkScoped);
 
@@ -35,6 +41,7 @@ it.effect("isolates matching request IDs and drops late requests after a window 
       type: "error",
       message: "The desktop request was invalid.",
     });
+    yield* Queue.offer(input, JSON.stringify({ openFolders: ["/one", "/two"] }));
     yield* Queue.offer(input, JSON.stringify(response));
     yield* Queue.offer(input, JSON.stringify({ ...child, ...request }));
     assert.deepStrictEqual(yield* Queue.take(output), {
@@ -42,6 +49,7 @@ it.effect("isolates matching request IDs and drops late requests after a window 
       type: "window",
       event: { ...request, environmentId: "remote" },
     });
+    assert.deepStrictEqual(opened, ["/one", "/two"]);
     assert.deepStrictEqual(activations, [[12, "draft"]]);
     yield* Queue.offer(input, JSON.stringify({ ...child, id: 1, command: { action: "invalid" } }));
     assert.deepStrictEqual(yield* Queue.take(output), {
