@@ -5,6 +5,7 @@ mod attachments;
 mod browser;
 mod catalog;
 mod checkpoints;
+mod cli;
 mod completion;
 mod connections;
 mod devices;
@@ -66,7 +67,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.provider_back(tx);
         return true;
     }
-    if s.network.saving.is_some() {
+    if s.network.saving.is_some() || s.cli.saving() {
         return true;
     }
     if key.mods.shift && key.is_command('n') && s.target.thread.is_some() {

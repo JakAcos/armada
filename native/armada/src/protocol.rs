@@ -250,6 +250,7 @@ pub enum Event {
     Devices(Box<crate::devices::Reply>),
     PrivateInput(crate::private_input::Reply),
     Network(crate::network::Reply),
+    Cli(crate::cli::Reply),
     Archives(crate::library::Archives),
     Relations(crate::library::Links),
     RelatedPreview(Box<crate::library::Preview>),

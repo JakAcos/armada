@@ -1,6 +1,7 @@
 mod browser;
 mod catalog;
 mod checkpoints;
+mod cli;
 mod composer;
 mod connections;
 mod devices;

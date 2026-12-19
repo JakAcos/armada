@@ -35,7 +35,8 @@ pub(super) fn line(
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
-    if (s.panel == Panel::Network && s.network.saving.is_some())
+    if s.cli.saving()
+        || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
     {
         return;
@@ -231,6 +232,7 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
             .child(
                 line(t, "network-settings", "Network access", false).on_press(State::show_network),
             )
+            .child(line(t, "cli-settings", "Command line", false).on_press(State::show_cli))
             .child(
                 line(t, "open-client", "Open in browser", false)
                     .help("Pair the web client with this computer in your default browser")
@@ -571,6 +573,9 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             line(t, "palette-devices", "Device access", false).on_press(State::show_devices),
         );
     }
+    if s.local() && "command line t3 cli install path".contains(&query) {
+        list = list.child(line(t, "palette-cli", "Command line", false).on_press(State::show_cli));
+    }
     if s.local() && "network access lan tailscale serve".contains(&query) {
         list = list.child(
             line(t, "palette-network", "Network access", false).on_press(State::show_network),
@@ -863,6 +868,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Settings => ("Settings", None),
         Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
+        Panel::Cli => ("Command line", None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -914,6 +920,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Connections
             | Panel::Devices
             | Panel::Network
+            | Panel::Cli
             | Panel::Organize
     ) {
         content = content.modal_tx(true, close).on_escape(close);
@@ -951,6 +958,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Settings => settings(s, t, list),
         Panel::Providers => super::providers::view(s, t, list),
         Panel::Network => super::network::view(s, t, list),
+        Panel::Cli => super::cli::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),

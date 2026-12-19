@@ -369,6 +369,7 @@ impl State {
 
     fn allow_close(&mut self, local: bool) -> bool {
         if self.private_input.saving()
+            || self.cli.saving()
             || self.pending_rewind.is_some()
             || (self.windows.detached() && self.action_in_progress())
         {
