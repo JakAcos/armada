@@ -255,7 +255,7 @@ impl State {
         self.profile.last = None;
     }
 
-    fn revision(&self) -> u64 {
+    pub(crate) fn revision(&self) -> u64 {
         let mut stamp = DefaultHasher::new();
         self.target.hash(&mut stamp);
         self.sending().hash(&mut stamp);
@@ -283,6 +283,7 @@ impl State {
     }
 
     pub fn save_if_changed(&mut self, now: f64, tx: &mut Tx) {
+        self.publish_draft();
         let Some(writer) = &self.profile.writer else {
             return;
         };
@@ -304,6 +305,7 @@ impl State {
     }
 
     pub fn finish_profile(&mut self) -> impl FnOnce() + Send + 'static {
+        self.collect_drafts();
         let final_save = self
             .profile
             .writer

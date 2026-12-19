@@ -227,9 +227,21 @@ impl State {
             .matches
             .get(&id)
             .and_then(|hit| hit.message_id.clone());
+        let child = self.lookup_thread(&id).and_then(|thread| {
+            self.windows.child(&Target {
+                environment: self.target.environment.clone(),
+                project: thread.project_id.clone(),
+                thread: Some(id.clone()),
+            })
+        });
         self.select_thread(id, tx);
         if let Some(entry) = entry {
-            self.find_entry(entry, tx);
+            let query = self.search.text.trim().to_owned();
+            if let Some(child) = child {
+                child.update(move |s, tx| s.find_entry(entry, query, tx));
+            } else {
+                self.find_entry(entry, query, tx);
+            }
         }
     }
 

@@ -101,6 +101,9 @@ impl State {
     }
 
     pub fn restart_blocker(&self) -> Option<&'static str> {
+        if self.windows.has_children() {
+            return Some("Bring back or close all thread windows before restarting the server.");
+        }
         if self.editors().any(|(_, f)| f.dirty() || f.saving()) {
             return Some("Save or close edited files on every environment before restarting.");
         }

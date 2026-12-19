@@ -226,6 +226,10 @@ pub struct Patch {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    Window {
+        window_id: u64,
+        event: Box<Event>,
+    },
     SaveConnections {
         document: String,
     },

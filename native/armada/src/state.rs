@@ -42,6 +42,7 @@ pub struct Target {
     pub thread: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Draft {
     pub id: String,
     pub input: TextEdit,
@@ -173,6 +174,7 @@ pub struct Tools {
 }
 
 pub struct State {
+    pub windows: crate::windows::Windows,
     pub alerts: crate::alerts::Alerts,
     pub preview: Option<crate::media::Preview>,
     pub downloads: HashSet<u64>,
@@ -228,6 +230,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            windows: Default::default(),
             alerts: Default::default(),
             preview: None,
             downloads: HashSet::new(),
@@ -430,6 +433,9 @@ impl State {
         Some(self.next_id)
     }
     pub fn close_panel(&mut self) {
+        if self.panel == Panel::Quit {
+            self.windows.cancel_close();
+        }
         self.private_input = Default::default();
         self.library.organizer = Default::default();
         self.cancel_rewind();
@@ -490,6 +496,9 @@ impl State {
         self.close_panel();
         self.error = None;
         let changed = self.target != target;
+        if self.windows.focus(&target) || (changed && self.redirect(target.clone())) {
+            return;
+        }
         if changed {
             let old = std::mem::take(&mut self.draft);
             if !self.target.project.is_empty() {
@@ -734,7 +743,9 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
-            Event::SaveConnections { .. } => unreachable!("handled by the private transport"),
+            Event::Window { .. } | Event::SaveConnections { .. } => {
+                unreachable!("handled by the private transport")
+            }
             Event::SshPrompt(login) => {
                 self.connections.login = Some(login);
                 self.connections.password = TextEdit::new("").secure();
@@ -819,6 +830,7 @@ impl State {
                     let gained_access = !self.workspace.operate && data.operate;
                     self.workspace = data;
                     self.validate_private(tx);
+                    self.check_popout(tx);
                     if self.live {
                         if gained_access {
                             self.visit_thread();
@@ -874,10 +886,13 @@ impl State {
                 patch,
                 error,
             } => {
-                if self.target.thread.as_ref() != Some(&thread_id) {
+                if self.popped() || self.target.thread.as_ref() != Some(&thread_id) {
                     return;
                 }
                 if status == "deleted" {
+                    if self.deleted_popout(tx) {
+                        return;
+                    }
                     let deleted = self.target.clone();
                     self.new_thread(self.target.project.clone(), tx);
                     self.drafts.remove(&deleted);

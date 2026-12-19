@@ -73,11 +73,11 @@ impl State {
         tx.focus("find-thread", false);
     }
 
-    pub(super) fn find_entry(&mut self, entry: String, tx: &mut Tx) {
+    pub(super) fn find_entry(&mut self, entry: String, query: String, tx: &mut Tx) {
         self.clear_find();
         self.show_find(tx);
         let f = &mut self.library.find;
-        f.query = self.search.text.trim().to_owned();
+        f.query = query;
         f.field = TextEdit::new(&f.query);
         f.pending_entry = Some(entry);
         f.scroll = true;
