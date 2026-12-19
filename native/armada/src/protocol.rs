@@ -107,6 +107,8 @@ pub struct Group {
 pub struct Workspace {
     pub authorizing: bool,
     pub operate: bool,
+    #[serde(rename = "privateInputs")]
+    pub private_inputs: crate::private_input::Permissions,
     pub configure: bool,
     pub groups: bool,
     pub removed: Option<String>,
@@ -136,6 +138,7 @@ pub struct Item {
     pub deletions: Option<u64>,
     pub exit_code: Option<i32>,
     pub child_thread_id: Option<String>,
+    pub secret: Option<crate::private_input::Card>,
     #[serde(default)]
     pub attachments: Vec<crate::media::Stored>,
     #[serde(default)]
@@ -241,6 +244,7 @@ pub enum Event {
         primary: bool,
     },
     Devices(Box<crate::devices::Reply>),
+    PrivateInput(crate::private_input::Reply),
     Network(crate::network::Reply),
     Archives(crate::library::Archives),
     Relations(crate::library::Links),

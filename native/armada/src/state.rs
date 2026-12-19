@@ -23,6 +23,7 @@ pub enum Panel {
     Devices,
     Providers,
     Network,
+    Private,
     Project,
     Rename,
     RenameProject,
@@ -186,6 +187,7 @@ pub struct State {
     pub browser: crate::browser::Browser,
     pub devices: crate::devices::Devices,
     pub network: crate::network::Network,
+    pub private_input: crate::private_input::PrivateInput,
     pub provider_settings: crate::providers::Settings,
     pub live: bool,
     pub error: Option<String>,
@@ -240,6 +242,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             network: Default::default(),
+            private_input: Default::default(),
             provider_settings: Default::default(),
             live: false,
             error: None,
@@ -375,6 +378,7 @@ impl State {
             || self.queue_busy.is_some()
             || self.queue_edits.values().any(crate::queue::Edit::saving)
             || self.review.busy()
+            || self.private_input.pending.is_some()
             || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
             || self.opening_client.is_some()
@@ -388,7 +392,11 @@ impl State {
             || self.rewind.is_some()
             || matches!(
                 self.panel,
-                Panel::Connections | Panel::Devices | Panel::Network | Panel::Providers
+                Panel::Connections
+                    | Panel::Devices
+                    | Panel::Network
+                    | Panel::Providers
+                    | Panel::Private
             )
         {
             self.close_panel();
@@ -422,6 +430,7 @@ impl State {
         Some(self.next_id)
     }
     pub fn close_panel(&mut self) {
+        self.private_input = Default::default();
         self.library.organizer = Default::default();
         self.cancel_rewind();
         if self.panel == Panel::Providers {
@@ -755,6 +764,7 @@ impl State {
             Event::Relations(reply) => self.relations_reply(reply, tx),
             Event::RelatedPreview(reply) => self.related_preview(*reply, tx),
             Event::Devices(reply) => self.device_reply(*reply, tx),
+            Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
             Event::ProviderSettings(reply) => self.provider_reply(*reply, tx),
             Event::BrowserTabs(update) => self.browser_tabs(update, tx),
@@ -808,6 +818,7 @@ impl State {
                     let was_archived = self.thread().map(|t| t.archived);
                     let gained_access = !self.workspace.operate && data.operate;
                     self.workspace = data;
+                    self.validate_private(tx);
                     if self.live {
                         if gained_access {
                             self.visit_thread();
@@ -900,6 +911,7 @@ impl State {
                         tx.scroll_to_bottom("conversation");
                     }
                 }
+                self.validate_private(tx);
                 self.reveal_hit(tx);
             }
             Event::Result {
@@ -911,6 +923,16 @@ impl State {
                 project_id,
                 error,
             } => {
+                if self.private_input.pending == Some(id) {
+                    self.private_input.pending = None;
+                    if self.panel == Panel::Private {
+                        self.private_input.error = error;
+                    } else {
+                        self.private_input = Default::default();
+                        self.error = error;
+                    }
+                    return;
+                }
                 if self.relation_result(id, error.as_deref(), tx)
                     || self.organization_result(id, snooze, error.as_deref())
                 {
@@ -931,10 +953,15 @@ impl State {
                 self.browser = Default::default();
                 self.network = Default::default();
                 self.provider_settings = Default::default();
+                self.private_input = Default::default();
                 self.devices = Default::default();
                 if matches!(
                     self.panel,
-                    Panel::Devices | Panel::Network | Panel::Providers | Panel::Organize
+                    Panel::Devices
+                        | Panel::Network
+                        | Panel::Providers
+                        | Panel::Organize
+                        | Panel::Private
                 ) {
                     self.panel = Panel::Closed;
                 }
@@ -974,6 +1001,71 @@ mod tests {
         }],"threads":[]}))
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
+    }
+
+    #[test]
+    fn inspected_keys_stay_out_of_drafts_and_cannot_cross_a_thread_switch() {
+        use crate::private_input::{Position, Stage};
+        let mut rt = runtime();
+        rt.update(|s,tx|{
+            let inspect=|s:&mut State,id:u64|{
+                s.draft.input.focused=true;
+                s.private_input.stage=Stage::Inspect{text:TextEdit::new("first\nsecond").secure(),origin:Position::from(&s.draft.input)};
+                s.private_input.pending=Some(id);
+                serde_json::from_value(json!({"type":"privateInput","id":id,"names":["KEY","KEY"],"remaining":"keep"})).unwrap()
+            };
+            let moved=inspect(s,7);
+            s.draft.input.insert("changed");
+            s.receive(moved,tx);
+            assert!(s.panel==Panel::Closed && s.draft.input.text=="changed");
+            let event=inspect(s,8);
+            s.receive(event,tx);
+            assert!(s.panel==Panel::Private && s.private_input.name_conflicts() && !s.can_send());
+            s.private_input.fields.insert(1,TextEdit::new("OTHER"));
+            assert!(!s.private_input.name_conflicts());
+            s.private_input.pending=Some(9);
+            s.receive(serde_json::from_value(json!({"type":"privateInput","id":9,"references":["safe path"],"error":"storage full"})).unwrap(),tx);
+            assert_eq!(s.draft.input.text,"changedkeep\nsafe path ");
+            assert_eq!(s.private_input.fields.len(),1);
+            s.paste_exposed(tx);
+            s.paste_exposed(tx);
+            assert!(!s.draft.input.text.contains("first"));
+            s.paste_without_keys(tx);
+            let late=inspect(s,10);
+            s.new_thread("second".into(),tx);
+            s.receive(late,tx);
+            assert!(s.panel==Panel::Closed && s.draft.input.text.is_empty());
+            s.new_thread("project".into(),tx);
+            assert_eq!(s.draft.input.text,"changedkeep\nsafe path ");
+        });
+    }
+
+    #[test]
+    fn pending_private_input_is_wiped_when_another_client_answers() {
+        use crate::private_input::{Position, Stage};
+        let mut rt = runtime();
+        rt.update(|s,tx|{
+            s.target.thread=Some("one".into());
+            s.workspace.private_inputs.answer=true;
+            s.details.items.push(serde_json::from_value(json!({"id":"card","sourceThreadId":"one","kind":"secret_request","text":"Example","status":"pending","secret":{
+                "note":"Private","reference":false,"fields":[
+                {"key":"email","label":"Account","placeholder":"","secret":false,"optional":false},
+                {"key":"key","label":"Access key","placeholder":"","secret":true,"optional":false}]}})).unwrap());
+            s.draft.input.focused=true;
+            s.private_input.stage=Stage::Inspect{text:TextEdit::new("KEY=fixture").secure(),origin:Position::from(&s.draft.input)};
+            s.private_input.pending=Some(3);
+            s.receive(serde_json::from_value(json!({"type":"privateInput","id":3,"names":["KEY"],"single":[4,11]})).unwrap(),tx);
+            assert!(s.panel==Panel::Private && !s.private_input.complete());
+            assert!(s.private_input.fields[&1].is_masked());
+            assert_eq!(s.private_input.fields[&1].text,"fixture");
+            assert!(s.draft.input.text.is_empty() && s.private_input.pending.is_none());
+            s.private_input.fields.get_mut(&0).unwrap().insert("example");
+            assert!(s.private_input.complete());
+            s.receive(serde_json::from_value(json!({"type":"thread","threadId":"one","status":"live","hasMore":false,"loading":false,"patch":{
+                "reset":false,"start":0,"remove":1,"insert":[],"approvals":[],"userInputs":[]}})).unwrap(),tx);
+            assert!(s.panel==Panel::Closed && s.private_input.fields.is_empty());
+            assert!(s.draft.input.text.is_empty());
+        });
     }
 
     #[test]

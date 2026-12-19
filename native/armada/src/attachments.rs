@@ -1,5 +1,5 @@
 use crate::state::{Panel, State, Target};
-use rune::{ClipboardContent, ClipboardImage, Key, KeyEvent, Tx};
+use rune::{ClipboardContent, ClipboardImage, KeyEvent, Tx};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -156,6 +156,8 @@ impl State {
     pub fn can_send(&self) -> bool {
         self.live
             && !self.sending()
+            && self.private_input.pending.is_none()
+            && self.panel != Panel::Private
             && !self.suggestion.expanding()
             && self.can_attach()
             && !self.editing_stale()
@@ -229,27 +231,34 @@ impl State {
         if self.suggestion_key(key, tx) || self.queue_key(key, tx) {
             return true;
         }
-        if !(key.is_command('v') || (key.mods.shift && key.key == Key::Insert)) {
+        if !(key.is_command('v') && key.mods.shift) {
             return false;
         }
         let target = self.target.clone();
-        let plain = key.mods.shift && key.key != Key::Insert;
-        tx.read_clipboard(move |s: &mut State, data, tx| {
-            if target == s.target && s.can_attach() {
-                s.paste_draft(data, plain, tx);
+        tx.read_clipboard(move |s: &mut State, data, _| {
+            if target == s.target
+                && s.panel == Panel::Closed
+                && s.connections.login.is_none()
+                && s.can_attach()
+            {
+                s.inspect_paste(data.text());
             }
         });
         true
     }
 
-    fn paste_draft(&mut self, data: &ClipboardContent, plain: bool, tx: &mut Tx) {
-        if !plain && !data.files().is_empty() {
+    pub fn paste_draft(&mut self, data: &ClipboardContent, tx: &mut Tx) -> bool {
+        if self.panel != Panel::Closed || self.connections.login.is_some() || !self.can_attach() {
+            return true;
+        }
+        if !data.files().is_empty() {
             self.attach_paths(data.files(), tx);
-        } else if !plain && let Some(image) = data.image() {
+        } else if let Some(image) = data.image() {
             self.stage_image(image.clone());
         } else if !data.text().is_empty() {
-            self.draft.input.paste(data.text());
+            self.inspect_paste(data.text());
         }
+        true
     }
 
     fn stage_image(&mut self, image: ClipboardImage) {
