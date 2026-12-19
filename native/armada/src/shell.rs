@@ -68,6 +68,7 @@ pub fn menu(app: App<State>, detached: bool) -> App<State> {
     let mut items = vec![
         command("File", "New Thread", 'n', false),
         command("File", "Open Project…", 'o', false),
+        command("File", "Open Link…", 'u', true),
         command("File", "Find File…", 'p', false),
         command("File", "Open in Editor…", 'e', true),
         command("File", "Save", 's', false),

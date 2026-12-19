@@ -28,6 +28,7 @@ pub struct Provider {
     pub status: String,
     pub message: Option<String>,
     pub models: Vec<ModelInfo>,
+    pub preview_model: Option<String>,
     pub runtime_modes: Option<Vec<String>>,
     #[serde(default)]
     pub supports_rollback: bool,
@@ -54,6 +55,8 @@ pub struct Project {
     pub id: String,
     pub title: String,
     pub workspace_root: String,
+    #[serde(default)]
+    pub scratch: bool,
     pub default_model_selection: Option<Model>,
     pub pinned: bool,
     pub archived: bool,
@@ -252,6 +255,14 @@ pub enum Event {
     Network(crate::network::Reply),
     Cli(crate::cli::Reply),
     Editors(Box<crate::editors::Reply>),
+    Incoming {
+        id: u64,
+        link: Option<Box<crate::links::Link>>,
+    },
+    CopyLink {
+        id: u64,
+        url: String,
+    },
     Archives(crate::library::Archives),
     Relations(crate::library::Links),
     RelatedPreview(Box<crate::library::Preview>),

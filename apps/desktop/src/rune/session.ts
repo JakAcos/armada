@@ -29,7 +29,7 @@ import {
   pendingSubagentRequestsByThread,
 } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { DEFAULT_MODEL_BY_PROVIDER, isListedThreadLineage } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import type {
   EnvironmentId,
@@ -70,6 +70,10 @@ function providers(config: ServerConfig) {
     status: provider.status,
     message: provider.message,
     models: Catalog.modelSummaries(provider),
+    previewModel:
+      provider.models.find((model) => model.isDefault)?.slug ??
+      provider.models[0]?.slug ??
+      DEFAULT_MODEL_BY_PROVIDER[provider.driver],
     runtimeModes: provider.supportedRuntimeModes,
   }));
 }
@@ -148,7 +152,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   );
   const library = yield* Library.make(clients);
   const providerSettings = Providers.make(clients, primary);
-  const browser = Browser.make(clients);
+  const browser = Browser.make(clients, primary);
   const terminal = Terminal.make(clients);
   const review = Review.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);

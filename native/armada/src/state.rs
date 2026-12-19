@@ -20,6 +20,8 @@ pub enum Panel {
     Settings,
     Cli,
     Editors,
+    OpenLink,
+    Incoming,
     Connections,
     SshLogin,
     Devices,
@@ -194,6 +196,7 @@ pub struct State {
     pub network: crate::network::Network,
     pub cli: crate::cli::Cli,
     pub editors: crate::editors::Picker,
+    pub inbox: crate::links::Inbox,
     pub preferred_editor: Option<String>,
     pub private_input: crate::private_input::PrivateInput,
     pub provider_settings: crate::providers::Settings,
@@ -254,6 +257,7 @@ impl Default for State {
             network: Default::default(),
             cli: Default::default(),
             editors: Default::default(),
+            inbox: Default::default(),
             preferred_editor: None,
             private_input: Default::default(),
             provider_settings: Default::default(),
@@ -396,6 +400,7 @@ impl State {
             || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
             || self.cli.saving()
+            || self.inbox.busy()
             || self.opening_client.is_some()
             || !self.downloads.is_empty()
             || self.files.tabs.iter().any(crate::files::Editor::saving)
@@ -455,6 +460,13 @@ impl State {
         self.cancel_rewind();
         if self.panel == Panel::Providers {
             self.hide_providers();
+        }
+        if self.panel == Panel::Incoming {
+            self.release(self.inbox.lookup);
+            self.inbox.dismiss();
+        }
+        if self.panel == Panel::OpenLink {
+            self.inbox.field = TextEdit::new("").secure();
         }
         if self.panel == Panel::Editors {
             let picker = std::mem::take(&mut self.editors);
@@ -813,6 +825,8 @@ impl State {
             Event::Network(reply) => self.network_reply(reply, tx),
             Event::Cli(reply) => self.cli.receive(reply),
             Event::Editors(reply) => self.editor_reply(*reply),
+            Event::Incoming { id, link } => self.received_link(id, link.map(|l| *l)),
+            Event::CopyLink { id, url } => self.copied_link(id, url, tx),
             Event::ProviderSettings(reply) => self.provider_reply(*reply, tx),
             Event::BrowserTabs(update) => self.browser_tabs(update, tx),
             Event::Browser(reply) => self.browser_reply(*reply, tx),
@@ -974,6 +988,15 @@ impl State {
                 project_id,
                 error,
             } => {
+                if self.link_result(
+                    id,
+                    project_id.as_deref(),
+                    thread_id.as_deref(),
+                    error.as_deref(),
+                    tx,
+                ) {
+                    return;
+                }
                 if self.private_input.pending == Some(id) {
                     self.private_input.pending = None;
                     if self.panel == Panel::Private {
@@ -1005,6 +1028,7 @@ impl State {
                 self.network = Default::default();
                 self.cli = Default::default();
                 self.editors = Default::default();
+                self.inbox.reset_host();
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
                 self.devices = Default::default();
@@ -1014,6 +1038,8 @@ impl State {
                         | Panel::Network
                         | Panel::Cli
                         | Panel::Editors
+                        | Panel::Incoming
+                        | Panel::OpenLink
                         | Panel::Providers
                         | Panel::Organize
                         | Panel::Private

@@ -94,12 +94,22 @@ const fileWriteRevisions = Atom.family((_key: string) => Atom.make(0).pipe(Atom.
 export const projectFileWriteRevision = (environmentId: EnvironmentId, cwd: string) =>
   fileWriteRevisions(JSON.stringify([environmentId, normalizeProjectPathForComparison(cwd)]));
 
+export function createEnsureScratchCommand<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:projects:ensure-scratch",
+    tag: WS_METHODS.projectsEnsureScratch,
+  });
+}
+
 export function createProjectEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   options: {
     readonly projectAtom: (ref: ScopedProjectRef) => Atom.Atom<EnvironmentProject | null>;
   },
 ) {
+  const ensureScratch = createEnsureScratchCommand(runtime);
   const fileMetadata = createFileMetadataAtoms(runtime);
   const projectScheduler = createAtomCommandScheduler();
   const fileScheduler = createAtomCommandScheduler();
@@ -210,7 +220,7 @@ export function createProjectEnvironmentAtoms<R, E>(
         registry,
         environmentId,
       ) =>
-        request(WS_METHODS.projectsEnsureScratch, input).pipe(
+        ensureScratch.run(registry, { environmentId, input }).pipe(
           Effect.flatMap(({ projectId }) =>
             AtomRegistry.toStream(registry, options.projectAtom({ environmentId, projectId })).pipe(
               Stream.filter(Predicate.isNotNull),

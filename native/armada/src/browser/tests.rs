@@ -2,6 +2,14 @@ use super::*;
 use rune::{Env, Runtime};
 
 #[test]
+fn documents_opened_before_the_first_scratch_snapshot_have_no_workspace_root() {
+    let mut s = State::default();
+    s.target.thread = Some("new".into());
+    let request = s.incoming_request("/tmp/launch.html", true);
+    assert!(request["cwd"].is_null());
+}
+
+#[test]
 fn replying_to_a_select_menu_dismisses_only_that_offer() {
     let mut s = State::default();
     s.browser.view.watch = Some(5);

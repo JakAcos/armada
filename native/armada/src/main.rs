@@ -12,6 +12,7 @@ mod devices;
 mod editors;
 mod files;
 mod library;
+mod links;
 mod media;
 mod network;
 mod private_input;
@@ -64,6 +65,21 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return s.private_input.saving();
     }
+    if matches!(s.panel, Panel::Incoming | Panel::OpenLink) {
+        if key.key == Key::Escape && !s.inbox.busy() && !s.connections.switching() {
+            s.close_panel();
+            tx.focus("composer", false);
+            return true;
+        }
+        if key.is_command('q') {
+            tx.request_quit();
+            return true;
+        }
+        return s.inbox.busy()
+            || s.connections.switching()
+            || (key.mods.primary()
+                && !['a', 'c', 'v', 'x', 'z'].iter().any(|c| key.is_command(*c)));
+    }
     if s.panel == Panel::Providers && key.key == Key::Escape {
         s.provider_back(tx);
         return true;
@@ -103,6 +119,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if let Some(main) = s.windows.main() {
         if key.is_command('k')
+            || key.mods.shift && key.is_command('u')
             || key.is_command(',')
             || key.is_command('b') && !key.mods.shift && !key.mods.alt
             || key.is_command('o') && !key.mods.shift
@@ -140,6 +157,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.show_connections();
     } else if s.panel == Panel::Attachment && key.is_command('s') {
         s.choose_destination(tx);
+    } else if key.is_command('u') && key.mods.shift {
+        s.open_link_panel(tx);
     } else if key.is_command('u') && !key.mods.shift && s.can_attach() {
         s.pick_attachments(tx);
     } else if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
@@ -262,6 +281,7 @@ fn spec() -> AppSpec<State> {
         s.sync_paths();
         s.save_if_changed(now, tx);
         s.update_library(now, tx)
+            | s.next_link()
             | s.devices.expire(now)
             | s.alerts.expire(now)
             | s.browser.tick(now, tx)
@@ -270,13 +290,29 @@ fn spec() -> AppSpec<State> {
 }
 
 fn main() {
+    rune::url_schemes([
+        "armada",
+        "t3code",
+        "t3code-dev",
+        "t3code-nightly",
+        "t3code-beta",
+        "http",
+        "https",
+    ]);
     if !cfg!(debug_assertions) && !rune::single_instance("com.jakacos.armada") {
         return;
     }
-    let state = State::load_profile();
+    let mut state = State::load_profile();
+    state.document_args(rune::LaunchArgs::new(
+        std::env::args_os().skip(1).collect(),
+        std::env::current_dir().ok(),
+    ));
     let placement = state.placement();
     let mut app = shell::menu(App::new(spec()), false)
         .with_state(state)
+        .on_open_url(State::receive_url)
+        .on_open_files(State::receive_files)
+        .on_open_args(|s, launch, _| s.document_args(launch))
         .on_power(|s, event, _| {
             if matches!(event, rune::PowerEvent::DidWake { .. }) && s.transport.is_some() {
                 s.command(serde_json::json!({"action":"connections","request":{"type":"resume"}}));

@@ -298,6 +298,10 @@ impl State {
 
     pub fn connection_result(&mut self, paired: Option<String>, error: Option<String>) {
         self.connections.stop_request();
+        if self.panel == Panel::Incoming {
+            self.inbox.error = error;
+            return;
+        }
         if self.panel != Panel::Connections {
             self.error = error;
             return;
@@ -315,6 +319,7 @@ impl State {
     }
 
     pub fn enter_environment(&mut self, id: Option<String>, tx: &mut Tx) {
+        self.inbox.reset_host();
         self.connections.stop_request();
         self.connections.clear_form();
         self.connections.page = Page::List;

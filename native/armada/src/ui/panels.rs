@@ -36,6 +36,7 @@ pub(super) fn line(
 
 fn close(s: &mut State, tx: &mut Tx) {
     if s.cli.saving()
+        || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
         || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
     {
@@ -226,6 +227,7 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
     list = list
         .child(line(t, "settings-providers", "Providers", false).on_press(State::show_providers))
         .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
+        .child(line(t, "open-links", "Open link", false).on_press(State::open_link_panel))
         .child(line(t, "settings-devices", "Device access", false).on_press(State::show_devices));
     if s.local() {
         list = list
@@ -373,6 +375,8 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
             list.child(line(t, "thread-window", title, false).on_press(State::open_thread_window));
     }
     list = list
+        .child(line(t, "copy-link", "Copy thread link", false).on_press(State::copy_thread_link));
+    list = list
         .child(line(t, "find-in-thread", "Find in conversation", false).on_press(State::show_find));
     list = list.child(
         line(t, "thread-links", "Related conversations", false).on_press(State::show_relations),
@@ -478,6 +482,16 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
 fn palette(s: &State, t: Theme, mut list: El) -> El {
     let query = s.field.text.to_lowercase();
     let here = !s.popped();
+    if "open link paste url armada".contains(&query) {
+        list = list
+            .child(line(t, "palette-link", "Open link", false).on_press(State::open_link_panel));
+    }
+    if s.thread().is_some() && "copy thread link".contains(&query) {
+        list = list.child(
+            line(t, "palette-copy-link", "Copy thread link", false)
+                .on_press(State::copy_thread_link),
+        );
+    }
     if here
         && s.workspace.operate
         && let Some(thread) = s.thread()
@@ -680,7 +694,7 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         }
         for (key, title, mode) in [
             ("palette-files", "Browse files", Mode::Browse),
-            ("palette-find", "Find file", Mode::Find),
+            ("palette-find-file", "Find file", Mode::Find),
             ("palette-search", "Search in files", Mode::Search),
             ("palette-create", "Create file", Mode::New),
         ] {
@@ -895,6 +909,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Network => ("Network access", None),
         Panel::Cli => ("Command line", None),
         Panel::Editors => ("Open in", None),
+        Panel::OpenLink => ("Open link", None),
+        Panel::Incoming => ("Review link", None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -948,6 +964,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Network
             | Panel::Cli
             | Panel::Editors
+            | Panel::OpenLink
+            | Panel::Incoming
             | Panel::Organize
     ) {
         content = content.modal_tx(true, close).on_escape(close);
@@ -987,6 +1005,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Network => super::network::view(s, t, list),
         Panel::Cli => super::cli::view(s, t, list),
         Panel::Editors => super::editors::view(s, t, list),
+        Panel::OpenLink => super::links::enter(s, t, list),
+        Panel::Incoming => super::links::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),

@@ -9,6 +9,7 @@ mod diff;
 mod editors;
 mod files;
 mod find;
+mod links;
 mod media;
 mod messages;
 mod network;
