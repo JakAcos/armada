@@ -197,7 +197,7 @@ fn scroll(key: &'static str) -> El {
         })
 }
 
-fn header(s: &State, t: Theme) -> El {
+fn header(s: &State, t: Theme, width: f32) -> El {
     let title = s
         .thread()
         .map_or("New thread", |thread| thread.title.as_str());
@@ -216,32 +216,35 @@ fn header(s: &State, t: Theme) -> El {
         } else {
             t.tool("sidebar", "Toggle sidebar", &SIDE)
                 .on_press(State::toggle_sidebar)
-        })
-        .child(
-            label(
-                s.project().map_or("Armada", |p| p.title.as_str()),
-                13.,
-                500.,
-                t.muted,
+        });
+    if width > 596. {
+        bar = bar
+            .child(
+                label(
+                    s.project().map_or("Armada", |p| p.title.as_str()),
+                    13.,
+                    500.,
+                    t.muted,
+                )
+                .max_w((width - 458.).min(224.))
+                .truncate(),
             )
-            .max_w(224.)
-            .truncate(),
-        )
-        .child(icon(&ic::CHEVRON_RIGHT, 12.).color(t.muted))
-        .child(
-            label(title, 13.5, 600., t.ink)
-                .truncate()
-                .grow(1.)
-                .shrink()
-                .window_drag(),
-        );
+            .child(icon(&ic::CHEVRON_RIGHT, 12.).color(t.muted));
+    }
+    bar = bar.child(
+        label(title, 13.5, 600., t.ink)
+            .truncate()
+            .grow(1.)
+            .shrink()
+            .window_drag(),
+    );
     if s.popped() {
         return bar.child(
             t.tool("new", "New thread", &PEN)
                 .on_press(|s: &mut State, tx: &mut Tx| s.new_thread(s.target.project.clone(), tx)),
         );
     }
-    if s.thread().is_some() {
+    if s.thread().is_some() && width > 510. {
         if s.browser.available {
             bar = bar.child(
                 t.tool("toggle-browser", "Browser preview", &browser::GLOBE)
@@ -326,6 +329,7 @@ fn header(s: &State, t: Theme) -> El {
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = Theme::new(s.theme.unwrap_or_else(|| cx.system_dark()));
+    cx.zoom(s.zoom_factor());
     let (width, height) = cx.window_size();
     let mut root = row()
         .w_full()
@@ -333,11 +337,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(t.bg)
         .on_layout(|s: &mut State, [_, _, w, _]| {
             s.tools.compact = w < 1310.;
+            s.tools.overlay_sidebar = w < 720.;
             s.tools.covers_chat = w < 950.;
         });
     let with_tools = s.tools.active.is_some();
     let full = with_tools && (s.tools.maximized || width < 950.);
-    let side = if s.sidebar && (!with_tools || (!full && width >= 1310.)) {
+    let overlay = s.sidebar && !with_tools && width < 720.;
+    let side = if s.sidebar && !overlay && (!with_tools || (!full && width >= 1310.)) {
         if width < 960. || (with_tools && width < 1460.) {
             230.
         } else {
@@ -392,6 +398,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             view.w(if full { tool_width } else { tool_width - 4. })
                 .h_full(),
         );
+    }
+    if overlay {
+        root = root
+            .child(
+                el().key("sidebar-dismiss")
+                    .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .fill(Color::srgba(0x00000040))
+                    .on_press(|s: &mut State| s.sidebar = false),
+            )
+            .child(sidebar::view(s, t, 268.).pin(Some(0.), Some(0.), None, Some(0.)));
     }
     if let Some(alert) = &s.alerts.toast
         && s.panel == Panel::Closed
@@ -451,7 +467,7 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
         .min_w(0.)
         .grow(1.)
         .h_full()
-        .child(header(s, t))
+        .child(header(s, t, available))
         .child(t.separator());
     if s.popped() {
         return body.child(

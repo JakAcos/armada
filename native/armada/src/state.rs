@@ -170,6 +170,7 @@ pub struct Tools {
     pub maximized: bool,
     pub width: Option<f32>,
     pub compact: bool,
+    pub overlay_sidebar: bool,
     pub covers_chat: bool,
 }
 
@@ -217,6 +218,7 @@ pub struct State {
     pub archived: bool,
     pub collapsed: HashSet<String>,
     pub theme: Option<bool>,
+    pub zoom_level: i8,
     pub dispatch: String,
     pub default_model: Option<Model>,
     pub default_access: String,
@@ -273,6 +275,7 @@ impl Default for State {
             archived: false,
             collapsed: HashSet::new(),
             theme: None,
+            zoom_level: 0,
             dispatch: "auto".into(),
             default_model: None,
             default_access: "approval-required".into(),
@@ -495,6 +498,9 @@ impl State {
     pub fn switch(&mut self, target: Target, tx: &mut Tx) {
         self.close_panel();
         self.error = None;
+        if self.tools.overlay_sidebar {
+            self.sidebar = false;
+        }
         let changed = self.target != target;
         if self.windows.focus(&target) || (changed && self.redirect(target.clone())) {
             return;

@@ -73,10 +73,11 @@ impl Windows {
         self.owner.as_ref().map(|owner| owner.main.clone())
     }
 
-    pub fn update_appearance(&self, theme: Option<bool>, hide_skills: bool) {
+    pub fn update_appearance(&self, theme: Option<bool>, hide_skills: bool, zoom_level: i8) {
         for child in self.children.values() {
             child.app.update(move |s, _| {
                 s.theme = theme;
+                s.zoom_level = zoom_level;
                 s.hide_skills = hide_skills;
             });
         }
@@ -119,7 +120,7 @@ impl State {
         let mut spec = crate::spec();
         spec.title = "Armada thread";
         spec.size = (944., 740.);
-        let app = App::new(spec);
+        let app = crate::shell::menu(App::new(spec), true);
         let handle = app.handle();
         let child = match transport.for_window(handle.clone(), id, self.target.environment.clone())
         {
@@ -142,6 +143,7 @@ impl State {
         state.transport = Some(child);
         state.sidebar = false;
         state.theme = self.theme;
+        state.zoom_level = self.zoom_level;
         state.hide_skills = self.hide_skills;
         state.target = self.target.clone();
         state.draft = self.draft.clone();

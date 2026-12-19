@@ -93,6 +93,8 @@ struct Snapshot {
     drafts: Vec<SavedDraft>,
     theme: Option<bool>,
     #[serde(default)]
+    zoom_level: i8,
+    #[serde(default)]
     hide_skills: bool,
     #[serde(default)]
     notifications: crate::alerts::Mode,
@@ -124,6 +126,7 @@ impl Snapshot {
                 })
                 .collect(),
             theme: s.theme,
+            zoom_level: s.zoom_level,
             hide_skills: s.hide_skills,
             notifications: s.alerts.mode,
             in_app: s.alerts.in_app,
@@ -144,6 +147,9 @@ impl Snapshot {
         s.profile.resume = Some(self.target);
         s.profile.placement = self.placement;
         s.theme = self.theme;
+        s.zoom_level = self
+            .zoom_level
+            .clamp(crate::shell::Zoom::MIN, crate::shell::Zoom::MAX);
         s.hide_skills = self.hide_skills;
         s.alerts.mode = self.notifications;
         s.alerts.in_app = self.in_app;
@@ -260,6 +266,7 @@ impl State {
         self.target.hash(&mut stamp);
         self.sending().hash(&mut stamp);
         self.theme.hash(&mut stamp);
+        self.zoom_level.hash(&mut stamp);
         self.hide_skills.hash(&mut stamp);
         self.alerts.mode.hash(&mut stamp);
         self.alerts.in_app.hash(&mut stamp);

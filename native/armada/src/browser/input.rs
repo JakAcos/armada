@@ -153,7 +153,9 @@ impl State {
     }
 
     pub fn browser_key(&mut self, key: &KeyEvent, tx: &mut Tx, down: bool) -> bool {
-        if key.is_command('v')
+        if crate::shell::zoom_key(key).is_some()
+            || crate::shell::fullscreen(key)
+            || key.is_command('v')
             || key.is_command('q')
             || key.is_command('k')
             || key.is_command('b')
