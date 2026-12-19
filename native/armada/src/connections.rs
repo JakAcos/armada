@@ -344,6 +344,7 @@ impl State {
             ..Default::default()
         };
         self.workspace = Default::default();
+        self.library = Default::default();
         self.draft = Default::default();
         self.details = Default::default();
         self.tools.active = None;

@@ -6,6 +6,7 @@ import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
 import { DesktopServerExposure } from "../backend/DesktopServerExposure.ts";
+import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
 import * as Browser from "./browser.ts";
 import * as Network from "./network.ts";
@@ -48,40 +49,6 @@ import * as Terminal from "./terminal.ts";
 import * as Commands from "./commands.ts";
 import { timeline } from "./timeline.ts";
 import { makeNotifications } from "./notifications.ts";
-
-function shell(snapshot: OrchestrationV2ShellSnapshot) {
-  return {
-    projects: snapshot.projects.map(
-      ({ id, title, workspaceRoot, defaultModelSelection, pinnedAt, archivedAt }) => ({
-        id,
-        title,
-        workspaceRoot,
-        defaultModelSelection,
-        pinned: pinnedAt != null,
-        archived: archivedAt != null,
-      }),
-    ),
-    threads: snapshot.threads.map((thread) => ({
-      id: thread.id,
-      title: thread.title,
-      projectId: thread.projectId,
-      modelSelection: thread.modelSelection,
-      runtimeMode: thread.runtimeMode,
-      interactionMode: thread.interactionMode,
-      status: thread.status,
-      branch: thread.branch,
-      worktreePath: thread.worktreePath,
-      activeRunId: thread.activeRunId,
-      updatedAt: DateTime.toEpochMillis(thread.updatedAt),
-      archived: thread.archivedAt !== null,
-      pinned: thread.pinnedAt != null,
-      settled: thread.settledAt !== null,
-      snoozedUntil: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
-      attention: thread.pendingRuntimeRequest !== null,
-      error: thread.lastError,
-    })),
-  };
-}
 
 function providers(config: ServerConfig) {
   return config.providers.map((provider) => ({
@@ -166,6 +133,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       }),
     ),
   );
+  const library = yield* Library.make(clients);
   const providerSettings = Providers.make(clients, primary);
   const browser = Browser.make(clients);
   const terminal = Terminal.make(clients);
@@ -243,6 +211,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       else yield* action;
       return;
     }
+    if (command.action === "library") return yield* library.handle(id, command.request);
     if (command.action === "network") {
       yield* clients.watch(
         id,
@@ -301,6 +270,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       return;
     }
     if (command.action === "select") {
+      library.select(command.threadId);
       yield* SubscriptionRef.set(selected, command.threadId);
       return;
     }
@@ -364,8 +334,17 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }
     const action = Effect.gen(function* () {
       if (command.action === "history") {
-        yield* threads.loadEarlier({ environmentId, threadId: command.threadId });
-        return {};
+        const result = yield* threads.loadEarlier(
+          { environmentId, threadId: command.threadId },
+          {
+            throughEntryId: command.throughEntryId,
+            runId: command.runId,
+            detach: command.throughEntryId !== undefined,
+            gapSeamItemId: command.gapSeamItemId,
+            workAnchorId: command.workAnchorId,
+          },
+        );
+        return result._tag === "error" ? { error: result.message } : {};
       }
       if (command.action === "queue") return yield* Queued.run(clients, command);
       return yield* Commands.run(clients, command);
@@ -380,6 +359,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       onSuccess: (result) => send({ type: "result", id, ...result }),
     });
     if (
+      command.action === "history" ||
       (command.action === "send" && command.attachments?.length) ||
       (command.action === "queue" && command.request.type === "edit")
     ) {
@@ -425,22 +405,15 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       }).pipe(Effect.forkIn(sessionScope));
     }
   });
-  const projectEvents = shells.changes(environmentId).pipe(
-    Stream.tap((state) =>
-      state.status === "live" && Option.isSome(state.snapshot)
-        ? observeThreads(state.snapshot.value)
-        : notifications.pause,
-    ),
-    Stream.runForEach((state) =>
-      send({
-        type: "shell",
-        environmentId,
-        status: state.status,
-        error: Option.match(state.error, { onSome: (error) => error.message, onNone: () => null }),
-        data: Option.match(state.snapshot, { onSome: shell, onNone: () => null }),
-      }),
-    ),
-  );
+  const projectEvents = shells
+    .changes(environmentId)
+    .pipe(
+      Stream.runForEach((state) =>
+        state.status === "live" && Option.isSome(state.snapshot)
+          ? observeThreads(state.snapshot.value)
+          : notifications.pause,
+      ),
+    );
   const serverEvents = AtomRegistry.toStream(
     clients.registry,
     clients.server.configValueAtom(environmentId),
@@ -473,6 +446,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       ),
       details,
       projectEvents,
+      Stream.runForEach(library.events, send),
       Stream.runForEach(notifications.events, send),
       serverEvents,
       Queue.take(input).pipe(Effect.flatMap(handle), Effect.forever),

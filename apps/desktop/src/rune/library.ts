@@ -1,0 +1,297 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
+import { createEnvironmentShellAtoms } from "@t3tools/client-runtime/state/shell";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import {
+  createThreadSearchResultsAtomFamily,
+  makeThreadSearchKey,
+  threadTitleMatchesQuery,
+} from "@t3tools/client-runtime/state/thread-search";
+import {
+  createOlderSettledThreadAtoms,
+  createThreadFamilyAtoms,
+  hiddenThreadKeys,
+  unloadedOlderSettledCount,
+} from "@t3tools/client-runtime/state/threads";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  type EnvironmentId,
+  type OrchestrationV2ShellSnapshot,
+  OrchestrationV2SearchThreadInput,
+  ThreadId,
+  TrimmedNonEmptyString,
+  THREAD_SEARCH_QUERY_MAX_LENGTH,
+  isListedThreadLineage,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type { Clients } from "./clients.ts";
+
+export const Command = Schema.Struct({
+  action: Schema.Literal("library"),
+  request: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("archives") }),
+    Schema.Struct({ type: Schema.Literal("older") }),
+    Schema.Struct({ type: Schema.Literal("search"), query: TrimmedNonEmptyString }),
+    Schema.Struct({ type: Schema.Literal("find"), input: OrchestrationV2SearchThreadInput }),
+    Schema.Struct({ type: Schema.Literal("family"), threadId: ThreadId }),
+  ]),
+});
+
+type Rows = Pick<OrchestrationV2ShellSnapshot, "projects" | "threads">;
+
+function rows(environmentId: EnvironmentId, snapshot: Rows, hidden: ReadonlySet<string>) {
+  return {
+    projects: snapshot.projects.map(
+      ({ id, title, workspaceRoot, defaultModelSelection, pinnedAt, archivedAt }) => ({
+        id,
+        title,
+        workspaceRoot,
+        defaultModelSelection,
+        pinned: pinnedAt != null,
+        archived: archivedAt != null,
+      }),
+    ),
+    threads: snapshot.threads.map((thread) => ({
+      id: thread.id,
+      title: thread.title,
+      projectId: thread.projectId,
+      modelSelection: thread.modelSelection,
+      runtimeMode: thread.runtimeMode,
+      interactionMode: thread.interactionMode,
+      status: thread.status,
+      branch: thread.branch,
+      worktreePath: thread.worktreePath,
+      activeRunId: thread.activeRunId,
+      updatedAt: DateTime.toEpochMillis(thread.updatedAt),
+      archived: thread.archivedAt !== null,
+      pinned: thread.pinnedAt != null,
+      settled: thread.settledAt !== null,
+      snoozedUntil: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
+      attention: thread.pendingRuntimeRequest !== null,
+      unread: hasUnseenCompletion(presentThreadShell(environmentId, thread, null)),
+      hidden: hidden.has(threadKey({ environmentId, threadId: thread.id })),
+      listed:
+        isListedThreadLineage(thread.lineage) &&
+        thread.delegatedFrom == null &&
+        thread.handoff?.state !== "departed",
+      parent: thread.lineage.parentThreadId,
+      tags: thread.tags,
+      group: thread.group,
+      error: thread.lastError,
+    })),
+  };
+}
+
+export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
+  const { environmentId, runtime, registry } = clients;
+  const shells = createEnvironmentShellAtoms(runtime);
+  const queries = createOrchestrationEnvironmentAtoms(runtime, {
+    shellState: shells.stateValueAtom,
+  });
+  const families = createThreadFamilyAtoms(runtime, shells.stateAtom);
+  const older = createOlderSettledThreadAtoms(runtime, shells.stateAtom);
+  const scope = { environmentId, projectIds: null };
+  const merged = families.snapshotAtom(environmentId);
+  // Streaming advances the shell cursor even when every sidebar row stays the same.
+  const snapshot = Atom.make((get): Rows | null => {
+    const next = get(merged);
+    const previous = Option.getOrNull(get.self<Rows | null>());
+    return previous?.threads === next?.threads && previous?.projects === next?.projects
+      ? previous
+      : next;
+  });
+  const state = shells.stateValueAtom(environmentId);
+  const statusAtom = Atom.map(state, (s) => s.status);
+  const errorAtom = Atom.map(state, (s) => Option.getOrNull(s.error)?.message);
+  const hiddenTags = clients.server.hiddenThreadTagsAtom(environmentId);
+  const archive = queries.archivedShellSnapshot({ environmentId, input: {} });
+  const cut = older.olderSettledAtom(environmentId);
+  const before = Atom.map(cut, (value) => value?.before ?? null);
+  const search = createThreadSearchResultsAtomFamily({
+    labelPrefix: "armada",
+    getSearchAtom: (environmentId, input) =>
+      input.olderSettledBefore === undefined
+        ? queries.threadSearch({ environmentId, input })
+        : older.searchAtom(environmentId, input),
+    olderSettledBefore: () => before,
+  });
+
+  const selected = Atom.make<ThreadId | null>(null);
+  const removal = Atom.make((get) => {
+    const id = get(selected);
+    return id !== null &&
+      get(state).removedAt.has(id) &&
+      !get(snapshot)?.threads.some((thread) => thread.id === id)
+      ? id
+      : null;
+  });
+  const pages = Atom.make(0);
+  const shelf = Atom.make((get) => get(older.pagesAtom(scope, get(pages))));
+  const releasePages = families.mountRows(
+    registry,
+    environmentId,
+    "older",
+    Atom.map(shelf, (value) => value.reads),
+  );
+  yield* Effect.addFinalizer(() => Effect.sync(releasePages));
+
+  const view = Atom.make((get) => {
+    const current = get(snapshot);
+    const page = get(shelf);
+    const status = get(statusAtom);
+    const error = get(errorAtom);
+    if (!current) return { type: "shell", status, environmentId, error, data: null };
+    const hidden = hiddenThreadKeys([
+      { environmentId, threads: current.threads, hiddenTags: get(hiddenTags) },
+    ]);
+    const olderSettled = get(cut);
+    const count = !olderSettled
+      ? 0
+      : unloadedOlderSettledCount({
+          olderSettled: () => olderSettled,
+          scopes: [scope],
+          threads: current.threads.map((source) => ({ environmentId, source })),
+        });
+    return {
+      type: "shell",
+      status,
+      environmentId,
+      error,
+      data: {
+        ...rows(environmentId, current, hidden),
+        older: count,
+        paging: page.status,
+        removed: get(removal),
+      },
+    };
+  });
+
+  const archives = Atom.make((get) => {
+    const result = get(archive);
+    const value = AsyncResult.getOrElse(result, () => null);
+    if (!value)
+      return { data: null, loading: result.waiting, failed: AsyncResult.isFailure(result) };
+    const tags = get(hiddenTags);
+    const hidden = hiddenThreadKeys([
+      {
+        environmentId,
+        threads:
+          tags === null ? value.threads : [...(get(snapshot)?.threads ?? []), ...value.threads],
+        hiddenTags: tags,
+      },
+    ]);
+    return {
+      data: rows(environmentId, value, hidden),
+      loading: result.waiting,
+      failed: AsyncResult.isFailure(result),
+    };
+  });
+
+  const handle = Effect.fn("Armada.library.read")(function* (
+    id: number,
+    request: (typeof Command.Type)["request"],
+  ) {
+    switch (request.type) {
+      case "older": {
+        const page = registry.get(shelf);
+        const count = registry.get(pages);
+        if (page.status === "failed") older.retryPages(registry, scope, count);
+        else if (page.status === "ready" && page.frontier !== null) registry.set(pages, count + 1);
+        return;
+      }
+      case "archives":
+        registry.refresh(archive);
+        return yield* clients.watch(
+          id,
+          AtomRegistry.toStream(registry, archives).pipe(
+            Stream.map((state) => ({ type: "archives", id, ...state })),
+          ),
+        );
+      case "search": {
+        const query = request.query.slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH);
+        const key = makeThreadSearchKey([environmentId], query);
+        const hits = Atom.make((get) => {
+          const result = get(search.results(key));
+          const current = get(snapshot);
+          const titles =
+            current?.threads
+              .filter((thread) => threadTitleMatchesQuery(thread.title, query))
+              .map((thread) => thread.id) ?? [];
+          return {
+            type: "matches",
+            id,
+            titles,
+            matches: result.matches,
+            loading: result.isLoading,
+            failed: result.failed,
+          };
+        });
+        return yield* clients.watch(
+          id,
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const release = families.mountRows(
+                registry,
+                environmentId,
+                "search:" + key,
+                search.rows(key, environmentId),
+              );
+              yield* Effect.addFinalizer(() => Effect.sync(release));
+              return AtomRegistry.toStream(registry, hits);
+            }),
+          ),
+        );
+      }
+      case "find": {
+        const config = registry.get(clients.server.configValueAtom(environmentId));
+        const target = { environmentId, input: request.input };
+        const atom =
+          config?.threadFindProgressive === true
+            ? queries.threadFindProgressive(target)
+            : queries.threadFind(target);
+        return yield* clients.watch(
+          id,
+          AtomRegistry.toStreamResult(registry, atom).pipe(
+            Stream.map((result) => ({ type: "found", id, ...result })),
+            Stream.catch((error) =>
+              Stream.make({
+                type: "found",
+                id,
+                error: thrownErrorMessage(error) ?? "Could not search this conversation.",
+              }),
+            ),
+          ),
+        );
+      }
+      case "family": {
+        const ref = request.threadId;
+        return yield* clients.watch(
+          id,
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const release = families.mount(registry, environmentId, ref);
+              yield* Effect.addFinalizer(() => Effect.sync(release));
+              return AtomRegistry.toStream(registry, families.familyAtom(environmentId, ref)).pipe(
+                Stream.filter((result) => !result.waiting && !AsyncResult.isInitial(result)),
+                Stream.map((result) => ({
+                  type: "family",
+                  id,
+                  threadId: ref,
+                  failed: AsyncResult.isFailure(result),
+                })),
+              );
+            }),
+          ),
+        );
+      }
+    }
+  });
+  const select = (threadId: ThreadId | null) => registry.set(selected, threadId);
+  return { events: AtomRegistry.toStream(registry, view), handle, select };
+});

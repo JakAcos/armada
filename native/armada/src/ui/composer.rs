@@ -52,6 +52,9 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
     if s.project().is_none() {
         return el();
     }
+    if s.target.thread.is_some() && s.thread().is_none() {
+        return el();
+    }
     if s.thread().is_some_and(|thread| thread.archived) {
         return row().center().w_full().padding(22.).child(
             t.primary("unarchive", "Restore thread")

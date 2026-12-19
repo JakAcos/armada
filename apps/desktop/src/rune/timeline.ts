@@ -12,7 +12,10 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 
-import type { ThreadHistoryMeta } from "@t3tools/client-runtime/state/threads";
+import {
+  historyGapSeamsByRow,
+  type ThreadHistoryMeta,
+} from "@t3tools/client-runtime/state/threads";
 import { checkpointProjection } from "./checkpoints.ts";
 import { queueProjection } from "./queue.ts";
 
@@ -50,7 +53,7 @@ function content(item: OrchestrationV2TurnItem) {
     case "user_message":
     case "assistant_message":
       return {
-        ...(item.type === "user_message" ? { messageId: item.messageId } : {}),
+        messageId: item.messageId,
         text: item.text,
         ...(item.type === "user_message" && item.freshContext ? { freshContext: true } : {}),
         attachments: item.attachments?.map(({ id, name, mimeType, sizeBytes, type }) => ({
@@ -138,6 +141,7 @@ function present(
   }
   return {
     id: sourceItemId,
+    deferred: item.deferredWork?.itemCount,
     sourceThreadId,
     runId: item.runId,
     kind: item.type,
@@ -191,6 +195,17 @@ export function timeline() {
       start: patch.start,
       remove: patch.remove,
       insert: patch.insert.map((item) => present(item, data)),
+      gaps: history.gaps?.length
+        ? Object.fromEntries(
+            [
+              ...historyGapSeamsByRow(
+                history.gaps,
+                next.map((row) => ({ id: row.sourceItemId, ordinal: row.item.ordinal })),
+                (row) => row.ordinal,
+              ),
+            ].map(([key, seams]) => [key ?? "", seams]),
+          )
+        : {},
       ...requests(data),
       pendingForkRuns: data.runs.filter((run) => !canForkFromRun(run)).map((run) => run.id),
       queued: queue(data),

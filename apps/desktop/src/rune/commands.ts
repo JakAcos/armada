@@ -1,3 +1,4 @@
+import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
 import * as Browser from "./browserInput.ts";
 import * as Network from "./network.ts";
@@ -89,6 +90,7 @@ const Command = Schema.Union([
   Network.Command,
   Browser.Command,
   Providers.Command,
+  Library.Command,
   Devices.Command,
   Terminal.Command,
   Media.Command,
@@ -116,7 +118,14 @@ const Command = Schema.Union([
   }),
   ThreadCommand,
   Schema.Struct({ action: Schema.Literal("branch"), threadId: ThreadId, branch: GitRefName }),
-  Schema.Struct({ action: Schema.Literal("history"), threadId: ThreadId }),
+  Schema.Struct({
+    action: Schema.Literal("history"),
+    threadId: ThreadId,
+    throughEntryId: Schema.optionalKey(TrimmedNonEmptyString),
+    gapSeamItemId: Schema.optionalKey(TrimmedNonEmptyString),
+    workAnchorId: Schema.optionalKey(TrimmedNonEmptyString),
+    runId: Schema.optionalKey(Schema.NullOr(RunId)),
+  }),
   Schema.Struct({
     action: Schema.Literal("rename"),
     threadId: ThreadId,
@@ -181,6 +190,8 @@ const execute = Effect.fn("Armada.command")(function* (
         | "browser"
         | "devices"
         | "network"
+        | "providerSettings"
+        | "library"
         | "release"
         | "files"
         | "review"

@@ -1,6 +1,6 @@
 use super::*;
 use crate::protocol::Item;
-use rune_kit::{Markdown, MarkdownStyle};
+use rune_kit::MarkdownStyle;
 
 fn empty(s: &State, t: Theme) -> El {
     let mut page = col().grow(1.).shrink().w_full().center().gap(14.);
@@ -120,12 +120,15 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                 .padding(14.)
                 .fill(t.side)
                 .radius(12.)
-                .child(
+                .child(super::find::plain(
+                    s,
+                    t,
+                    item,
                     label(&item.text, 14.5, 450., t.ink)
                         .w_full()
                         .wrap()
                         .selectable(true),
-                );
+                ));
             bubble = super::media::links(bubble, item, t);
             block = block.pt(8.).pb(2.).child(bubble);
             if let Some(message) = item
@@ -146,7 +149,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
             if item.kind == "proposed_plan" {
                 block = block.child(label("Proposed plan", 15., 620., t.ink));
             }
-            let rendered = Markdown::new(&item.text)
+            let rendered = super::find::markdown(s, item)
                 .key(format!("content-{id}"))
                 .selectable(true)
                 .wrap_anywhere(true)
@@ -273,6 +276,16 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
             } else {
                 t.muted
             };
+            let summary_text = item.text.lines().next().unwrap_or_default();
+            let summary_text = if matches!(kind, "file_change" | "approval_request") {
+                s.workspace_cwd()
+                    .and_then(|cwd| std::path::Path::new(summary_text).strip_prefix(cwd).ok())
+                    .and_then(|path| path.to_str())
+                    .filter(|path| !path.is_empty())
+                    .unwrap_or(summary_text)
+            } else {
+                summary_text
+            };
             let mut summary = row()
                 .key(format!("toggle-{id}"))
                 .role("button")
@@ -298,15 +311,10 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                 )
                 .child(label(title, 12.5, 580., tint))
                 .child(
-                    label(
-                        item.text.lines().next().unwrap_or_default(),
-                        12.5,
-                        430.,
-                        t.muted,
-                    )
-                    .grow(1.)
-                    .shrink()
-                    .truncate(),
+                    label(summary_text, 12.5, 430., t.muted)
+                        .grow(1.)
+                        .shrink()
+                        .truncate(),
                 )
                 .on_press(move |s: &mut State| {
                     if let Some(number) = checkpoint {
@@ -340,7 +348,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                 if let Some(thread) = &item.child_thread_id {
                     let thread = thread.clone();
                     info = info.child(t.button(format!("child-{id}"), "Open subagent").on_press(
-                        move |s: &mut State, tx: &mut Tx| s.select_thread(thread.clone(), tx),
+                        move |s: &mut State, tx: &mut Tx| s.open_related(thread.clone(), tx),
                     ));
                 }
                 block = block.child(info);
@@ -348,6 +356,33 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
         }
     }
     block
+}
+
+fn gap(s: &State, t: Theme, mut list: El, before: &str) -> El {
+    if let Some(seams) = s.details.gaps.get(before) {
+        for seam in seams {
+            let id = seam.clone();
+            list = list.child(
+                t.button(
+                    format!("gap-{id}"),
+                    if s.details.loading {
+                        "Loading messages"
+                    } else {
+                        "Load messages between these turns"
+                    },
+                )
+                .disabled(s.details.loading)
+                .w_full()
+                .border(1., t.line)
+                .on_press(move |s: &mut State| {
+                    s.command(
+                        json!({"action":"history","threadId":s.target.thread,"gapSeamItemId":id}),
+                    );
+                }),
+            );
+        }
+    }
+    list
 }
 
 pub(super) fn view(s: &State, t: Theme, pad: f32) -> El {
@@ -370,8 +405,25 @@ pub(super) fn view(s: &State, t: Theme, pad: f32) -> El {
         );
     }
     for item in &s.details.items {
+        list = gap(s, t, list, &item.id);
         list = list.child(message(s, item, t));
+        if let Some(count) = item.deferred {
+            let id = item.id.clone();
+            list = list.child(
+                t.button(
+                    format!("work-{id}"),
+                    format!("Show {count} more activities"),
+                )
+                .disabled(s.details.loading)
+                .on_press(move |s: &mut State| {
+                    s.command(
+                        json!({"action":"history","threadId":s.target.thread,"workAnchorId":id}),
+                    );
+                }),
+            );
+        }
     }
+    list = gap(s, t, list, "");
     if let Some(thread) = s.thread() {
         if let Some(error) = &thread.error {
             list = list.child(
