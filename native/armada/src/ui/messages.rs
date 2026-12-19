@@ -89,9 +89,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                         .wrap()
                         .selectable(true),
                 );
-            for name in &item.attachments {
-                bubble = bubble.child(label(name, 12., 500., t.accent));
-            }
+            bubble = super::media::links(bubble, item, t);
             block = block.pt(8.).pb(2.).child(bubble);
         }
         "assistant_message" | "proposed_plan" => {
@@ -130,7 +128,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                     },
                 ));
             }
-            block = block.pt(5.).child(rendered).child(tools);
+            block = super::media::links(block.pt(5.).child(rendered), item, t).child(tools);
         }
         "todo_list" => {
             block = block.padding(12.).radius(10.).border(1., t.line);

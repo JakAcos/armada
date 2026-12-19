@@ -30,7 +30,7 @@ fn attachments(s: &State, t: Theme) -> El {
             .fill(t.side)
             .radius(8.)
             .border(1., t.line)
-            .child(icon(&ic::FILE, 14.).color(t.muted))
+            .child(super::media::thumbnail(t, file))
             .child(label(name, 12.5, 510., t.ink).max_w(184.).max_lines(1))
             .child(
                 t.tool(
@@ -45,7 +45,7 @@ fn attachments(s: &State, t: Theme) -> El {
             );
         strip = strip.child(chip);
     }
-    strip
+    strip.child(spacer())
 }
 
 pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {

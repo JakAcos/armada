@@ -12,6 +12,8 @@ pub enum Panel {
     Models,
     Access,
     Attach,
+    Attachment,
+    SaveAttachment,
     Settings,
     Project,
     Rename,
@@ -121,6 +123,8 @@ pub struct Tools {
 }
 
 pub struct State {
+    pub preview: Option<crate::media::Preview>,
+    pub downloads: HashSet<u64>,
     pub transport: Option<Transport>,
     pub review: crate::review::Review,
     pub files: crate::files::Files,
@@ -155,6 +159,8 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            preview: None,
+            downloads: HashSet::new(),
             transport: None,
             review: Default::default(),
             files: Default::default(),
@@ -264,6 +270,9 @@ impl State {
         self.pending.is_some()
     }
     pub fn toggle(&mut self, panel: Panel) {
+        if self.preview.is_some() {
+            self.close_panel();
+        }
         self.panel = if self.panel == panel {
             Panel::Closed
         } else {
@@ -289,7 +298,7 @@ impl State {
         Some(self.next_id)
     }
     pub fn open_client(&mut self) {
-        self.panel = Panel::Closed;
+        self.close_panel();
         if self.opening_client.is_none() {
             self.opening_client = self.command(json!({"action":"openClient"}));
         }
@@ -310,7 +319,7 @@ impl State {
         if let Some(id) = &self.target.thread {
             self.command(json!({"action":action,"threadId":id}));
         }
-        self.panel = Panel::Closed;
+        self.close_panel();
     }
     pub(crate) fn draft_mut(&mut self, target: &Target) -> Option<&mut Draft> {
         if *target == self.target {
@@ -321,7 +330,7 @@ impl State {
     }
 
     pub fn switch(&mut self, target: Target, tx: &mut Tx) {
-        self.panel = Panel::Closed;
+        self.close_panel();
         self.error = None;
         if self.target != target {
             let old = std::mem::take(&mut self.draft);
@@ -435,7 +444,7 @@ impl State {
                 text,
                 attachments: self.draft.attachments.clone(),
             });
-            self.panel = Panel::Closed;
+            self.close_panel();
             self.error = None;
         }
     }
@@ -498,6 +507,7 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::Attachment { id, result } => self.attachment_reply(id, result),
             Event::OpenClient { url, link_id } => {
                 self.opening_client = None;
                 let id = link_id.clone();

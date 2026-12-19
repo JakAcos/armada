@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod attachments;
 mod files;
+mod media;
 mod protocol;
 mod review;
 mod state;
@@ -17,7 +18,9 @@ use std::time::Duration;
 use transport::Transport;
 
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if key.is_command('u') && !key.mods.shift && s.can_attach() {
+    if s.panel == Panel::Attachment && key.is_command('s') {
+        s.choose_destination(tx);
+    } else if key.is_command('u') && !key.mods.shift && s.can_attach() {
         s.pick_attachments(tx);
     } else if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
         s.toggle_terminal(tx);
@@ -92,7 +95,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             s.hide_tools(tx);
             return true;
         }
-        s.panel = Panel::Closed;
+        s.close_panel();
         s.error = None;
         tx.focus("composer", false);
     } else {

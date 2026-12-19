@@ -85,7 +85,7 @@ pub struct Item {
     pub exit_code: Option<i32>,
     pub child_thread_id: Option<String>,
     #[serde(default)]
-    pub attachments: Vec<String>,
+    pub attachments: Vec<crate::media::Stored>,
     #[serde(default)]
     pub steps: Vec<Step>,
 }
@@ -170,6 +170,10 @@ pub struct Patch {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    Attachment {
+        id: u64,
+        result: crate::media::Reply,
+    },
     OpenClient {
         url: String,
         link_id: String,

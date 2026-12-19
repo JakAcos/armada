@@ -17,6 +17,8 @@ pub struct Attachment {
     pub path: Option<PathBuf>,
     #[serde(skip)]
     temporary: Option<Arc<TempPath>>,
+    #[serde(skip)]
+    pub thumbnail: Option<rune::Image>,
 }
 
 impl Attachment {
@@ -29,6 +31,7 @@ impl Attachment {
             id: Uuid::new_v4(),
             name,
             path: Some(path.to_owned()),
+            thumbnail: None,
             temporary: None,
         })
     }
@@ -84,19 +87,28 @@ impl State {
                 ));
                 break;
             }
-            let Some(file) = Attachment::path(path) else {
+            let Some(mut file) = Attachment::path(path) else {
                 self.error = Some("Select a file using its full path.".into());
                 continue;
             };
+            if let Some(transport) = &self.transport
+                && let Some(ext) = path.extension().and_then(|s| s.to_str())
+                && matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "gif" | "webp"
+                )
+            {
+                file.thumbnail = Some(transport.images.file_scaled(path, 24., 2.));
+            }
             self.draft.attachments.push(file);
         }
-        self.panel = Panel::Closed;
+        self.close_panel();
         tx.focus("composer", false);
     }
 
     pub fn pick_attachments(&mut self, tx: &mut Tx) {
         let target = self.target.clone();
-        self.panel = Panel::Closed;
+        self.close_panel();
         tx.open_files(
             rune::FileDialogOptions {
                 title: "Attach files".into(),
@@ -164,6 +176,7 @@ impl State {
             id,
             name: "Pasted image.png".into(),
             path: None,
+            thumbnail: Some(transport.images.load_scaled(image.png().to_vec(), 24., 2.)),
             temporary: None,
         });
         if let Err(error) = rune::task::spawn("armada-clipboard", move || {

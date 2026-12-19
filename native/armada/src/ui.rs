@@ -1,5 +1,6 @@
 mod composer;
 mod files;
+mod media;
 mod messages;
 mod panels;
 mod requests;

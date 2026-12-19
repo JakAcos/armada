@@ -1,0 +1,211 @@
+use crate::state::{Panel, State};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rune::{FileDialogOptions, Image, Tx};
+use serde::{Deserialize, Deserializer};
+use serde_json::json;
+use std::path::Path;
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stored {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+}
+
+impl Stored {
+    fn request(&self, destination: Option<&str>) -> serde_json::Value {
+        let mut request = json!({
+            "action":"attachment", "attachmentId":self.id, "fileName":self.name,
+            "mimeType":self.mime_type, "sizeBytes":self.size_bytes,
+        });
+        if let Some(path) = destination {
+            request["destination"] = path.into();
+        }
+        request
+    }
+
+    pub fn description(&self) -> String {
+        let size = match self.size_bytes {
+            n if n < 1024 => format!("{n} B"),
+            n if n < 1024 * 1024 => format!("{:.1} KB", n as f64 / 1024.),
+            n => format!("{:.1} MB", n as f64 / 1_048_576.),
+        };
+        format!("{}  ·  {size}", self.name)
+    }
+}
+
+fn suggested_name(name: &str) -> String {
+    let name = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim_matches([' ', '.']);
+    let name = name.replace(|c: char| c.is_control() || r#"<>:"|?*"#.contains(c), "_");
+    if name.is_empty() {
+        "attachment".into()
+    } else {
+        name
+    }
+}
+
+fn image_bytes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+    STANDARD
+        .decode(<&str>::deserialize(d)?)
+        .map_err(serde::de::Error::custom)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Reply {
+    Image {
+        #[serde(deserialize_with = "image_bytes")]
+        data: Vec<u8>,
+    },
+    Text {
+        text: String,
+    },
+    Binary,
+    Failed,
+    Saved,
+    Exists,
+}
+
+pub enum Content {
+    Loading,
+    Image(Image),
+    Text(String),
+    Unavailable,
+    Failed,
+}
+
+pub struct Preview {
+    pub file: Stored,
+    pub content: Content,
+    pub saving: Option<u64>,
+    pub notice: Option<&'static str>,
+    request: u64,
+}
+
+impl State {
+    pub fn show_attachment(&mut self, file: Stored) {
+        self.close_panel();
+        if let Some(request) = self.command(file.request(None)) {
+            self.panel = Panel::Attachment;
+            self.preview = Some(Preview {
+                request,
+                file,
+                content: Content::Loading,
+                saving: None,
+                notice: None,
+            });
+        }
+    }
+
+    pub fn close_panel(&mut self) {
+        self.panel = Panel::Closed;
+        if let Some(preview) = self.preview.take()
+            && matches!(preview.content, Content::Loading)
+        {
+            self.release(Some(preview.request));
+        }
+    }
+
+    pub fn save_attachment(&mut self, path: &Path) {
+        let Some(p) = &mut self.preview else { return };
+        if p.saving.is_some() {
+            return;
+        }
+        let Some(path) = path.to_str().filter(|_| path.is_absolute()) else {
+            p.notice = Some("Choose an absolute path including a file name.");
+            return;
+        };
+        let request = p.file.request(Some(path));
+        if let Some(id) = self.command(request) {
+            self.downloads.insert(id);
+            if let Some(p) = &mut self.preview {
+                p.saving = Some(id);
+                p.notice = None;
+            }
+            self.panel = Panel::Attachment;
+        }
+    }
+
+    pub fn choose_destination(&mut self, tx: &mut Tx) {
+        let Some(p) = &self.preview else { return };
+        if p.saving.is_some() {
+            return;
+        }
+        let request = p.request;
+        tx.save_file(
+            FileDialogOptions {
+                title: "Save attachment".into(),
+                file_name: Some(suggested_name(&p.file.name)),
+                ..Default::default()
+            },
+            move |s: &mut Self, answer, tx| {
+                if s.preview.as_ref().is_none_or(|p| p.request != request) {
+                    return;
+                }
+                match answer {
+                    Ok(Some(path)) => s.save_attachment(&path),
+                    Ok(None) => (),
+                    Err(_) => {
+                        s.panel = Panel::SaveAttachment;
+                        s.field.clear();
+                        tx.focus("panel-field", false);
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn attachment_reply(&mut self, id: u64, reply: Reply) {
+        if self.downloads.remove(&id) {
+            let message = match reply {
+                Reply::Saved => "Saved",
+                Reply::Exists => "This file already exists. Choose a new name.",
+                _ => "Could not save the attachment. Check the folder and try again.",
+            };
+            if let Some(p) = &mut self.preview
+                && p.saving == Some(id)
+            {
+                p.saving = None;
+                p.notice = Some(message);
+            } else if !matches!(reply, Reply::Saved) {
+                self.error = Some(message.into());
+            }
+            return;
+        }
+        let Some(p) = &mut self.preview else { return };
+        if id != p.request {
+            return;
+        }
+        p.content = match reply {
+            Reply::Image { data } => self
+                .transport
+                .as_ref()
+                .map_or(Content::Failed, |transport| {
+                    Content::Image(transport.images.load_scaled(data, 1440., 1.))
+                }),
+            Reply::Text { text } => Content::Text(text),
+            Reply::Binary => Content::Unavailable,
+            _ => Content::Failed,
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suggested_download_name_stays_in_the_chosen_directory() {
+        assert_eq!(suggested_name(r"../..\Downloads\test.md"), "test.md");
+        assert_eq!(suggested_name("../../.ssh/key"), "key");
+        assert_eq!(suggested_name(".."), "attachment");
+        assert_eq!(suggested_name("/tmp/"), "attachment");
+        assert_eq!(suggested_name("file.bin:stream"), "file.bin_stream");
+    }
+}
