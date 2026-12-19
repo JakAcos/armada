@@ -98,7 +98,7 @@ export function make({ environmentId, registry, runtime, server, httpBaseUrl, sh
         )
           return { error: "Choose a conversation in this project." };
         let base = fields.baseRef.trim();
-        if (!base && fields.workspaceMode === "worktree") {
+        if (!fields.threadId && !base && fields.workspaceMode === "worktree") {
           const refs = yield* vcs.readRefs.run(registry, {
             environmentId,
             input: { cwd: project.workspaceRoot },

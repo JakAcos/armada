@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
+  ThreadId,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -87,4 +88,21 @@ it("does not turn unsupported destinations or scripts into a different schedule"
     );
     assert.property(outcome, "error");
   }
+});
+
+it("continues a thread in a non-Git project without requiring a hidden worktree base", () => {
+  const draft = parse({
+    ...editor(undefined, 0),
+    title: "Check",
+    prompt: "Review the notes",
+    projectId: saved.projectId,
+    modelSelection: saved.modelSelection,
+    threadMode: "continue",
+    threadId: "discussion",
+  });
+  const result = prepare(draft, undefined, capabilities, "");
+  assert.deepInclude("input" in result ? result.input : result, {
+    threadId: ThreadId.make("discussion"),
+    workspaceStrategy: { type: "root" },
+  });
 });

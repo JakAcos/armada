@@ -163,10 +163,19 @@ export function prepare(
     (!caps.gate && fields.gateScript !== initial.gateScript)
   )
     return { error: "Update the server to use these task options." };
+  const bound = fields.threadId.length > 0;
+  const keepCheckout =
+    bound && fields.threadId === initial.threadId && fields.projectId === initial.projectId;
   const result = prepareScheduledTask(
     {
       ...initial,
       ...fields,
+      // A bound run always uses the thread's checkout. Hidden worktree fields must not block it.
+      workspaceMode: keepCheckout ? initial.workspaceMode : bound ? "root" : fields.workspaceMode,
+      existingWorktreePath: keepCheckout
+        ? initial.existingWorktreePath
+        : fields.existingWorktreePath,
+      startFromOrigin: keepCheckout ? initial.startFromOrigin : fields.startFromOrigin,
       weekdays: new Set(fields.weekdays),
       filters: fields.filters.map((filter, i) => ({ ...filter, id: String(i) })),
     },
@@ -175,7 +184,7 @@ export function prepare(
       selection: fields.modelSelection,
       task,
       liveTask: task,
-      worktreeBaseRef,
+      worktreeBaseRef: keepCheckout ? initial.baseRef : worktreeBaseRef,
       offersOnce: caps.once || task?.schedule.type === "once",
       offersThreadModes: caps.modes,
       offersGateScripts: caps.gate,
