@@ -90,6 +90,8 @@ struct Snapshot {
     drafts: Vec<SavedDraft>,
     theme: Option<bool>,
     #[serde(default)]
+    hide_skills: bool,
+    #[serde(default)]
     notifications: crate::alerts::Mode,
     #[serde(default)]
     in_app: bool,
@@ -112,6 +114,7 @@ impl Snapshot {
                 .filter_map(SavedDraft::capture)
                 .collect(),
             theme: s.theme,
+            hide_skills: s.hide_skills,
             notifications: s.alerts.mode,
             in_app: s.alerts.in_app,
             sidebar: s.sidebar,
@@ -125,6 +128,7 @@ impl Snapshot {
         s.profile.resume = Some(self.target);
         s.profile.placement = self.placement;
         s.theme = self.theme;
+        s.hide_skills = self.hide_skills;
         s.alerts.mode = self.notifications;
         s.alerts.in_app = self.in_app;
         s.sidebar = self.sidebar;
@@ -240,6 +244,7 @@ impl State {
         self.target.hash(&mut stamp);
         self.sending().hash(&mut stamp);
         self.theme.hash(&mut stamp);
+        self.hide_skills.hash(&mut stamp);
         self.alerts.mode.hash(&mut stamp);
         self.alerts.in_app.hash(&mut stamp);
         self.sidebar.hash(&mut stamp);

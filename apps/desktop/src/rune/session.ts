@@ -7,6 +7,7 @@ import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
 import * as Catalog from "./catalog.ts";
+import * as Completions from "./completions.ts";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -183,6 +184,10 @@ export const session = Effect.fn("Armada.session")(function* (
       yield* clients.release(command.watchId);
       return;
     }
+    if (command.action === "complete") {
+      yield* clients.watch(id, Stream.fromEffect(Completions.handle(clients, id, command)));
+      return;
+    }
     if (command.action === "catalog") {
       yield* clients.watch(id, catalog(id, command));
       return;
@@ -298,6 +303,7 @@ export const session = Effect.fn("Armada.session")(function* (
         : send({
             type: "providers",
             providers: providers(config),
+            freshContext: config.environment.capabilities.freshContext === true,
             defaultModelSelection: config.settings.defaultModelSelection,
             defaultRuntimeMode: config.settings.defaultRuntimeMode,
           }),

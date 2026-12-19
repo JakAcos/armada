@@ -1,4 +1,8 @@
 import {
+  canForkFromRun,
+  canForkProjectedAssistantItem,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import {
   approvalTextParts,
   derivePendingThreadRequests,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -43,6 +47,7 @@ function content(item: OrchestrationV2TurnItem) {
     case "assistant_message":
       return {
         text: item.text,
+        ...(item.type === "user_message" && item.freshContext ? { freshContext: true } : {}),
         attachments: item.attachments?.map(({ id, name, mimeType, sizeBytes, type }) => ({
           id,
           name,
@@ -113,12 +118,25 @@ function content(item: OrchestrationV2TurnItem) {
   }
 }
 
-function present({ item, sourceThreadId, sourceItemId }: OrchestrationV2ProjectedTurnItem) {
+function present(
+  projectedItem: OrchestrationV2ProjectedTurnItem,
+  data: OrchestrationV2ThreadProjection,
+) {
+  const { item, sourceThreadId, sourceItemId } = projectedItem;
+  let forkable = false;
+  if (item.type === "assistant_message" && item.runId !== null) {
+    const provider = data.providerThreads.find((thread) => thread.id === item.providerThreadId);
+    const capabilities = data.providerSessions.find(
+      (session) => session.id === provider?.providerSessionId,
+    )?.capabilities;
+    forkable = canForkProjectedAssistantItem({ projectedItem, capabilities });
+  }
   return {
     id: sourceItemId,
     sourceThreadId,
     runId: item.runId,
     kind: item.type,
+    ...(forkable ? { forkable } : {}),
     status: item.status,
     ...content(item),
   };
@@ -165,8 +183,9 @@ export function timeline() {
       reset,
       start: patch.start,
       remove: patch.remove,
-      insert: patch.insert.map(present),
+      insert: patch.insert.map((item) => present(item, data)),
       ...requests(data),
+      pendingForkRuns: data.runs.filter((run) => !canForkFromRun(run)).map((run) => run.id),
       queued: data.runs.filter((run) => run.status === "queued").map((run) => ({ id: run.id })),
     };
   };

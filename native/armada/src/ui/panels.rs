@@ -53,10 +53,11 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
         Panel::Project => s.submit_project(tx),
         Panel::Attach => s.attach_paths(&[title.into()], tx),
         Panel::Commands => {
-            let Some(item) = s.catalog.search(title).next() else {
+            let Some(item) = s.commands(title).next() else {
                 return;
             };
-            s.insert_command(&item.insert.clone(), tx);
+            s.insert_command(&item.insert, tx);
+            return;
         }
         Panel::Models | Panel::Palette => {
             if let Some(thread) = s
@@ -200,6 +201,16 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
                 .on_press(State::open_client),
         )
         .child(t.separator())
+        .child(
+            line(
+                t,
+                "skills-in-menu",
+                "Show skills in slash menu",
+                !s.hide_skills,
+            )
+            .on_press(|s: &mut State| s.hide_skills = !s.hide_skills),
+        )
+        .child(t.separator())
         .child(label("Appearance", 13., 620., t.muted).padding(9.));
     for (mode, name) in [
         (None, "System"),
@@ -317,6 +328,12 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
             tx.focus("panel-field", false);
         },
     ));
+    if !s.busy() {
+        list = list.child(
+            line(t, "restart-session", "Restart agent session", false)
+                .on_press(|s: &mut State| s.thread_action("restartSession")),
+        );
+    }
     for (action, title) in [
         if thread.pinned {
             ("unpin", "Unpin")
@@ -359,6 +376,12 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
                     tx.focus("panel-field", false);
                 },
             ),
+        );
+    }
+    if s.thread().is_some() && !s.busy() && "restart agent session".contains(&query) {
+        list = list.child(
+            line(t, "palette-restart-session", "Restart agent session", false)
+                .on_press(|s: &mut State| s.thread_action("restartSession")),
         );
     }
     if "open in browser".contains(&query) {

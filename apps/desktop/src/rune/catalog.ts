@@ -8,6 +8,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderWorkspaceSnapshotScanning,
+  providerSkillHasFile,
   resolveProvidersForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -87,6 +88,7 @@ function slashMenu(provider: ServerProvider, cwd: string) {
     "skill" in item
       ? {
           insert: "$" + item.skill.name,
+          local: providerSkillHasFile(item.skill),
           description: item.skill.shortDescription ?? item.skill.description,
         }
       : {

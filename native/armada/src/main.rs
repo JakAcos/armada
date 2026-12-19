@@ -3,6 +3,7 @@
 mod alerts;
 mod attachments;
 mod catalog;
+mod completion;
 mod files;
 mod media;
 mod profile;
@@ -117,6 +118,7 @@ fn spec() -> AppSpec<State> {
     spec.min_size = Some((720., 510.));
     spec.on_key = Some(shortcuts);
     spec.poll = Some(|s, now, tx| {
+        s.sync_paths();
         s.save_if_changed(now, tx);
         s.alerts.expire(now)
     });

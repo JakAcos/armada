@@ -1,5 +1,5 @@
 use super::*;
-use crate::catalog::Entry;
+use crate::completion::Entry;
 
 static SLIDERS: Icon = Icon {
     name: "model-options",
@@ -23,7 +23,7 @@ pub(super) fn controls(s: &State, t: Theme, mut controls: El, available: f32) ->
         };
         controls = controls.child(button.on_press(|s: &mut State| s.toggle(Panel::Traits)));
     }
-    if !s.catalog.commands.is_empty() && !s.busy() {
+    if !s.busy() {
         controls = controls.child(t.tool("commands", "Commands and skills", &SLASH).on_press(
             |s: &mut State, tx: &mut Tx| {
                 s.toggle(Panel::Commands);
@@ -44,10 +44,11 @@ fn hint(t: Theme, body: &str) -> El {
 
 fn entry(t: Theme, item: &Entry, index: usize, selected: bool) -> El {
     let insert = item.insert.clone();
+    let title = item.label.as_deref().unwrap_or(&insert);
     let mut button = row()
         .key(format!("command-{index}"))
         .role("button")
-        .label(&insert)
+        .label(title)
         .focusable(true)
         .w_full()
         .h(32.)
@@ -58,8 +59,9 @@ fn entry(t: Theme, item: &Entry, index: usize, selected: bool) -> El {
         .fill(if selected { t.tint } else { Color::TRANSPARENT })
         .hover_fill(t.hover)
         .child(
-            label(&insert, 13., 550., if selected { t.accent } else { t.ink })
-                .max_w(210.)
+            label(title, 13., 550., if selected { t.accent } else { t.ink })
+                .max_w(if item.label.is_some() { 450. } else { 210. })
+                .shrink()
                 .truncate(),
         );
     if let Some(detail) = &item.description {
@@ -70,8 +72,8 @@ fn entry(t: Theme, item: &Entry, index: usize, selected: bool) -> El {
 
 pub(super) fn commands(s: &State, t: Theme, mut list: El) -> El {
     let mut empty = true;
-    for (index, item) in s.catalog.search(s.field.text.trim()).enumerate() {
-        list = list.child(entry(t, item, index, index == 0));
+    for (index, item) in s.commands(s.field.text.trim()).enumerate() {
+        list = list.child(entry(t, &item, index, index == 0));
         empty = false;
     }
     if s.catalog.scanning {
@@ -86,6 +88,39 @@ pub(super) fn commands(s: &State, t: Theme, mut list: El) -> El {
 }
 
 pub(super) fn suggestions(s: &State, t: Theme, composer: El) -> El {
+    let mut composer = composer;
+    if s.draft.fresh.is_some() {
+        composer = composer.child(
+            row()
+                .key("fresh-context")
+                .w_full()
+                .center_y()
+                .child(
+                    hint(
+                        t,
+                        "Your next message starts a fresh session. Earlier messages stay visible.",
+                    )
+                    .shrink(),
+                )
+                .child(
+                    t.button("cancel-fresh", "Cancel")
+                        .on_press(|s: &mut State| s.draft.fresh = None),
+                ),
+        );
+    }
+    if s.suggestion.expanding() {
+        return composer.child(
+            row()
+                .key("expanding-skill")
+                .w_full()
+                .center_y()
+                .child(hint(t, "Reading skill…").shrink())
+                .child(
+                    t.button("cancel-skill", "Cancel")
+                        .on_press(State::cancel_completions),
+                ),
+        );
+    }
     let entries = s.suggestions();
     if entries.is_empty() {
         return composer;
@@ -93,7 +128,7 @@ pub(super) fn suggestions(s: &State, t: Theme, composer: El) -> El {
     let mut menu = col().key("suggestions").w_full().gap(2.);
     let selected = s.suggestion.index.min(entries.len() - 1);
     for (index, item) in entries.into_iter().enumerate() {
-        menu = menu.child(entry(t, item, index, index == selected));
+        menu = menu.child(entry(t, &item, index, index == selected));
     }
     composer
         .child(menu)

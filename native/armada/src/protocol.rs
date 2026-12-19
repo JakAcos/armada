@@ -82,6 +82,11 @@ pub struct Workspace {
 pub struct Item {
     pub id: String,
     pub run_id: Option<String>,
+    pub source_thread_id: Option<String>,
+    #[serde(default)]
+    pub forkable: bool,
+    #[serde(default)]
+    pub fresh_context: bool,
     pub kind: String,
     pub status: String,
     pub text: String,
@@ -167,6 +172,8 @@ pub struct Patch {
     pub approvals: Vec<Approval>,
     pub user_inputs: Vec<Questionnaire>,
     pub queued: Vec<QueuedRun>,
+    #[serde(default)]
+    pub pending_fork_runs: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -188,6 +195,7 @@ pub enum Event {
     Files(crate::files::Reply),
     Review(crate::review::Reply),
     Catalog(crate::catalog::Catalog),
+    Completion(crate::completion::Reply),
     Terminals {
         terminals: Vec<crate::terminal::Tab>,
     },
@@ -203,6 +211,8 @@ pub enum Event {
     },
     Providers {
         providers: Vec<Provider>,
+        #[serde(default)]
+        fresh_context: bool,
         default_model_selection: Option<Model>,
         default_runtime_mode: Option<String>,
     },

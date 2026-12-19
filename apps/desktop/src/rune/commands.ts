@@ -1,4 +1,5 @@
 import * as Catalog from "./catalog.ts";
+import * as Completions from "./completions.ts";
 import * as Attachments from "./attachments.ts";
 import type { Clients } from "./clients.ts";
 import * as Review from "./review.ts";
@@ -44,6 +45,7 @@ const ThreadCommand = Schema.Struct({
     "unsnooze",
     "resume",
     "sideChat",
+    "restartSession",
   ]),
   threadId: ThreadId,
 });
@@ -57,6 +59,7 @@ const Send = Schema.Struct({
     Schema.Array(Attachments.Source).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
   ),
   modelSelection: ModelSelection,
+  freshContext: Schema.optionalKey(Schema.Boolean),
   cwd: Schema.optionalKey(TrimmedNonEmptyString),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -78,6 +81,7 @@ const Command = Schema.Union([
   Files.Command,
   Review.Command,
   Catalog.Command,
+  Completions.Command,
   Schema.Struct({ action: Schema.Literal("openClient") }),
   Schema.Struct({ action: Schema.Literal("cancelPairing"), linkId: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("release"), watchId: Schema.Int }),
@@ -157,6 +161,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "files"
         | "review"
         | "catalog"
+        | "complete"
         | "attachment"
         | "openClient"
         | "cancelPairing";
@@ -229,6 +234,9 @@ const execute = Effect.fn("Armada.command")(function* (
     case "setInteraction":
       yield* Operations.setThreadInteractionMode(command);
       break;
+    case "restartSession":
+      yield* Operations.stopThreadSession(command);
+      break;
     case "stop":
       yield* Operations.interruptThreadTurn(command);
       break;
@@ -285,7 +293,11 @@ const execute = Effect.fn("Armada.command")(function* (
         interactionMode,
         runtimeMode,
         message: { messageId, role: "user", text, attachments },
-        dispatchMode: command.dispatch,
+        dispatchMode:
+          command.freshContext && (command.dispatch === "steer" || command.dispatch === "restart")
+            ? "queue"
+            : command.dispatch,
+        ...(command.freshContext && command.threadId !== null ? { freshContext: true } : {}),
         ...launch,
       });
       return { threadId };

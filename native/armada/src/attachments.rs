@@ -116,6 +116,7 @@ impl State {
     pub fn can_send(&self) -> bool {
         self.live
             && !self.sending()
+            && !self.suggestion.expanding()
             && self.can_attach()
             && (!self.draft.input.text.trim().is_empty() || !self.draft.attachments.is_empty())
             && self

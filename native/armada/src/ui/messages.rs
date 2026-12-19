@@ -77,6 +77,19 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
     let mut block = col().key(format!("item-{id}")).w_full().gap(7.);
     match item.kind.as_str() {
         "user_message" => {
+            if item.fresh_context {
+                block = block.child(
+                    row()
+                        .key(format!("fresh-{id}"))
+                        .center_y()
+                        .gap(9.)
+                        .w_full()
+                        .py(10.)
+                        .child(t.separator().grow(1.).shrink())
+                        .child(label("New session", 12.5, 530., t.muted))
+                        .child(t.separator().grow(1.).shrink()),
+                );
+            }
             let mut bubble = col()
                 .w_full()
                 .gap(5.)
@@ -118,13 +131,12 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                         }
                     }),
             );
-            if let Some(run_id) = &item.run_id {
-                let run_id = run_id.clone();
+            if let Some((source, run_id)) = s.details.fork_source(item) {
+                let run_id = run_id.to_owned();
+                let source = source.to_owned();
                 tools = tools.child(t.chip(format!("fork-{id}"), "Fork", &BRANCH).on_press(
                     move |s: &mut State| {
-                        s.command(
-                            json!({"action":"fork","threadId":s.target.thread,"runId":run_id}),
-                        );
+                        s.command(json!({"action":"fork","threadId":source,"runId":run_id}));
                     },
                 ));
             }
