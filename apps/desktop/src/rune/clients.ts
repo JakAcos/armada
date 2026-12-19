@@ -1,10 +1,14 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { Persistence } from "@t3tools/client-runtime/platform";
+import { EnvironmentSessions } from "@t3tools/client-runtime/state/session";
+import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { HttpClient } from "effect/http";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 export const makeClients = Effect.fn("Armada.makeClients")(function* (
@@ -12,8 +16,18 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
   output: Queue.Enqueue<object>,
 ) {
   const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const cache = yield* Persistence.EnvironmentCacheStore;
+  const statuses = yield* VcsStatuses.VcsStatuses;
+  const sessions = yield* EnvironmentSessions.EnvironmentSessions;
+  const http = yield* HttpClient.HttpClient;
   const runtime = Atom.runtime(
-    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+    Layer.mergeAll(
+      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+      Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+      Layer.succeed(VcsStatuses.VcsStatuses, statuses),
+      Layer.succeed(EnvironmentSessions.EnvironmentSessions, sessions),
+      Layer.succeed(HttpClient.HttpClient, http),
+    ),
   );
   const registry = yield* Effect.acquireRelease(
     Effect.sync(() => AtomRegistry.make()),

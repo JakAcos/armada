@@ -1,9 +1,11 @@
+import * as Review from "./review.ts";
 import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { runEnvironmentCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
+  GitRefName,
   MessageId,
   ModelSelection,
   ProjectId,
@@ -61,6 +63,7 @@ const Send = Schema.Struct({
 const Command = Schema.Union([
   Terminal.Command,
   Files.Command,
+  Review.Command,
   Schema.Struct({ action: Schema.Literal("release"), watchId: Schema.Int }),
   Schema.Struct({ action: Schema.Literal("select"), threadId: Schema.NullOr(ThreadId) }),
   Schema.Struct({ action: Schema.Literal("addProject"), path: TrimmedNonEmptyString }),
@@ -72,6 +75,7 @@ const Command = Schema.Union([
     archived: Schema.optionalKey(Schema.Boolean),
   }),
   ThreadCommand,
+  Schema.Struct({ action: Schema.Literal("branch"), threadId: ThreadId, branch: GitRefName }),
   Schema.Struct({ action: Schema.Literal("history"), threadId: ThreadId }),
   Schema.Struct({
     action: Schema.Literal("rename"),
@@ -128,7 +132,7 @@ export const decode = Schema.decodeUnknownOption(
 const execute = Effect.fn("Armada.command")(function* (
   command: Exclude<
     typeof Command.Type,
-    { action: "select" | "history" | "terminal" | "release" | "files" }
+    { action: "select" | "history" | "terminal" | "release" | "files" | "review" }
   >,
 ) {
   const random = yield* SecureRandom.SecureRandom;
@@ -146,6 +150,12 @@ const execute = Effect.fn("Armada.command")(function* (
     }
     case "project":
       yield* Operations.updateProject(command);
+      break;
+    case "branch":
+      yield* Operations.updateThreadMetadata({
+        threadId: command.threadId,
+        branch: command.branch,
+      });
       break;
     case "rename":
       yield* Operations.updateThreadMetadata({ threadId: command.threadId, title: command.title });

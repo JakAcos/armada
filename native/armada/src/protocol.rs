@@ -171,6 +171,7 @@ pub struct Patch {
 )]
 pub enum Event {
     Files(crate::files::Reply),
+    Review(crate::review::Reply),
     Terminals {
         terminals: Vec<crate::terminal::Tab>,
     },

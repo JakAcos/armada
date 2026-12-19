@@ -3,10 +3,12 @@ mod files;
 mod messages;
 mod panels;
 mod requests;
+mod review;
 mod sidebar;
 mod terminal;
 
-use crate::files::{Mode, Tool};
+use crate::files::Mode;
+use crate::state::Tool;
 use crate::state::{Panel, State};
 use rune::{
     Color, Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text, text_input,
@@ -212,15 +214,25 @@ fn header(s: &State, t: Theme) -> El {
                 .window_drag(),
         );
     if s.project().is_some() {
-        bar = bar.child(
-            t.tool("toggle-files", "Files", &ic::FOLDER)
-                .fill(if s.tools.active == Some(Tool::Files) {
-                    t.tint
-                } else {
-                    Color::TRANSPARENT
-                })
-                .on_press(State::toggle_files),
-        );
+        bar = bar
+            .child(
+                t.tool("toggle-review", "Review changes", &BRANCH)
+                    .fill(if s.tools.active == Some(Tool::Review) {
+                        t.tint
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .on_press(State::toggle_review),
+            )
+            .child(
+                t.tool("toggle-files", "Files", &ic::FOLDER)
+                    .fill(if s.tools.active == Some(Tool::Files) {
+                        t.tint
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .on_press(State::toggle_files),
+            );
     }
     if s.project().is_some() && !s.archived {
         bar = bar.child(
@@ -301,6 +313,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         let view = match tool {
             Tool::Files => files::view(s, t, height),
+            Tool::Review => review::view(s, t),
         };
         root = root.child(
             view.w(if full { tool_width } else { tool_width - 4. })

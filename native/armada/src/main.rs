@@ -1,13 +1,15 @@
 #![forbid(unsafe_code)]
 mod files;
 mod protocol;
+mod review;
 mod state;
 mod terminal;
 mod transport;
 mod ui;
 
-use files::{Mode, Tool};
+use files::Mode;
 use rune::{App, AppSpec, Key, KeyEvent, Tx};
+use state::Tool;
 use state::{Panel, State};
 use std::time::Duration;
 use transport::Transport;
@@ -15,12 +17,28 @@ use transport::Transport;
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
         s.toggle_terminal(tx);
+    } else if s.project().is_some() && key.mods.shift && key.is_command('g') {
+        s.show_review(review::Page::Branches, tx);
+    } else if s.project().is_some() && !key.mods.shift && key.is_command('d') {
+        s.toggle_review(tx);
     } else if s.project().is_some() && key.is_command('p') {
         s.show_files(Mode::Find, tx);
     } else if s.project().is_some() && key.mods.shift && key.is_command('f') {
         s.show_files(Mode::Search, tx);
+    } else if s.tools.active.is_some() && key.mods.alt && key.is_command('e') {
+        s.tools.maximized = !s.tools.maximized;
     } else if s.project().is_some() && key.mods.alt && key.is_command('b') {
-        s.toggle_files(tx);
+        if s.tools.active.is_some() {
+            s.hide_tools(tx);
+        } else {
+            s.toggle_files(tx);
+        }
+    } else if s.tools.active == Some(Tool::Review) && key.is_command('w') {
+        if s.review.file.is_some() {
+            s.leave_patch();
+        } else {
+            s.hide_tools(tx);
+        }
     } else if s.tools.active == Some(Tool::Files)
         && s.files.mode == Mode::Edit
         && key.is_command('s')
@@ -56,6 +74,16 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     } else if key.is_command('q') {
         tx.request_quit();
     } else if key.key == Key::Escape {
+        if s.panel == Panel::Closed && s.tools.active == Some(Tool::Review) {
+            if s.review.confirmation.take().is_some() {
+                s.read_review();
+                return true;
+            }
+            if s.review.file.is_some() {
+                s.leave_patch();
+                return true;
+            }
+        }
         if s.panel == Panel::Closed && s.tools.active.is_some() {
             s.hide_tools(tx);
             return true;
