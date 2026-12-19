@@ -7516,6 +7516,26 @@
   "52e0f2acd8eefc92": "Image jointe",
   "a9406cb603a18154": "Images jointes",
   "d18a37db2d462005": ["Fichier : ", ["name"]],
+  "9cbd84a5ede57a8d": "L’hôte ou l’alias SSH est obligatoire.",
+  "f3e39020b6a86231": "Le port SSH doit être compris entre 1 et 65535.",
+  "7961921fa0027283": "L’environnement SSH n’a pas émis d’identifiant d’appairage.",
+  "5f186df546f1f73c": [
+    "Cet hôte mène à ",
+    ["label"],
+    ", une autre machine. Ajoutez-la plutôt comme environnement à part entière."
+  ],
+  "5931f5f876e1383d": [
+    ["label"],
+    " exécute T3 Code ",
+    ["serverVersion"],
+    ", mais cette app desktop est en ",
+    ["appVersion"],
+    ", et ce serveur n’a pas pu accepter l’appairage. Redémarrez le serveur T3 sur ",
+    ["label"],
+    " pour qu’il exécute ",
+    ["appVersion"],
+    ", puis réessayez."
+  ],
   "9de35f14a75f98a8": "Vous avez le contrôle",
   "643c9b87c32198a6": "L’agent a le contrôle",
   "d7e20b83b8345d80": "Un autre spectateur a le contrôle",

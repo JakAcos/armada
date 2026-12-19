@@ -7353,6 +7353,26 @@
   "52e0f2acd8eefc92": "Attached image",
   "a9406cb603a18154": "Attached images",
   "d18a37db2d462005": ["File: ", ["name"]],
+  "9cbd84a5ede57a8d": "SSH host or alias is required.",
+  "f3e39020b6a86231": "SSH port must be between 1 and 65535.",
+  "7961921fa0027283": "The SSH environment did not issue a pairing credential.",
+  "5f186df546f1f73c": [
+    "That host reaches ",
+    ["label"],
+    ", a different machine. Add it as its own environment instead."
+  ],
+  "5931f5f876e1383d": [
+    ["label"],
+    " runs T3 Code ",
+    ["serverVersion"],
+    ", but this desktop is ",
+    ["appVersion"],
+    ", and that server could not accept its pairing. Restart the T3 server on ",
+    ["label"],
+    " so it runs ",
+    ["appVersion"],
+    ", then retry."
+  ],
   "9de35f14a75f98a8": "You have control",
   "643c9b87c32198a6": "Agent has control",
   "d7e20b83b8345d80": "Another viewer has control",

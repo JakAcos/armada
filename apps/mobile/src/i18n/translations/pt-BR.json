@@ -7469,6 +7469,26 @@
   "52e0f2acd8eefc92": "Imagem anexada",
   "a9406cb603a18154": "Imagens anexadas",
   "d18a37db2d462005": ["Arquivo: ", ["name"]],
+  "9cbd84a5ede57a8d": "O host ou alias SSH é obrigatório.",
+  "f3e39020b6a86231": "A porta SSH precisa estar entre 1 e 65535.",
+  "7961921fa0027283": "O ambiente SSH não emitiu uma credencial de pareamento.",
+  "5f186df546f1f73c": [
+    "Esse host leva a ",
+    ["label"],
+    ", outra máquina. Adicione-a como um ambiente próprio."
+  ],
+  "5931f5f876e1383d": [
+    ["label"],
+    " roda o T3 Code ",
+    ["serverVersion"],
+    ", mas este desktop está na versão ",
+    ["appVersion"],
+    ", e aquele servidor não conseguiu aceitar o pareamento. Reinicie o servidor T3 em ",
+    ["label"],
+    " para que ele rode a ",
+    ["appVersion"],
+    " e tente novamente."
+  ],
   "9de35f14a75f98a8": "Você tem o controle",
   "643c9b87c32198a6": "O agente tem o controle",
   "d7e20b83b8345d80": "Outro espectador tem o controle",
