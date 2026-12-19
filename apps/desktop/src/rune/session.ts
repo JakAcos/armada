@@ -1,4 +1,7 @@
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  EnvironmentRegistry,
+  type PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
@@ -12,12 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { isListedThreadLineage } from "@t3tools/contracts";
-import type {
-  ThreadId,
-  EnvironmentId,
-  OrchestrationV2ShellSnapshot,
-  ServerConfig,
-} from "@t3tools/contracts";
+import type { ThreadId, OrchestrationV2ShellSnapshot, ServerConfig } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -27,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { makeClients } from "./clients.ts";
 import * as Review from "./review.ts";
+import * as Media from "./media.ts";
 import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
 import * as Commands from "./commands.ts";
@@ -81,13 +80,14 @@ function providers(config: ServerConfig) {
 }
 
 export const session = Effect.fn("Armada.session")(function* (
-  environmentId: EnvironmentId,
+  target: PrimaryConnectionTarget,
   input: Queue.Dequeue<string>,
   output: Queue.Enqueue<object>,
   webOrigin: string | undefined,
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const clients = yield* makeClients(environmentId, output);
+  const { environmentId } = target;
+  const clients = yield* makeClients(target, output);
   const auth = createAuthEnvironmentAtoms(clients.runtime);
   const terminal = Terminal.make(clients);
   const review = Review.make(clients);
@@ -184,6 +184,10 @@ export const session = Effect.fn("Armada.session")(function* (
       yield* clients.watch(id, review(id, command.request));
       return;
     }
+    if (command.action === "attachment") {
+      yield* clients.watch(id, Stream.fromEffect(Media.handle(clients, id, command)));
+      return;
+    }
     if (command.action === "files") {
       yield* clients.watch(id, Stream.fromEffect(Files.handle(environmentId, id, command.request)));
       return;
@@ -208,8 +212,8 @@ export const session = Effect.fn("Armada.session")(function* (
     const action =
       command.action === "history"
         ? threads.loadEarlier({ environmentId, threadId: command.threadId }).pipe(Effect.as({}))
-        : Commands.run(environmentId, command);
-    yield* Effect.matchEffect(action, {
+        : Commands.run(clients, command);
+    const job = Effect.matchEffect(action, {
       onFailure: (error) =>
         send({
           type: "result",
@@ -218,6 +222,11 @@ export const session = Effect.fn("Armada.session")(function* (
         }),
       onSuccess: (result) => send({ type: "result", id, ...result }),
     });
+    if (command.action === "send" && command.attachments?.length) {
+      yield* job.pipe(Effect.forkScoped);
+    } else {
+      yield* job;
+    }
   });
   const sessionScope = yield* Effect.scope;
   let seen: ReturnType<typeof threadsThatWentIdle>["seen"] = new Map();

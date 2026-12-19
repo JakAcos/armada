@@ -1,3 +1,4 @@
+use crate::attachments::Attachment;
 use crate::protocol::*;
 use crate::transport::Transport;
 use rune::{TextEdit, Tx};
@@ -10,6 +11,9 @@ pub enum Panel {
     Closed,
     Models,
     Access,
+    Attach,
+    Attachment,
+    SaveAttachment,
     Settings,
     Project,
     Rename,
@@ -29,6 +33,7 @@ pub struct Target {
 pub struct Draft {
     pub id: String,
     pub input: TextEdit,
+    pub attachments: Vec<Attachment>,
     pub model: Option<Model>,
     pub access: String,
     pub interaction: String,
@@ -42,6 +47,7 @@ impl Default for Draft {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             input: TextEdit::new(""),
+            attachments: Vec::new(),
             model: None,
             access: String::new(),
             interaction: "default".into(),
@@ -56,6 +62,7 @@ struct PendingSend {
     id: u64,
     target: Target,
     text: String,
+    attachments: Vec<Attachment>,
 }
 
 #[derive(Default)]
@@ -116,6 +123,8 @@ pub struct Tools {
 }
 
 pub struct State {
+    pub preview: Option<crate::media::Preview>,
+    pub downloads: HashSet<u64>,
     pub transport: Option<Transport>,
     pub review: crate::review::Review,
     pub files: crate::files::Files,
@@ -150,6 +159,8 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            preview: None,
+            downloads: HashSet::new(),
             transport: None,
             review: Default::default(),
             files: Default::default(),
@@ -259,6 +270,9 @@ impl State {
         self.pending.is_some()
     }
     pub fn toggle(&mut self, panel: Panel) {
+        if self.preview.is_some() {
+            self.close_panel();
+        }
         self.panel = if self.panel == panel {
             Panel::Closed
         } else {
@@ -284,7 +298,7 @@ impl State {
         Some(self.next_id)
     }
     pub fn open_client(&mut self) {
-        self.panel = Panel::Closed;
+        self.close_panel();
         if self.opening_client.is_none() {
             self.opening_client = self.command(json!({"action":"openClient"}));
         }
@@ -305,10 +319,18 @@ impl State {
         if let Some(id) = &self.target.thread {
             self.command(json!({"action":action,"threadId":id}));
         }
-        self.panel = Panel::Closed;
+        self.close_panel();
     }
+    pub(crate) fn draft_mut(&mut self, target: &Target) -> Option<&mut Draft> {
+        if *target == self.target {
+            Some(&mut self.draft)
+        } else {
+            self.drafts.get_mut(target)
+        }
+    }
+
     pub fn switch(&mut self, target: Target, tx: &mut Tx) {
-        self.panel = Panel::Closed;
+        self.close_panel();
         self.error = None;
         if self.target != target {
             let old = std::mem::take(&mut self.draft);
@@ -388,11 +410,7 @@ impl State {
         );
     }
     pub fn send(&mut self, _tx: &mut Tx) {
-        if self.sending()
-            || !self.live
-            || self.draft.input.text.trim().is_empty()
-            || self.target.project.is_empty()
-        {
+        if !self.can_send() {
             return;
         }
         let Some(model) = self.model() else {
@@ -402,7 +420,7 @@ impl State {
         };
         let text = self.draft.input.text.clone();
         let mut request = json!({"action":"send","projectId":self.target.project, "threadId": self.target.thread,
-            "draftId":self.draft.id,"text":text,"modelSelection":model,"runtimeMode":self.access(),
+            "draftId":self.draft.id,"text":text,"attachments":self.draft.attachments,"modelSelection":model,"runtimeMode":self.access(),
             "interactionMode":self.draft.interaction,"dispatch":self.dispatch});
         if self.target.thread.is_none()
             && self.draft.worktree
@@ -424,8 +442,9 @@ impl State {
                 id,
                 target: self.target.clone(),
                 text,
+                attachments: self.draft.attachments.clone(),
             });
-            self.panel = Panel::Closed;
+            self.close_panel();
             self.error = None;
         }
     }
@@ -447,12 +466,10 @@ impl State {
         }
         if let Some(pending) = pending {
             let active = pending.target == self.target;
-            let draft = if active {
-                Some(&mut self.draft)
-            } else {
-                self.drafts.get_mut(&pending.target)
-            };
-            if let Some(draft) = draft {
+            if let Some(draft) = self.draft_mut(&pending.target) {
+                draft
+                    .attachments
+                    .retain(|item| !pending.attachments.iter().any(|sent| sent.id == item.id));
                 if draft.input.text == pending.text {
                     draft.input.clear();
                 }
@@ -490,6 +507,7 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::Attachment { id, result } => self.attachment_reply(id, result),
             Event::OpenClient { url, link_id } => {
                 self.opening_client = None;
                 let id = link_id.clone();
@@ -611,6 +629,8 @@ mod tests {
         state.live = true;
         state.workspace = serde_json::from_value(json!({"projects":[{
             "id":"project","title":"Armada","workspaceRoot":"/work","pinned":false,"archived":false
+        },{
+            "id":"second","title":"Other","workspaceRoot":"/another","pinned":false,"archived":false
         }],"threads":[]}))
         .unwrap();
         Runtime::new(state, crate::ui::view, (960., 680.), Env::default())
@@ -621,18 +641,23 @@ mod tests {
         let mut rt = runtime();
         rt.update(|s, tx| {
             s.draft.input.insert("first");
+            s.attach_paths(&[std::env::temp_dir().join("first.md")], tx);
             s.pending = Some(PendingSend {
                 id: 7,
                 target: s.target.clone(),
                 text: "first".into(),
+                attachments: s.draft.attachments.clone(),
             });
             s.new_thread("second".into(), tx);
             s.draft.input.insert("still typing");
+            s.attach_paths(&[std::env::temp_dir().join("second.md")], tx);
             s.finish(7, Some("thread".into()), None, None, tx);
             assert_eq!(s.target.project, "second");
             assert_eq!(s.draft.input.text, "still typing");
+            assert_eq!(s.draft.attachments[0].name, "second.md");
             s.new_thread("project".into(), tx);
             assert!(s.draft.input.text.is_empty());
+            assert!(s.draft.attachments.is_empty());
         });
     }
 
@@ -642,20 +667,51 @@ mod tests {
         rt.update(|s, tx| {
             for error in [None, Some("denied".to_owned())] {
                 s.draft.input = TextEdit::new("text");
+                s.attach_paths(&[std::env::temp_dir().join("queued.md")], tx);
                 s.pending = Some(PendingSend {
                     id: 2,
                     target: s.target.clone(),
                     text: "text".into(),
+                    attachments: s.draft.attachments.clone(),
                 });
                 if error.is_none() {
                     s.draft.input.insert(" and more");
+                    s.attach_paths(&[std::env::temp_dir().join("new.md")], tx);
                 }
+                let submitted = s.draft.attachments[0].id;
+                let failed = error.is_some();
                 let expected = s.draft.input.text.clone();
                 s.finish(2, None, None, error, tx);
                 assert_eq!(s.draft.input.text, expected);
+                assert_eq!(
+                    s.draft.attachments.iter().any(|a| a.id == submitted),
+                    failed
+                );
+                assert_eq!(s.draft.attachments[0].name, "new.md");
                 assert!(!s.sending());
             }
         });
+    }
+
+    #[test]
+    fn dropping_and_removing_the_only_file_changes_whether_a_draft_can_be_sent() {
+        let mut rt = runtime();
+        rt.frame(0.);
+        let file = std::env::temp_dir().join("example.md");
+        let at = rt.find("composer").expect("composer");
+        rt.drop_files(vec![file.clone(), file], Some(at));
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        assert!(rt.state.can_send());
+        assert_eq!(rt.state.draft.attachments.len(), 1);
+        let id = rt.state.draft.attachments[0].id;
+        let remove = rt.find(&format!("detach-{id}")).expect("remove file");
+        rt.pointer_down(remove.0, remove.1);
+        rt.pointer_up(remove.0, remove.1);
+        rt.frame(0.);
+        assert!(rt.state.draft.attachments.is_empty());
+        assert!(!rt.state.can_send());
     }
 
     #[test]

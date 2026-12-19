@@ -30,10 +30,10 @@ fn line(t: Theme, key: impl rune::IntoMemoKey, title: impl Into<String>, checked
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
-    s.panel = Panel::Closed;
+    s.close_panel();
     tx.focus("composer", false);
 }
-fn submit(s: &mut State, tx: &mut Tx) {
+pub(super) fn submit(s: &mut State, tx: &mut Tx) {
     let title = s.field.text.trim();
     if title.is_empty() {
         return;
@@ -45,7 +45,13 @@ fn submit(s: &mut State, tx: &mut Tx) {
         Panel::RenameProject => {
             s.command(json!({"action":"project","projectId":s.target.project,"title":title}));
         }
+        Panel::SaveAttachment => {
+            let path = std::path::PathBuf::from(title);
+            s.save_attachment(&path);
+            return;
+        }
         Panel::Project => s.submit_project(tx),
+        Panel::Attach => s.attach_paths(&[title.into()], tx),
         Panel::Models | Panel::Palette => {
             if let Some(thread) = s
                 .workspace
@@ -271,6 +277,21 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
 
 fn palette(s: &State, t: Theme, mut list: El) -> El {
     let query = s.field.text.to_lowercase();
+    if s.can_attach() && "attach files".contains(&query) {
+        list = list.child(
+            line(t, "palette-attach", "Attach files", false).on_press(State::pick_attachments),
+        );
+    }
+    if s.can_attach() && "attach a file by path".contains(&query) {
+        list = list.child(
+            line(t, "palette-attach-path", "Attach a file by path", false).on_press(
+                |s: &mut State, tx: &mut Tx| {
+                    s.toggle(Panel::Attach);
+                    tx.focus("panel-field", false);
+                },
+            ),
+        );
+    }
     if "open in browser".contains(&query) {
         list = list.child(
             line(t, "palette-browser", "Open in browser", false).on_press(State::open_client),
@@ -416,6 +437,9 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
+        Panel::Attachment => ("Attachment", None),
+        Panel::SaveAttachment => ("Save attachment", Some("Absolute path for a new file")),
+        Panel::Attach => ("Attach a file", Some("Absolute path to a file")),
         Panel::Rename => ("Rename thread", Some("Thread title")),
         Panel::RenameProject => ("Project settings", Some("Project name")),
         Panel::Workspace => ("Workspace", None),
@@ -429,7 +453,12 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         .role("dialog")
         .a11y_modal()
         .label(title)
-        .w(480f32.min(width - 36.))
+        .w(if s.panel == Panel::Attachment {
+            760f32
+        } else {
+            480f32
+        }
+        .min(width - 36.))
         .max_h(height * 0.78)
         .padding(14.)
         .radius(15.)
@@ -506,6 +535,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                     .on_press(State::pick_project),
             )
             .child(t.primary("open", "Open project").on_press(submit)),
+        Panel::Attachment | Panel::SaveAttachment => super::media::view(s, t, list, height),
+        Panel::Attach => list.child(t.primary("attach", "Attach").on_press(submit)),
         Panel::Rename => list.child(t.primary("save", "Save").on_press(submit)),
         Panel::RenameProject => {
             let Some(p) = s.project() else {

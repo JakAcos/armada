@@ -36,12 +36,24 @@ fn runtime() -> io::Result<Command> {
 }
 
 pub struct Transport {
+    pub app: AppHandle<State>,
+    pub images: rune::ImageCache,
     writer: SyncSender<Request>,
     child: Child,
 }
 
 impl Transport {
     pub fn start(handle: AppHandle<State>) -> io::Result<Self> {
+        let app = handle.clone();
+        let waker = handle.clone();
+        let images = rune::ImageCache::new(std::sync::Arc::new(move || waker.update(|_, _| {})))
+            .with_default_limits(
+                rune::ImageLimits::new()
+                    .with_first_frame_only(true)
+                    .with_max_encoded_bytes(10 * 1024 * 1024)
+                    .with_max_source_pixels(32 * 1024 * 1024)
+                    .with_max_source_alloc(160 * 1024 * 1024),
+            );
         let mut child = runtime()?
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -96,7 +108,12 @@ impl Transport {
                 )
             });
         });
-        Ok(Self { writer, child })
+        Ok(Self {
+            app,
+            images,
+            writer,
+            child,
+        })
     }
 
     pub fn send(&self, request: Request) -> Result<(), &'static str> {

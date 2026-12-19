@@ -1,5 +1,53 @@
 use super::*;
 
+static ATTACH: Icon = Icon {
+    name: "attach",
+    view: 24.,
+    body: r#"<path d="M20 12 11.4 20.6a6 6 0 0 1-8.5-8.5L13.1 1.9a4 4 0 0 1 5.7 5.7L8.6 17.8a2 2 0 0 1-2.8-2.8l9-9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+fn attachments(s: &State, t: Theme) -> El {
+    let mut strip = row()
+        .key("attachments")
+        .w_full()
+        .h(36.)
+        .center_y()
+        .gap(7.)
+        .scroll_x();
+    for file in &s.draft.attachments {
+        let id = file.id;
+        let name = if file.path.is_none() {
+            "Preparing image…"
+        } else {
+            file.name.as_str()
+        };
+        let chip = row()
+            .key(format!("attachment-{id}"))
+            .center_y()
+            .pl(9.)
+            .h(34.)
+            .gap(6.)
+            .fill(t.side)
+            .radius(8.)
+            .border(1., t.line)
+            .child(super::media::thumbnail(t, file))
+            .child(label(name, 12.5, 510., t.ink).max_w(184.).max_lines(1))
+            .child(
+                t.tool(
+                    format!("detach-{id}"),
+                    &format!("Remove {name}"),
+                    &ic::CLOSE,
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.draft.attachments.retain(|entry| entry.id != id);
+                    tx.focus("composer", false);
+                }),
+            );
+        strip = strip.child(chip);
+    }
+    strip.child(spacer())
+}
+
 pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
     if s.project().is_none() {
         return el();
@@ -19,7 +67,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
             .map_or(&m.model, |info| &info.name)
     });
     let busy = s.busy();
-    let enabled = s.live && !s.sending() && !s.draft.input.text.trim().is_empty();
+    let enabled = s.can_send();
     let input = text_input(&s.draft.input, TextStyle::new(14.5, 420.).lh(22.))
         .key("composer")
         .label("Message")
@@ -38,20 +86,29 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .pt(6.)
         .wrap()
         .on_edit(|s: &mut State| &mut s.draft.input)
+        .on_key_preview(State::composer_key)
         .on_submit(State::send);
-    let mut controls = row().w_full().gap(4.).center_y().child(
-        t.chip(
-            "models",
-            name.map_or("Choose model", String::as_str),
-            &ic::SPARKLE,
+    let mut controls = row()
+        .w_full()
+        .gap(4.)
+        .center_y()
+        .child(
+            t.tool("attach-files", "Attach files", &ATTACH)
+                .on_press(State::pick_attachments),
         )
-        .shrink()
-        .max_w(225.)
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            s.toggle(Panel::Models);
-            tx.focus("panel-field", false);
-        }),
-    );
+        .child(
+            t.chip(
+                "models",
+                name.map_or("Choose model", String::as_str),
+                &ic::SPARKLE,
+            )
+            .shrink()
+            .max_w(225.)
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.toggle(Panel::Models);
+                tx.focus("panel-field", false);
+            }),
+        );
     let plan = s.draft.interaction == "plan";
     let plan_button = t
         .chip(
@@ -134,8 +191,20 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
                 .on_press(|s: &mut State| s.toggle(Panel::Access)),
         )
         .child(spacer());
-    if available > 660. {
+    if s.sending() {
+        footer = footer.child(label("Sending…", 11.5, 480., t.muted));
+    } else if available > 660. {
         footer = footer.child(label("Shift + Enter for a new line", 11.5, 400., t.muted));
+    }
+    let mut composer = col()
+        .w_full()
+        .gap(8.)
+        .padding(10.)
+        .radius(16.)
+        .fill(t.surface)
+        .border(1., t.line);
+    if !s.draft.attachments.is_empty() {
+        composer = composer.child(attachments(s, t));
     }
     col()
         .w_full()
@@ -143,16 +212,6 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .pt(8.)
         .pb(12.)
         .gap(6.)
-        .child(
-            col()
-                .w_full()
-                .gap(8.)
-                .padding(10.)
-                .radius(16.)
-                .fill(t.surface)
-                .border(1., t.line)
-                .child(input)
-                .child(controls),
-        )
+        .child(composer.child(input).child(controls))
         .child(footer)
 }

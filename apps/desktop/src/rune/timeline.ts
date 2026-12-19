@@ -41,7 +41,16 @@ function content(item: OrchestrationV2TurnItem) {
   switch (item.type) {
     case "user_message":
     case "assistant_message":
-      return { text: item.text, attachments: item.attachments?.map(({ name }) => name) };
+      return {
+        text: item.text,
+        attachments: item.attachments?.map(({ id, name, mimeType, sizeBytes, type }) => ({
+          id,
+          name,
+          mimeType,
+          sizeBytes,
+          type,
+        })),
+      };
     case "reasoning":
       return { text: item.text };
     case "proposed_plan":
