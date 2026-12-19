@@ -658,6 +658,7 @@ export const make = Effect.gen(function* () {
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
       replacesFile &&
+      !input.createOnly &&
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
@@ -682,7 +683,7 @@ export const make = Effect.gen(function* () {
           flag:
             NodeFS.constants.O_WRONLY |
             NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
+            (input.createOnly ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
         }),
       catch: (cause) =>

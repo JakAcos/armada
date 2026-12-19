@@ -28,6 +28,7 @@ fn toolbar(s: &State, t: Theme) -> El {
     bar.child(spacer())
         .child(
             t.tool("new-file", "New file", &ic::PLUS)
+                .disabled(!s.workspace.writable)
                 .on_press(|s: &mut State, tx: &mut Tx| s.show_files(Mode::New, tx)),
         )
         .child(
@@ -307,7 +308,7 @@ fn editor(s: &State, t: Theme, area: El, mut available: f32) -> El {
     let Some(tab) = f.editor() else {
         return area;
     };
-    let readonly = tab.readonly;
+    let readonly = tab.readonly || !s.workspace.writable;
     let save = if tab.saving() {
         "Saving…"
     } else if tab.truncated {
@@ -350,7 +351,7 @@ fn editor(s: &State, t: Theme, area: El, mut available: f32) -> El {
         )
         .child(
             t.tool("copy-file", "Save a copy", &ic::COPY)
-                .disabled(tab.saving() || tab.truncated)
+                .disabled(tab.saving() || tab.truncated || !s.workspace.writable)
                 .on_press(|s: &mut State, tx: &mut Tx| s.show_files(Mode::SaveAs, tx)),
         )
         .child(

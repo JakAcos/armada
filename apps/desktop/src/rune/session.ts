@@ -336,7 +336,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       return;
     }
     if (command.action === "files") {
-      yield* clients.watch(id, Stream.fromEffect(Files.handle(environmentId, id, command.request)));
+      yield* clients.watch(id, Stream.fromEffect(Files.handle(clients, id, command.request)));
       return;
     }
     if (command.action === "browser") {

@@ -1,7 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { runEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  type EnvironmentId,
   ProjectListEntriesInput,
   ProjectReadFileInput,
   type ProjectReadFileResult,
@@ -12,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type { Clients } from "./clients.ts";
 
 const Request = Schema.Union([
   Schema.Struct({ type: Schema.Literal("list"), input: ProjectListEntriesInput }),
@@ -45,7 +45,7 @@ export function saveConflict(current: ProjectReadFileResult, original: string | 
 }
 
 const run = Effect.fn("Armada.files.run")(function* (
-  environmentId: EnvironmentId,
+  { environmentId, registry, writeFile }: Clients,
   request: typeof Request.Type,
 ) {
   switch (request.type) {
@@ -82,22 +82,21 @@ const run = Effect.fn("Armada.files.run")(function* (
       });
       const conflict = saveConflict(current, request.original);
       if (conflict !== null) return yield* new SaveConflict({ message: conflict });
-      return yield* runEnvironmentRpcCommand(
+      return yield* writeFile.run(registry, {
         environmentId,
-        WS_METHODS.projectsWriteFile,
-        request.input,
-      );
+        input: request.original === null ? { ...request.input, createOnly: true } : request.input,
+      });
     }
   }
 });
 
 export const handle = Effect.fn("Armada.files.handle")(function* (
-  environmentId: EnvironmentId,
+  clients: Clients,
   id: number,
   request: typeof Request.Type,
 ) {
   if (request.type === "search" || request.type === "grep") yield* Effect.sleep("120 millis");
-  return yield* run(environmentId, request).pipe(
+  return yield* run(clients, request).pipe(
     Effect.match({
       onSuccess: (data) => ({ type: "files", id, result: { kind: request.type, data } }),
       onFailure: (cause) => ({

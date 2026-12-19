@@ -698,7 +698,8 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             ("palette-search", "Search in files", Mode::Search),
             ("palette-create", "Create file", Mode::New),
         ] {
-            if title.to_lowercase().contains(&query) {
+            if (mode != Mode::New || s.workspace.writable) && title.to_lowercase().contains(&query)
+            {
                 list = list.child(
                     line(t, key, title, false)
                         .on_press(move |s: &mut State, tx: &mut Tx| s.show_files(mode, tx)),

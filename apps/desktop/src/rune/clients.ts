@@ -1,3 +1,4 @@
+import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
@@ -15,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/server";
 import { EnvironmentSessions } from "@t3tools/client-runtime/state/session";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Effect from "effect/Effect";
@@ -69,6 +70,10 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     ),
   );
   const auth = createAuthEnvironmentAtoms(runtime);
+  const writeFile = createEnvironmentRpcCommand(runtime, {
+    label: "armada:projects:write-file",
+    tag: WS_METHODS.projectsWriteFile,
+  });
   const server = createServerEnvironmentAtoms(runtime, {
     initialConfigValueAtom: () => Atom.make(null),
   });
@@ -84,7 +89,18 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       FiberMap.run(active, id),
       Effect.asVoid,
     );
-  return { runtime, auth, server, registry, environmentId, prepared, httpBaseUrl, watch, release };
+  return {
+    runtime,
+    auth,
+    server,
+    writeFile,
+    registry,
+    environmentId,
+    prepared,
+    httpBaseUrl,
+    watch,
+    release,
+  };
 });
 
 export type Clients = Effect.Success<ReturnType<typeof makeClients>>;

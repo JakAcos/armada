@@ -262,6 +262,10 @@ impl State {
     }
 
     pub fn show_files(&mut self, mode: Mode, tx: &mut Tx) {
+        if matches!(mode, Mode::New | Mode::SaveAs) && !self.workspace.writable {
+            self.error = Some("You need file write access on this server.".into());
+            return;
+        }
         self.activate_tool(Tool::Files);
         self.release_files();
         let cwd = self.workspace_cwd().unwrap_or_default().to_owned();
@@ -441,7 +445,7 @@ impl State {
     }
 
     pub fn save_file(&mut self, copy_path: Option<String>) {
-        if self.files.read.is_some() {
+        if self.files.read.is_some() || !self.workspace.writable {
             return;
         }
         let Some(tab) = self.files.editor() else {

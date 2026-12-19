@@ -113,6 +113,7 @@ pub struct Workspace {
     #[serde(rename = "privateInputs")]
     pub private_inputs: crate::private_input::Permissions,
     pub configure: bool,
+    pub writable: bool,
     pub groups: bool,
     pub removed: Option<String>,
     pub older: usize,

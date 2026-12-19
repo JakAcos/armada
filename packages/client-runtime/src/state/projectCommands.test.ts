@@ -1,5 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
+  AuthFilesystemWriteScope,
+  type AuthSessionState,
   EnvironmentId,
   type ProjectWriteFileInput,
   type ReviewDiffPreviewInput,
@@ -22,6 +24,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as RpcHttp from "../rpc/http.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createProjectEnvironmentAtoms } from "./projectCommands.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
@@ -60,7 +63,16 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
       target: TARGET,
       state: yield* SubscriptionRef.make(state),
       session: yield* SubscriptionRef.make(Option.some(rpcSession)),
-      prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+      prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+        Option.some({
+          environmentId: TARGET.environmentId,
+          label: TARGET.label,
+          httpBaseUrl: TARGET.httpBaseUrl,
+          socketUrl: TARGET.wsBaseUrl + "/ws",
+          httpAuthorization: { _tag: "Bearer", token: "test" },
+          target: TARGET,
+        }),
+      ),
       connect: Effect.void,
       disconnect: Effect.void,
       retryNow: Effect.void,
@@ -82,6 +94,18 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
             followStream,
             stateChanges: () => SubscriptionRef.changes(supervisor.state),
           } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+        ),
+        RpcHttp.layerRemoteHttpClient(async () =>
+          Response.json({
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable",
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "test",
+            },
+            scopes: [AuthFilesystemWriteScope],
+          } satisfies AuthSessionState),
         ),
         Layer.succeed(
           SecureRandom.SecureRandom,
