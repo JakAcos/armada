@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod files;
 mod protocol;
 mod review;
@@ -105,6 +106,9 @@ fn spec() -> AppSpec<State> {
 }
 
 fn main() {
+    if !cfg!(debug_assertions) && !rune::single_instance("com.jakacos.armada") {
+        return;
+    }
     let app = App::new(spec());
     let handle = app.handle();
     app.on_ready(move |_| {

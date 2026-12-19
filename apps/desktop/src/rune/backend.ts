@@ -4,6 +4,7 @@ import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapTo
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -21,10 +22,19 @@ export class BackendStopped extends Schema.TaggedError<BackendStopped>()("Backen
 
 export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
   const path = yield* Path.Path;
-  const root = path.resolve(import.meta.dirname, "../../../..");
-  const entryPath = path.join(root, "apps/server/src/bin.ts");
-  const t3Home = path.join(root, ".t3", "armada");
+  const bundled = (yield* HostProcess.Arguments)[2] === "--bundled";
+  const root = bundled ? import.meta.dirname : path.resolve(import.meta.dirname, "../../../..");
+  const entryPath = path.join(root, bundled ? "server/bin.mjs" : "apps/server/src/bin.ts");
+  const home = yield* HostProcess.HomeDirectory;
+  const env = yield* HostProcess.Environment;
+  const profile = env.ARMADA_HOME?.trim();
+  if (profile && !path.isAbsolute(profile)) {
+    return yield* new BackendStopped({ message: "ARMADA_HOME must be an absolute path." });
+  }
+  const t3Home =
+    profile || (bundled ? path.join(home, ".armada") : path.join(root, ".t3", "armada"));
   const host = "127.0.0.1";
+  const client = path.join(root, bundled ? "server/client/index.html" : "apps/web/dist/index.html");
   const port = yield* (yield* NetService.NetService).reserveLoopbackPort(host);
   const httpBaseUrl = new URL("http://" + host + ":" + port);
   const secret = yield* (yield* SecureRandom.SecureRandom).uuidV4().pipe(Effect.orDie);
@@ -33,7 +43,7 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
   const run = runBackendProcess({
     executablePath: yield* HostProcess.ExecutablePath,
     entryPath,
-    cwd: root,
+    cwd: bundled ? home : root,
     httpBaseUrl,
     args: [
       entryPath,
@@ -48,9 +58,12 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
       "--host",
       host,
       "--no-browser",
-      "--auto-bootstrap-project-from-cwd",
+      ...(bundled ? [] : ["--auto-bootstrap-project-from-cwd"]),
     ],
-    env: { T3CODE_HOME: t3Home },
+    env: {
+      T3CODE_HOME: t3Home,
+      ...(bundled ? { T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "false" } : {}),
+    },
     extendEnv: true,
     bootstrap: {
       mode: "desktop",
@@ -76,5 +89,14 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
       Effect.fail(new BackendStopped({ message: "Armada server stopped (" + exit.reason + ")." })),
     ),
   );
-  return { run, ready: Deferred.await(ready), httpBaseUrl: httpBaseUrl.origin, credential };
+  // A development redirect would forward the browser's one-time credential to a different origin.
+  const webClient =
+    !env.VITE_DEV_SERVER_URL && (yield* (yield* FileSystem.FileSystem).exists(client));
+  return {
+    run,
+    ready: Deferred.await(ready),
+    httpBaseUrl: httpBaseUrl.origin,
+    webOrigin: webClient ? httpBaseUrl.origin : undefined,
+    credential,
+  };
 });

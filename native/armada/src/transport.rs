@@ -1,5 +1,4 @@
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread;
@@ -9,6 +8,33 @@ use rune::AppHandle;
 use crate::protocol::{Event, Request};
 use crate::state::State;
 
+#[cfg(debug_assertions)]
+fn runtime() -> io::Result<Command> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut command = Command::new("node");
+    command
+        .arg(root.join("apps/desktop/src/rune/main.ts"))
+        .current_dir(&root);
+    Ok(command)
+}
+
+#[cfg(not(debug_assertions))]
+fn runtime() -> io::Result<Command> {
+    let root = std::env::current_exe()?.with_file_name("runtime");
+    let mut command = Command::new(root.join(format!("node{}", std::env::consts::EXE_SUFFIX)));
+    command
+        .arg(root.join("armada.mjs"))
+        .arg("--bundled")
+        .env_remove("VITE_DEV_SERVER_URL")
+        .current_dir(&root);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    Ok(command)
+}
+
 pub struct Transport {
     writer: SyncSender<Request>,
     child: Child,
@@ -16,10 +42,7 @@ pub struct Transport {
 
 impl Transport {
     pub fn start(handle: AppHandle<State>) -> io::Result<Self> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut child = Command::new("node")
-            .arg(root.join("apps/desktop/src/rune/main.ts"))
-            .current_dir(&root)
+        let mut child = runtime()?
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;

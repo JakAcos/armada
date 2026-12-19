@@ -170,6 +170,10 @@ pub struct Patch {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    OpenClient {
+        url: String,
+        link_id: String,
+    },
     Files(crate::files::Reply),
     Review(crate::review::Reply),
     Terminals {

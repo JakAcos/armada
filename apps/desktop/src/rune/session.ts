@@ -1,4 +1,7 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
+import { AuthStandardClientScopes } from "@t3tools/contracts";
+import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -81,9 +84,11 @@ export const session = Effect.fn("Armada.session")(function* (
   environmentId: EnvironmentId,
   input: Queue.Dequeue<string>,
   output: Queue.Enqueue<object>,
+  webOrigin: string | undefined,
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const clients = yield* makeClients(environmentId, output);
+  const auth = createAuthEnvironmentAtoms(clients.runtime);
   const terminal = Terminal.make(clients);
   const review = Review.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
@@ -125,6 +130,48 @@ export const session = Effect.fn("Armada.session")(function* (
       return;
     }
     const { id, command } = decoded.value;
+    if (command.action === "openClient") {
+      if (!webOrigin) {
+        yield* send({
+          type: "result",
+          id,
+          error:
+            "Build the web client with vp run --filter t3 build and restart without a Vite redirect.",
+        });
+        return;
+      }
+      yield* auth.createPairingCredential
+        .run(clients.registry, {
+          environmentId,
+          input: { label: "Armada browser", scopes: AuthStandardClientScopes },
+        })
+        .pipe(
+          Effect.matchEffect({
+            onSuccess: ({ credential, id: linkId }) =>
+              send({
+                type: "openClient",
+                linkId,
+                url: setPairingTokenOnUrl(new URL("/pair", webOrigin), credential).href,
+              }),
+            onFailure: () =>
+              send({ type: "result", id, error: "Could not pair the browser with Armada." }),
+          }),
+        );
+      return;
+    }
+    if (command.action === "cancelPairing") {
+      yield* auth.revokePairingLink
+        .run(clients.registry, {
+          environmentId,
+          input: { id: command.linkId },
+        })
+        .pipe(
+          Effect.catch(() =>
+            send({ type: "error", message: "Could not revoke the unused browser link." }),
+          ),
+        );
+      return;
+    }
     if (command.action === "select") {
       yield* SubscriptionRef.set(selected, command.threadId);
       return;

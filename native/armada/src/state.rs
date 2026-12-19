@@ -143,6 +143,7 @@ pub struct State {
     pub default_access: String,
     drafts: HashMap<Target, Draft>,
     pending: Option<PendingSend>,
+    opening_client: Option<u64>,
     next_id: u64,
 }
 
@@ -176,6 +177,7 @@ impl Default for State {
             default_access: "approval-required".into(),
             drafts: HashMap::new(),
             pending: None,
+            opening_client: None,
             next_id: 0,
         }
     }
@@ -281,6 +283,18 @@ impl State {
         }
         Some(self.next_id)
     }
+    pub fn open_client(&mut self) {
+        self.panel = Panel::Closed;
+        if self.opening_client.is_none() {
+            self.opening_client = self.command(json!({"action":"openClient"}));
+        }
+    }
+
+    fn failed_to_open(&mut self, link_id: &str) {
+        self.command(json!({"action":"cancelPairing","linkId":link_id}));
+        self.error = Some("Could not open the system browser.".into());
+    }
+
     pub fn release(&mut self, watch: Option<u64>) {
         if let Some(watch_id) = watch {
             self.command(json!({"action":"release","watchId":watch_id}));
@@ -423,6 +437,7 @@ impl State {
         error: Option<String>,
         tx: &mut Tx,
     ) {
+        self.opening_client.take_if(|request| *request == id);
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
             self.files.failed(Some(id), &message);
@@ -475,6 +490,20 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::OpenClient { url, link_id } => {
+                self.opening_client = None;
+                let id = link_id.clone();
+                if tx
+                    .open_url_redacted_then(&url, move |s: &mut Self, result, _| {
+                        if result.is_err() {
+                            s.failed_to_open(&id);
+                        }
+                    })
+                    .is_err()
+                {
+                    self.failed_to_open(&link_id);
+                }
+            }
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
             Event::Review(reply) => self.review_reply(reply),
             Event::Files(reply) => self.file_reply(reply, tx),
@@ -562,6 +591,7 @@ impl State {
                 self.files.failed(None, &message);
                 self.review.failed(None, &message);
                 self.error = Some(message);
+                self.opening_client = None;
                 self.connection = "offline".into();
                 self.live = false;
                 self.pending = None;
