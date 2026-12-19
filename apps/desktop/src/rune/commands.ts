@@ -273,6 +273,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "queue"
         | "complete"
         | "attachment"
+        | "exportPlan"
         | "ensureScratch"
         | "openClient"
         | "cancelPairing";

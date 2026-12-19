@@ -146,7 +146,7 @@ fn search(s: &State, t: Theme) -> El {
                     "Save copy"
                 },
             )
-            .disabled(files.query.text.trim().is_empty())
+            .disabled(!s.workspace.writable || files.query.text.trim().is_empty())
             .on_press(State::submit_file),
         );
     }

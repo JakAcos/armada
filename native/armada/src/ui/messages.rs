@@ -147,7 +147,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
         }
         "assistant_message" | "proposed_plan" => {
             if item.kind == "proposed_plan" {
-                block = block.child(label("Proposed plan", 15., 620., t.ink));
+                block = block.child(super::plans::header(s, item, t));
             }
             let rendered = super::find::markdown(s, item)
                 .key(format!("content-{id}"))
@@ -171,6 +171,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                         }
                     }),
             );
+            tools = super::plans::actions(s, item, t, tools);
             if let Some((source, run_id)) = s.details.fork_source(item) {
                 let run_id = run_id.to_owned();
                 let source = source.to_owned();

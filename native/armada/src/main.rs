@@ -15,6 +15,7 @@ mod library;
 mod links;
 mod media;
 mod network;
+mod plans;
 mod private_input;
 mod profile;
 mod protocol;
@@ -65,7 +66,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return s.private_input.saving();
     }
-    if matches!(s.panel, Panel::Incoming | Panel::OpenLink) {
+    if matches!(s.panel, Panel::Incoming | Panel::OpenLink | Panel::SavePlan) {
+        if s.export.pending.is_some() {
+            return true;
+        }
         if key.key == Key::Escape && !s.inbox.busy() && !s.connections.switching() {
             s.close_panel();
             tx.focus("composer", false);

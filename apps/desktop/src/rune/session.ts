@@ -331,7 +331,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       yield* clients.watch(id, review(id, command.request));
       return;
     }
-    if (command.action === "attachment") {
+    if (command.action === "attachment" || command.action === "exportPlan") {
       yield* clients.watch(id, Stream.fromEffect(Media.handle(clients, id, command)));
       return;
     }

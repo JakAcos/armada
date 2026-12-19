@@ -348,6 +348,9 @@ impl State {
 
     pub fn submit_file(&mut self, tx: &mut Tx) {
         if matches!(self.files.mode, Mode::New | Mode::SaveAs) {
+            if !self.workspace.writable {
+                return;
+            }
             let path = self.files.query.text.trim().to_owned();
             if path.is_empty() {
                 return;
@@ -512,6 +515,18 @@ impl State {
 
     pub fn file_reply(&mut self, reply: Reply, tx: &mut Tx) {
         let Reply { id, result, error } = reply;
+        if self.export.pending == Some(id) {
+            if let Some(Payload::Write { relative_path }) = result {
+                self.plan_finished(id, None);
+                self.open_file(relative_path, None, tx);
+            } else {
+                self.plan_finished(
+                    id,
+                    Some(error.unwrap_or_else(|| "Could not save the plan.".into())),
+                );
+            }
+            return;
+        }
         if let Some(tab) = self
             .files
             .tabs

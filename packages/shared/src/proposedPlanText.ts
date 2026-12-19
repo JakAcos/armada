@@ -1,6 +1,7 @@
 import type { Nodes, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { foldSearchText } from "./path.ts";
 
 const planParser = unified().use(remarkParse).freeze();
 
@@ -77,12 +78,12 @@ export function proposedPlanTitle(planMarkdown: string): string | null {
 }
 
 /** The title as authored, for rendering as Markdown. */
-export function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
+function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
   return firstPlanHeading(planMarkdown)?.text ?? null;
 }
 
 /** The separator line is a zero-based index into the returned Markdown. */
-export function displayedPlanMarkdown(planMarkdown: string): {
+function displayedPlanMarkdown(planMarkdown: string): {
   markdown: string;
   separatorLine?: number;
 } {
@@ -153,7 +154,7 @@ export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
  * The fence that closes the code block still open after `line` (a zero-based index into
  * `markdown`, which uses "\n" line endings), or null when a cut there is outside fenced code.
  */
-export function planCodeFenceOpenAfterLine(markdown: string, line: number): string | null {
+function planCodeFenceOpenAfterLine(markdown: string, line: number): string | null {
   const lines = markdown.split("\n");
   const find = (node: Nodes): string | null => {
     const start = node.position?.start;
@@ -174,4 +175,81 @@ export function planCodeFenceOpenAfterLine(markdown: string, line: number): stri
   };
   // Block structure through `line` is settled by the next line, so later lines cannot change it.
   return find(planParser.parse(lines.slice(0, line + 2).join("\n")));
+}
+
+export function canCollapseProposedPlan(planMarkdown: string) {
+  return planMarkdown.length > 900 || planMarkdown.split(/\r\n?|\n/, 21).length > 20;
+}
+
+export function proposedPlanPreview(planMarkdown: string, maxLines: number): string | null {
+  const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);
+  const lines = markdown.split(/\r?\n/);
+  const previewLines: string[] = [];
+  let visibleLineCount = 0;
+  let hasMoreContent = false;
+
+  for (const [index, line] of lines.entries()) {
+    const isVisibleLine = index !== separatorLine && line.trim().length > 0;
+    if (isVisibleLine && visibleLineCount >= maxLines) {
+      hasMoreContent = true;
+      break;
+    }
+    previewLines.push(line);
+    if (isVisibleLine) {
+      visibleLineCount += 1;
+    }
+  }
+
+  while (previewLines.length > 0 && previewLines.at(-1)?.trim().length === 0) {
+    previewLines.pop();
+  }
+
+  if (previewLines.length === 0) {
+    return proposedPlanTitleMarkdown(planMarkdown);
+  }
+
+  if (hasMoreContent) {
+    if (previewLines.some((line) => line.includes("```") || line.includes("~~~"))) {
+      const closingFence = planCodeFenceOpenAfterLine(markdown, previewLines.length - 1);
+      if (closingFence !== null) previewLines.push(closingFence);
+    }
+    previewLines.push("", "...");
+  }
+
+  return previewLines.join("\n");
+}
+
+// Leaves room for ".md" and a browser's " (1)" within a 255-byte file name limit.
+const MAX_PLAN_FILE_SEGMENT_BYTES = 240;
+
+function truncateUtf8(input: string, maxBytes: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const char of input) {
+    const codePoint = char.codePointAt(0) ?? 0;
+    bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+    if (bytes > maxBytes) break;
+    end += char.length;
+  }
+  return input.slice(0, end);
+}
+
+function sanitizePlanFileSegment(input: string): string {
+  const slug = foldSearchText(input)
+    .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+    .replace(/^-+/, "");
+  const sanitized = truncateUtf8(slug, MAX_PLAN_FILE_SEGMENT_BYTES).replace(/-+$/, "");
+  // Windows reserves device names even when followed by .md.
+  if (/^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/.test(sanitized)) return `${sanitized}-plan`;
+  return sanitized.length > 0 ? sanitized : "plan";
+}
+
+export function buildProposedPlanMarkdownFilename(planMarkdown: string): string {
+  const title = proposedPlanTitle(planMarkdown);
+  return `${sanitizePlanFileSegment(title ?? "plan")}.md`;
+}
+
+export function normalizePlanMarkdownForExport(planMarkdown: string): string {
+  return `${planMarkdown.trimEnd()}\n`;
 }

@@ -143,6 +143,7 @@ pub struct Item {
     pub exit_code: Option<i32>,
     pub child_thread_id: Option<String>,
     pub secret: Option<crate::private_input::Card>,
+    pub plan: Option<crate::plans::Plan>,
     #[serde(default)]
     pub attachments: Vec<crate::media::Stored>,
     #[serde(default)]
