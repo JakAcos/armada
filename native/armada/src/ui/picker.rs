@@ -17,6 +17,8 @@ fn cursor(s: &mut State) -> &mut Option<String> {
 fn scroll(s: &State) -> &'static str {
     if task(s) {
         Page::Model.title()
+    } else if s.panel == Panel::Preferences {
+        "preferences-scroll"
     } else {
         "panel-scroll"
     }
@@ -34,7 +36,14 @@ pub(super) fn highlighted(s: &State, index: usize, key: &str) -> bool {
 }
 
 pub(super) fn changed(s: &mut State, tx: &mut Tx) {
-    if matches!(s.panel, Panel::Palette | Panel::Models | Panel::Commands) || task(s) {
+    if s.panel == Panel::Preferences {
+        s.preferences.warning = None;
+    }
+    if matches!(
+        s.panel,
+        Panel::Palette | Panel::Models | Panel::Commands | Panel::Preferences
+    ) || task(s)
+    {
         *cursor(s) = None;
         tx.scroll_to_y(scroll(s), 0.);
     }
@@ -52,6 +61,7 @@ pub(super) fn navigate(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         Panel::Palette => palette::keys(s),
         Panel::Commands => catalog::keys(s),
         Panel::Models => models::keys(s),
+        Panel::Preferences => preferences::keys(s),
         _ if task(s) => models::keys(s),
         _ => return false,
     };

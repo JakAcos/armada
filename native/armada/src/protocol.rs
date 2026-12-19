@@ -294,6 +294,7 @@ pub enum Event {
         primary: bool,
     },
     Peers(Box<crate::peers::Reply>),
+    Preferences(crate::preferences::Reply),
     Tasks(Box<crate::tasks::Reply>),
     Workflows(Box<crate::workflows::Reply>),
     Move(Box<crate::moves::Reply>),

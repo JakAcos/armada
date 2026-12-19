@@ -26,6 +26,7 @@ mod panels;
 mod peers;
 mod picker;
 mod plans;
+mod preferences;
 mod private_input;
 mod projects;
 mod providers;

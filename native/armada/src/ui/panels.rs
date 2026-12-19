@@ -62,6 +62,7 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
         Panel::Palette => return palette::submit(s, tx),
         Panel::Models => return models::submit(s, tx),
         Panel::Commands => return catalog::submit(s, tx),
+        Panel::Preferences => return super::preferences::submit(s, tx),
         _ => {}
     }
     let title = s.field.text.trim();
@@ -134,6 +135,9 @@ fn access(s: &State, t: Theme, mut list: El) -> El {
 
 fn settings(s: &State, t: Theme, mut list: El) -> El {
     list = list
+        .child(
+            line(t, "settings-server", "Server settings", false).on_press(State::show_preferences),
+        )
         .child(line(t, "settings-providers", "Providers", false).on_press(State::show_providers))
         .child(line(t, "settings-tasks", "Scheduled tasks", false).on_press(State::show_tasks))
         .child(line(t, "settings-workflows", "Workflows", false).on_press(State::show_workflows))
@@ -564,6 +568,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => ("Commands and skills", Some("Search commands and skills")),
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
+        Panel::Preferences => ("Server settings", Some("Search settings…")),
         Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
         Panel::Reference => ("Message context", None),
@@ -620,7 +625,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         .label(title)
         .w(if matches!(panel, Panel::Peers | Panel::Move) {
             538f32
-        } else if matches!(panel, Panel::Providers | Panel::Tasks) {
+        } else if matches!(panel, Panel::Providers | Panel::Tasks | Panel::Preferences) {
             632f32
         } else if panel == Panel::Capture && s.capture.preview.is_some() {
             680f32
@@ -656,6 +661,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Move
             | Panel::Peers
             | Panel::Tasks
+            | Panel::Preferences
             | Panel::Network
             | Panel::Reference
             | Panel::Comment
@@ -701,6 +707,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => super::catalog::commands(s, t, list),
         Panel::Access => access(s, t, list),
         Panel::Settings => settings(s, t, list),
+        Panel::Preferences => super::preferences::view(s, t, list),
         Panel::Providers => super::providers::view(s, t, list),
         Panel::Network => super::network::view(s, t, list),
         Panel::Reference => super::context::view(s, t, list),
@@ -828,6 +835,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 s.projects_form.page.title()
             } else if panel == Panel::Move {
                 super::moves::title(s)
+            } else if panel == Panel::Preferences {
+                "preferences-scroll"
             } else if panel == Panel::Tasks {
                 s.tasks.page.title()
             } else if panel == Panel::Peers {

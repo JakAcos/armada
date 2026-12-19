@@ -25,6 +25,7 @@ mod network;
 mod peers;
 mod pictures;
 mod plans;
+mod preferences;
 mod private_input;
 mod profile;
 mod projects;
@@ -111,6 +112,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.panel,
         Panel::Incoming
             | Panel::OpenLink
+            | Panel::Preferences
             | Panel::SavePlan
             | Panel::Comment
             | Panel::Markup
