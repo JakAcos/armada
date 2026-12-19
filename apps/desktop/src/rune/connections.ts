@@ -4,6 +4,10 @@ import {
   ConnectionOnboarding,
   EnvironmentRegistry,
 } from "@t3tools/client-runtime/connection";
+import { DesktopSsh } from "@t3tools/client-runtime/platform";
+import { discoverSshHosts } from "@t3tools/ssh/config";
+import { Resume } from "./ssh.ts";
+import { Prompts } from "./sshPrompts.ts";
 import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -15,6 +19,14 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 export const Command = Schema.Struct({
   action: Schema.Literal("connections"),
   request: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("resume") }),
+    Schema.Struct({ type: Schema.Literal("discoverSsh") }),
+    Schema.Struct({ type: Schema.Literal("ssh"), host: TrimmedNonEmptyString }),
+    Schema.Struct({
+      type: Schema.Literal("answerSsh"),
+      id: Schema.Int,
+      value: Schema.NullOr(Schema.String),
+    }),
     Schema.Struct({ type: Schema.Literal("pair"), pairingUrl: TrimmedNonEmptyString }),
     Schema.Struct({
       type: Schema.Literal("pair"),
@@ -42,7 +54,11 @@ function describe(entry: ConnectionCatalogEntry) {
     pinned: entry.pinned ?? false,
     primary: entry.target._tag === "PrimaryConnectionTarget",
     address:
-      profile?._tag === "BearerConnectionProfile" ? new URL(profile.httpBaseUrl).host : undefined,
+      profile?._tag === "BearerConnectionProfile"
+        ? new URL(profile.httpBaseUrl).host
+        : profile?._tag === "SshConnectionProfile"
+          ? "SSH · " + profile.target.alias
+          : undefined,
   };
 }
 
@@ -98,6 +114,23 @@ export const run = Effect.fn("Armada.connections.run")(function* (
   request: typeof Command.Type.request,
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  if (request.type === "resume") {
+    yield* yield* Resume;
+    return {};
+  }
+  if (request.type === "discoverSsh") return { sshHosts: yield* discoverSshHosts({}) };
+  if (request.type === "answerSsh") {
+    yield* (yield* Prompts).answer(request.id, request.value);
+    return {};
+  }
+  if (request.type === "ssh") {
+    const target = yield* Effect.try({
+      try: () => DesktopSsh.parseTarget({ host: request.host, username: "", port: "" }),
+      catch: (cause) => unavailable(cause instanceof Error ? cause.message : "Invalid SSH target."),
+    });
+    const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
+    return { paired: yield* onboarding.registerSsh({ target }) };
+  }
   if (request.type === "pair") {
     const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
     const paired = yield* onboarding.registerPairing(request);

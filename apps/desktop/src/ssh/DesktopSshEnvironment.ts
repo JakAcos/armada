@@ -4,7 +4,6 @@ import type {
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
 } from "@t3tools/contracts";
-import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 import * as NetService from "@t3tools/shared/Net";
 import * as SshAuth from "@t3tools/ssh/auth";
 import { resolveSshTarget } from "@t3tools/ssh/command";
@@ -29,10 +28,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Option from "effect/Option";
-import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
-import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 
 import * as DesktopSshPasswordPrompts from "./DesktopSshPasswordPrompts.ts";
@@ -82,45 +78,6 @@ export interface DesktopSshEnvironmentLayerOptions {
   readonly resolveCliRunner?: Effect.Effect<SshTunnel.RemoteT3RunnerOptions>;
   readonly resolveLauncherId?: Effect.Effect<string | null>;
 }
-
-export const resolveDesktopSshCliRunner = (
-  environment: DesktopEnvironment.DesktopEnvironment["Service"],
-  env: NodeJS.ProcessEnv,
-): SshTunnel.RemoteT3RunnerOptions => {
-  const devRemoteEntryPath = Option.getOrUndefined(environment.devRemoteT3ServerEntryPath);
-  if (environment.isDevelopment && devRemoteEntryPath !== undefined) {
-    return {
-      nodeScriptPath: devRemoteEntryPath,
-      nodeEngineRange: serverPackageJson.engines.node,
-    };
-  }
-  const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
-  return {
-    archiveVersion: environment.appVersion,
-    ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
-  };
-};
-
-// Remote servers record this ID as their owner, so it has to outlive restarts,
-// updates and edits to a saved connection. Without a stored one there is none.
-export const readOrCreateLauncherId = Effect.fn("desktop.ssh.readOrCreateLauncherId")(
-  function* (filePath: string) {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const random = yield* SecureRandom.SecureRandom;
-    // Any other read failure may hide a stored ID, which a new one would overwrite.
-    const stored = yield* fileSystem.readFileString(filePath).pipe(
-      Effect.catchIf(
-        (cause) => cause.reason._tag === "NotFound",
-        () => Effect.succeed(""),
-      ),
-    );
-    if (/^[0-9a-f]{32}$/u.test(stored.trim())) return stored.trim();
-    const launcherId = (yield* random.uuidV4()).replace(/-/g, "");
-    yield* fileSystem.writeFileString(filePath, `${launcherId}\n`);
-    return launcherId;
-  },
-  Effect.orElseSucceed(() => null),
-);
 
 function discoverDesktopSshHostsEffect(input?: { readonly homeDir?: string }) {
   return discoverSshHosts(input ?? {});
