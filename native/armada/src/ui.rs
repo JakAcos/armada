@@ -212,7 +212,7 @@ fn header(s: &State, t: Theme) -> El {
     if s.project().is_some() && !s.archived {
         bar = bar.child(
             t.tool("terminal-toggle", "Toggle terminal", &terminal::ICON)
-                .fill(if s.terminal.pane.is_some() {
+                .fill(if s.terminal.pane().is_some() {
                     t.tint
                 } else {
                     Color::TRANSPARENT
@@ -256,7 +256,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .child(header(s, t))
         .child(t.separator());
-    let maximized = s.terminal.pane.is_some() && s.terminal.maximized;
+    let maximized = s.terminal.pane().is_some() && s.terminal.maximized;
     if !maximized {
         body = body.child(messages::view(s, t, pad));
     }
@@ -287,7 +287,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(requests::view(s, t, pad, height).key("requests"))
             .child(composer::view(s, t, pad, available).key("compose"));
     }
-    if let Some(pane) = &s.terminal.pane {
+    if let Some(pane) = s.terminal.pane() {
         body = body.child(terminal::view(s, pane, t, height));
     }
     root = root.child(body);

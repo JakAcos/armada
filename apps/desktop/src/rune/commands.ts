@@ -59,6 +59,7 @@ const Send = Schema.Struct({
 });
 const Command = Schema.Union([
   Terminal.Command,
+  Schema.Struct({ action: Schema.Literal("release"), watchId: Schema.Int }),
   Schema.Struct({ action: Schema.Literal("select"), threadId: Schema.NullOr(ThreadId) }),
   Schema.Struct({ action: Schema.Literal("addProject"), path: TrimmedNonEmptyString }),
   Schema.Struct({
@@ -123,7 +124,7 @@ export const decode = Schema.decodeUnknownOption(
 );
 
 const execute = Effect.fn("Armada.command")(function* (
-  command: Exclude<typeof Command.Type, { action: "select" | "history" | "terminal" }>,
+  command: Exclude<typeof Command.Type, { action: "select" | "history" | "terminal" | "release" }>,
 ) {
   const random = yield* SecureRandom.SecureRandom;
   switch (command.action) {

@@ -237,6 +237,12 @@ impl State {
         }
         Some(self.next_id)
     }
+    pub fn release(&mut self, watch: Option<u64>) {
+        if let Some(watch_id) = watch {
+            self.command(json!({"action":"release","watchId":watch_id}));
+        }
+    }
+
     pub fn thread_action(&mut self, action: &str) {
         if let Some(id) = &self.target.thread {
             self.command(json!({"action":action,"threadId":id}));
@@ -602,11 +608,23 @@ mod tests {
         rt.frame(0.);
         rt.settle_all();
         rt.frame(0.);
-        let [_, y, _, h] = rt.presented("terminal-screen").unwrap().0;
+        let [_, y, width, h] = rt.presented("terminal-screen-term-1").unwrap().0;
         assert!(
             h > 0. && y + h <= 680.,
             "terminal exceeds the window at {y} + {h}"
         );
+        rt.update(|s, tx| {
+            s.split_terminal(false, tx);
+            s.hide_terminal(tx);
+            s.toggle_terminal(tx);
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let [x1, _, w1, _] = rt.presented("terminal-screen-term-1").unwrap().0;
+        let [x2, _, w2, _] = rt.presented("terminal-screen-term-2").unwrap().0;
+        assert!(x1 + w1 <= x2 && w1 > 0. && w2 > 0. && w1 + w2 <= width);
+        assert_eq!(rt.state.terminal.pane().unwrap().id, "term-2");
     }
 
     #[test]

@@ -81,8 +81,8 @@ export const session = Effect.fn("Armada.session")(function* (
   output: Queue.Enqueue<object>,
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const clients = yield* makeClients(environmentId);
-  const terminal = yield* Terminal.make(clients);
+  const clients = yield* makeClients(environmentId, output);
+  const terminal = Terminal.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
@@ -124,6 +124,10 @@ export const session = Effect.fn("Armada.session")(function* (
     const { id, command } = decoded.value;
     if (command.action === "select") {
       yield* SubscriptionRef.set(selected, command.threadId);
+      return;
+    }
+    if (command.action === "release") {
+      yield* clients.release(command.watchId);
       return;
     }
     if (command.action === "terminal") {
@@ -222,7 +226,6 @@ export const session = Effect.fn("Armada.session")(function* (
             send({ type: "connection", status: state.phase, error: state.lastFailure?.detail }),
           ),
         ),
-      terminal.frames.pipe(Stream.runForEach(send)),
       terminal.metadata.pipe(Stream.runForEach(send)),
       details,
       projectEvents,

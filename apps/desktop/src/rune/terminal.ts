@@ -17,13 +17,12 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AtomRegistry } from "effect/reactivity";
 import type { Clients } from "./clients.ts";
 
 const encodeTarget = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const Request = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("attach"), input: Schema.NullOr(TerminalAttachInput) }),
+  Schema.Struct({ type: Schema.Literal("attach"), input: TerminalAttachInput }),
   Schema.Struct({ type: Schema.Literal("resize"), input: TerminalResizeInput }),
   Schema.Struct({ type: Schema.Literals(["clear", "close"]), input: TerminalClearInput }),
   Schema.Struct({
@@ -55,18 +54,8 @@ export function projectOutput() {
   };
 }
 
-interface Watch {
-  readonly id: number;
-  readonly input: TerminalAttachInput;
-}
-
-export const make = Effect.fn("Armada.terminal")(function* ({
-  runtime,
-  registry,
-  environmentId,
-}: Clients) {
+export function make({ runtime, registry, environmentId, watch }: Clients) {
   const atoms = createTerminalEnvironmentAtoms(runtime);
-  const watch = yield* SubscriptionRef.make<Watch | null>(null);
   const metadata = AtomRegistry.toStreamResult(
     registry,
     atoms.metadata({ environmentId, input: null }),
@@ -83,25 +72,21 @@ export const make = Effect.fn("Armada.terminal")(function* ({
     })),
     Stream.catch(() => Stream.make({ type: "error", message: "Could not list terminals." })),
   );
-  const frames = SubscriptionRef.changes(watch).pipe(
-    Stream.switchMap((target) => {
-      if (!target) return Stream.empty;
-      const { id, input } = target;
-      const project = projectOutput();
-      return AtomRegistry.toStreamResult(registry, atoms.attach({ environmentId, input })).pipe(
-        Stream.filter((state) => state.version > 0),
-        Stream.map((state) => ({ type: "terminal", id, ...project(state) })),
-        Stream.catch((cause) =>
-          Stream.make({
-            type: "terminal",
-            id,
-            status: "error",
-            error: thrownErrorMessage(cause) ?? "Could not open the terminal.",
-          }),
-        ),
-      );
-    }),
-  );
+  const frames = (id: number, input: TerminalAttachInput) => {
+    const project = projectOutput();
+    return AtomRegistry.toStreamResult(registry, atoms.attach({ environmentId, input })).pipe(
+      Stream.filter((state) => state.version > 0),
+      Stream.map((state) => ({ type: "terminal", id, ...project(state) })),
+      Stream.catch((cause) =>
+        Stream.make({
+          type: "terminal",
+          id,
+          status: "error",
+          error: thrownErrorMessage(cause) ?? "Could not open the terminal.",
+        }),
+      ),
+    );
+  };
 
   const write = Effect.fn("Armada.terminal.write")(function* (
     input: Pick<TerminalWriteInput, "terminalId" | "threadId" | "expectedPid" | "data" | "reply">,
@@ -132,10 +117,7 @@ export const make = Effect.fn("Armada.terminal")(function* ({
   ) {
     switch (request.type) {
       case "attach":
-        return yield* SubscriptionRef.set(
-          watch,
-          request.input ? { id, input: request.input } : null,
-        );
+        return yield* watch(id, frames(id, request.input));
       case "resize":
         return yield* atoms.resize.run(registry, { environmentId, input: request.input });
       case "clear":
@@ -146,5 +128,5 @@ export const make = Effect.fn("Armada.terminal")(function* ({
         return yield* write(request.input);
     }
   });
-  return { metadata, frames, handle };
-});
+  return { metadata, handle };
+}

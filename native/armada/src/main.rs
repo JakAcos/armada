@@ -11,7 +11,7 @@ use std::time::Duration;
 use transport::Transport;
 
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if key.is_command('`') {
+    if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
         s.toggle_terminal(tx);
     } else if key.is_command('n') {
         s.new_thread(s.target.project.clone(), tx);

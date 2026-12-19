@@ -15,6 +15,11 @@ pub(super) static ICON: Icon = Icon {
     view: 24.,
     body: r#"<path d="M3 4h18v16H3zM7 9l3 3-3 3m6 0h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+static SPLIT_DOWN: Icon = Icon {
+    name: "split-down",
+    view: 24.,
+    body: r#"<path d="M3 4h18v16H3zM3 12h18" fill="none" stroke="currentColor" stroke-width="1.7"/>"#,
+};
 static TRASH: Icon = Icon {
     name: "trash",
     view: 24.,
@@ -52,7 +57,7 @@ impl Style {
     }
 }
 
-fn screen(pane: &Pane) -> El {
+fn screen(pane: &Pane, index: usize) -> El {
     let font = TextStyle::new(13., 430.).mono().lh(LINE);
     let advance = rune::text::ascii_metrics(font)
         .map(|(advance, _, _)| advance[(b'0' - b' ') as usize])
@@ -64,7 +69,7 @@ fn screen(pane: &Pane) -> El {
                 / 10.
         });
     let mut body = col()
-        .key("terminal-screen")
+        .key(pane.key())
         .role("textbox")
         .label("Shell input and output")
         .focusable(true)
@@ -77,14 +82,17 @@ fn screen(pane: &Pane) -> El {
         .clip_y()
         .on_layout(move |s: &mut State, [_, _, w, h]| {
             if w > 0. && h > 0. {
-                s.measure_terminal(Grid::new((w / advance) as usize, (h / LINE) as usize));
+                s.measure_terminal(
+                    index,
+                    Grid::new((w / advance) as usize, (h / LINE) as usize),
+                );
             }
         })
         .on_key_preview(State::terminal_key)
-        .on_focus_change(State::terminal_focus)
+        .on_focus_change(move |s: &mut State, focused, _| s.terminal_focus(index, focused))
         .on_paste(|s: &mut State, text, _| s.paste_terminal(text))
-        .on_drag(move |s: &mut State, drag, tx| s.terminal_drag(drag, tx, advance, LINE))
-        .on_wheel(move |s: &mut State, event, _| s.terminal_wheel(event, advance, LINE));
+        .on_drag(move |s: &mut State, drag, tx| s.terminal_drag(index, drag, tx, advance, LINE))
+        .on_wheel(move |s: &mut State, event, _| s.terminal_wheel(index, event, advance, LINE));
     let screen = &pane.screen;
     let content = screen.term.renderable_content();
     let grid = screen.term.grid();
@@ -218,6 +226,15 @@ fn toolbar(s: &State, pane: &Pane, t: Theme) -> El {
     } else if pane.status != "running" {
         bar = bar.child(label("Starting shell", 12., 450., t.muted));
     }
+    bar = bar
+        .child(
+            t.tool("split-terminal", "Split right", &SIDE)
+                .on_press(|s: &mut State, tx: &mut Tx| s.split_terminal(false, tx)),
+        )
+        .child(
+            t.tool("split-terminal-down", "Split down", &SPLIT_DOWN)
+                .on_press(|s: &mut State, tx: &mut Tx| s.split_terminal(true, tx)),
+        );
     bar.child(
         t.tool("terminal-new", "New terminal", &ic::PLUS)
             .on_press(State::new_terminal),
@@ -242,7 +259,7 @@ fn toolbar(s: &State, pane: &Pane, t: Theme) -> El {
         )
         .on_press(|s: &mut State, tx: &mut Tx| {
             s.terminal.maximized = !s.terminal.maximized;
-            tx.focus("terminal-screen", false);
+            s.terminal.focus(tx);
         }),
     )
     .child(
@@ -266,7 +283,7 @@ pub(super) fn view(s: &State, pane: &Pane, t: Theme, height: f32) -> El {
                 .hover_fill(t.accent)
                 .on_drag(move |s: &mut State, drag, tx| {
                     if drag.phase == Phase::Up {
-                        tx.focus("terminal-screen", false);
+                        s.terminal.focus(tx);
                     }
                     if drag.phase == Phase::Down {
                         drag.data = h;
@@ -319,27 +336,40 @@ pub(super) fn view(s: &State, pane: &Pane, t: Theme, height: f32) -> El {
                 )
                 .child(t.button("cancel-terminal", "Cancel").on_press(
                     |s: &mut State, tx: &mut Tx| {
-                        if let Some(p) = &mut s.terminal.pane {
+                        if let Some(p) = s.terminal.pane_mut() {
                             p.confirm_close = false;
                             p.paste = None;
                         }
-                        tx.focus("terminal-screen", false);
+                        s.terminal.focus(tx);
                     },
                 ))
                 .child(confirm),
         );
     }
-    panel.child(
-        col()
+    let vertical = s.terminal.vertical;
+    let mut panes = (if vertical { col() } else { row() })
+        .key("terminal-panes")
+        .h(0.)
+        .min_h(0.)
+        .grow(1.)
+        .shrink()
+        .w_full()
+        .gap(1.)
+        .fill(t.line);
+    for (index, pane) in s.terminal.panes.iter().enumerate() {
+        let cell = col()
             .key(format!("terminal-{}-{}", pane.thread, pane.id))
-            .h(0.)
-            .min_h(0.)
             .grow(1.)
             .shrink()
-            .w_full()
             .fill(Color::srgb(0x151820))
             .px(12.)
-            .py(8.)
-            .child(screen(pane)),
-    )
+            .py(8.);
+        let cell = if vertical {
+            cell.h(0.).min_h(0.).w_full()
+        } else {
+            cell.w(0.).min_w(0.).h_full()
+        };
+        panes = panes.child(cell.child(screen(pane, index)));
+    }
+    panel.child(panes)
 }

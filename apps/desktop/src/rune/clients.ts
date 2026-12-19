@@ -1,11 +1,15 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 export const makeClients = Effect.fn("Armada.makeClients")(function* (
   environmentId: EnvironmentId,
+  output: Queue.Enqueue<object>,
 ) {
   const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
   const runtime = Atom.runtime(
@@ -15,7 +19,15 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
     Effect.sync(() => AtomRegistry.make()),
     (registry) => Effect.sync(() => registry.dispose()),
   );
-  return { runtime, registry, environmentId };
+  const active = yield* FiberMap.make<number, void, never>();
+  const release = (id: number) => FiberMap.remove(active, id);
+  const watch = (id: number, stream: Stream.Stream<object>) =>
+    stream.pipe(
+      Stream.runForEach((event) => Queue.offer(output, event)),
+      FiberMap.run(active, id),
+      Effect.asVoid,
+    );
+  return { runtime, registry, environmentId, watch, release };
 });
 
 export type Clients = Effect.Success<ReturnType<typeof makeClients>>;
