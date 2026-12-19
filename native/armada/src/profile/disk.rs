@@ -164,6 +164,7 @@ mod tests {
         state.target.project = "one".into();
         state.draft.input.insert("pending");
         let other = Target {
+            environment: None,
             project: "two".into(),
             thread: Some("t".into()),
         };

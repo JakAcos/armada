@@ -124,8 +124,11 @@ impl Alerts {
                     click_app.open();
                 }
                 let id = id.to_owned();
+                let environment = click.get("environment").unwrap_or_default().to_owned();
                 click_app.update(move |s, tx| {
-                    if s.alerts.mode.desktop() {
+                    if s.alerts.mode.desktop()
+                        && s.target.environment.as_deref().unwrap_or_default() == environment
+                    {
                         s.select_thread(id, tx);
                     }
                 });
@@ -192,7 +195,11 @@ impl State {
         } else if alerts.mode.desktop() && alerts.permission.is_some_and(Permission::is_allowed) {
             let message = notify::Notification::new(&alert.tag, alert.heading())
                 .body(alert.title)
-                .info("thread", &alert.thread_id);
+                .info("thread", &alert.thread_id)
+                .info(
+                    "environment",
+                    self.target.environment.as_deref().unwrap_or_default(),
+                );
             if notify::post(&message) {
                 alerts.visible.insert(alert.thread_id, alert.tag);
                 alerts.badge();

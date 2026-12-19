@@ -180,9 +180,16 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .and_then(|thread| thread.branch.as_deref())
         .unwrap_or(if s.draft.worktree {
             "New worktree"
-        } else {
+        } else if s.local() {
             "Local checkout"
+        } else {
+            "Checkout"
         });
+    let workspace = if s.local() {
+        branch.to_string()
+    } else {
+        format!("{} / {branch}", s.environment_name())
+    };
     let permission = match s.access() {
         "full-access" => "Full access",
         "auto" => "Auto",
@@ -194,7 +201,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         .center_y()
         .gap(8.)
         .child(
-            t.chip("workspace", branch, &BRANCH)
+            t.chip("workspace", workspace, &BRANCH)
                 .shrink()
                 .max_w(280.)
                 .on_press(|s: &mut State| s.toggle(Panel::Workspace)),

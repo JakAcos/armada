@@ -87,6 +87,8 @@ struct Snapshot {
     #[serde(skip)]
     sending: bool,
     target: Target,
+    #[serde(default)]
+    other_targets: Vec<Target>,
     drafts: Vec<SavedDraft>,
     theme: Option<bool>,
     #[serde(default)]
@@ -107,6 +109,7 @@ impl Snapshot {
         Self {
             sending: s.sending(),
             target: s.profile.resume.as_ref().unwrap_or(&s.target).clone(),
+            other_targets: s.connections.recent.values().cloned().collect(),
             drafts: s
                 .drafts
                 .iter()
@@ -131,7 +134,16 @@ impl Snapshot {
         }
     }
     fn apply(self, s: &mut State, directory: &Path) {
-        s.profile.resume = Some(self.target);
+        for target in self
+            .other_targets
+            .into_iter()
+            .chain(std::iter::once(self.target))
+        {
+            s.connections
+                .recent
+                .insert(target.environment.clone(), target);
+        }
+        s.profile.resume = s.connections.recent.remove(&None);
         s.profile.placement = self.placement;
         s.theme = self.theme;
         s.hide_skills = self.hide_skills;
@@ -153,7 +165,7 @@ impl Snapshot {
 pub struct Profile {
     writer: Option<disk::Writer>,
     placement: Option<Placement>,
-    resume: Option<Target>,
+    pub(crate) resume: Option<Target>,
     last: Option<u64>,
     due: Option<f64>,
 }

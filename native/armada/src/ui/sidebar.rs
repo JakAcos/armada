@@ -231,21 +231,35 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
             )
             .child(
                 row()
+                    .key("connection-picker")
+                    .label("Connections")
+                    .role("button")
+                    .focusable(true)
+                    .w_full()
+                    .radius(7.)
+                    .hover_fill(t.hover)
+                    .on_press(State::show_connections)
                     .h(26.)
                     .px(9.)
                     .gap(8.)
                     .center_y()
                     .child(dot(if s.live { t.ok } else { t.warning }))
-                    .child(label(
-                        if s.live {
-                            "This computer"
-                        } else {
-                            &s.connection
-                        },
-                        12.,
-                        470.,
-                        t.muted,
-                    )),
+                    .child(
+                        label(
+                            if s.live || !s.local() {
+                                s.environment_name()
+                            } else {
+                                &s.connection
+                            },
+                            12.,
+                            470.,
+                            t.muted,
+                        )
+                        .grow(1.)
+                        .shrink()
+                        .truncate(),
+                    )
+                    .child(icon(&ic::CHEVRON_DOWN, 13.).color(t.muted)),
             ),
     );
     sidebar
