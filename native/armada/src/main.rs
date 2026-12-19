@@ -7,6 +7,7 @@ mod annotations;
 mod attachments;
 mod browser;
 mod capture;
+mod carry_over;
 mod catalog;
 mod checkpoints;
 mod cli;

@@ -21,10 +21,106 @@ fn setup(t: Theme) -> El {
         )
 }
 
+fn plural(count: u64, one: &str) -> String {
+    format!("{count} {one}{}", if count == 1 { "" } else { "s" })
+}
+
+fn carry_over(s: &State, t: Theme) -> Option<El> {
+    use crate::carry_over::Outcome;
+    let carry = &s.carry_over;
+    let notice = |key: &'static str, glyph, color, text: String| {
+        row()
+            .key(key)
+            .w_full()
+            .max_w(520.)
+            .center_y()
+            .gap(8.)
+            .child(icon(glyph, 15.).color(color))
+            .child(label(text, 13., 480., color).grow(1.).shrink().wrap())
+            .child(
+                t.tool("carry-over-clear", "Dismiss", &ic::CLOSE)
+                    .on_press(State::clear_carry_over_outcome),
+            )
+    };
+    match &carry.outcome {
+        Some(Outcome::Done(counts)) => {
+            let text = format!(
+                "Brought over {} and {} from T3 Code. T3 Connect and network access need \
+                 turning on again.",
+                plural(counts.projects, "project"),
+                plural(counts.threads, "thread"),
+            );
+            return Some(notice("carry-over-done", &ic::CIRCLE_CHECK, t.ok, text));
+        }
+        Some(Outcome::Failed(error)) => {
+            let text = format!("{error} T3 Code data was not brought over.");
+            return Some(notice("carry-over-failed", &ic::WARNING, t.error, text));
+        }
+        None => (),
+    }
+    if !s.carry_over_offered() {
+        return None;
+    }
+    let source = carry.source.as_deref().unwrap_or("~/.t3");
+    if carry.confirming {
+        let para = |text: String| label(text, 13., 460., t.muted).w_full().wrap();
+        let copied = format!(
+            "Armada copies your projects, threads, settings, keybindings, attachments, \
+             workflows and saved sign-ins from {source}. T3 Code's own data is only read and \
+             stays as it is."
+        );
+        let restart = "The local server restarts while it copies. Anything Armada already \
+                       keeps there moves to a backup folder in its data folder.";
+        let actions = row()
+            .gap(7.)
+            .child(
+                t.primary("carry-over-start", "Bring over")
+                    .disabled(!s.live)
+                    .on_press(State::start_carry_over),
+            )
+            .child(
+                t.button("carry-over-cancel", "Cancel")
+                    .border(1., t.line)
+                    .on_press(State::cancel_carry_over),
+            );
+        return Some(
+            col()
+                .key("carry-over-confirm")
+                .max_w(520.)
+                .gap(10.)
+                .padding(14.)
+                .fill(t.side)
+                .radius(10.)
+                .child(label("Bring over T3 Code data?", 14., 600., t.ink))
+                .child(para(copied))
+                .child(para(restart.into()))
+                .child(actions),
+        );
+    }
+    if carry.dismissed {
+        return None;
+    }
+    Some(
+        row()
+            .key("carry-over-offer")
+            .center()
+            .gap(4.)
+            .child(
+                t.button("carry-over", "Bring over T3 Code data")
+                    .on_press(State::ask_carry_over),
+            )
+            .child(
+                t.tool("carry-over-dismiss", "Hide this offer", &ic::CLOSE)
+                    .on_press(State::dismiss_carry_over),
+            ),
+    )
+}
+
 fn empty(s: &State, t: Theme) -> El {
     let mut page = col().grow(1.).shrink().w_full().center().gap(14.);
     if !s.live {
         let status = match s.connection.as_str() {
+            _ if s.carry_over.running => "Bringing over T3 Code data",
             "offline" => "Server offline",
             "blocked" => "Connection blocked",
             "backoff" => "Reconnecting to your workspace",
@@ -72,7 +168,8 @@ fn empty(s: &State, t: Theme) -> El {
                 t.primary("open-project", "Choose folder")
                     .on_press(State::pick_project),
             )
-            .child(setup(t));
+            .child(setup(t))
+            .children(carry_over(s, t));
     };
     if s.details.loading {
         return page
@@ -118,7 +215,7 @@ fn empty(s: &State, t: Theme) -> El {
     if s.workspace.older == 0 && s.workspace.threads.len() <= 1 && !s.windows.detached() {
         page = page.child(setup(t));
     }
-    page
+    page.children(carry_over(s, t))
 }
 
 fn message(s: &State, item: &Item, t: Theme) -> El {

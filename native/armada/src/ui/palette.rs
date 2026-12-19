@@ -203,6 +203,17 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         "agent history codex claude pi sessions conversations onboarding",
         Run(State::show_imports),
     );
+    if s.carry_over_offered() {
+        add(
+            "palette-carry-over",
+            "Bring over T3 Code data",
+            "import migrate copy history settings keybindings electron desktop",
+            Run(|s, tx| {
+                s.close_panel();
+                s.ask_carry_over(tx);
+            }),
+        );
+    }
     add(
         "palette-preferences",
         "Server settings",

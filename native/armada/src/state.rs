@@ -245,6 +245,7 @@ pub struct State {
     pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
     pub imports: crate::imports::Imports,
+    pub carry_over: crate::carry_over::CarryOver,
     pub preferences: crate::preferences::Preferences,
     pub report: crate::reports::Preview,
     pub tasks: crate::tasks::Tasks,
@@ -325,6 +326,7 @@ impl Default for State {
             devices: Default::default(),
             peers: Default::default(),
             imports: Default::default(),
+            carry_over: Default::default(),
             preferences: Default::default(),
             report: Default::default(),
             tasks: Default::default(),
@@ -1133,7 +1135,14 @@ impl State {
                             _ => (),
                         }
                         self.restore_target(tx);
-                        if self.recovery.live(tx.clock()) {
+                        let restarted = self.recovery.live(tx.clock());
+                        let replaced = self.carry_over.take_resync();
+                        if replaced && self.project().is_none() {
+                            // The copied database has other ids; a project that exists is picked below.
+                            self.target.project.clear();
+                            self.target.thread = None;
+                        }
+                        if replaced || restarted {
                             self.resync(tx);
                         }
                     }
@@ -1281,90 +1290,102 @@ impl State {
             }
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
-                self.activation = None;
-                self.queue_failed();
-                self.browser = Default::default();
-                self.network = Default::default();
-                self.cli = Default::default();
-                self.editors = Default::default();
-                self.inbox.reset_host();
-                self.export = Default::default();
-                self.provider_settings = Default::default();
-                self.private_input = Default::default();
-                self.peers = Default::default();
-                self.report = Default::default();
-                self.imports = Default::default();
-                self.preferences = Default::default();
-                self.tasks = Default::default();
-                if self.panel == Panel::Workflows {
-                    self.workflows.pending = None;
-                    self.workflows.confirm = None;
-                    self.workflows.error = Some(message.clone());
-                    self.workflows.access = None;
-                }
-                self.moves = Default::default();
-                self.projects_form = Default::default();
-                self.capture.reset();
-                self.devices = Default::default();
-                if matches!(
-                    self.panel,
-                    Panel::Devices
-                        | Panel::Peers
-                        | Panel::Report
-                        | Panel::Imports
-                        | Panel::Preferences
-                        | Panel::Tasks
-                        | Panel::Move
-                        | Panel::Projects
-                        | Panel::Capture
-                        | Panel::Network
-                        | Panel::Cli
-                        | Panel::Editors
-                        | Panel::SavePlan
-                        | Panel::Incoming
-                        | Panel::OpenLink
-                        | Panel::Providers
-                        | Panel::Organize
-                        | Panel::Private
-                ) {
-                    self.panel = Panel::Closed;
-                }
-                self.connections.stop_request();
-                self.connections.login = None;
-                self.connections.password = TextEdit::new("").secure();
-                self.rewind_failure(None);
-                self.files.failed(None, &message);
-                self.forge.failed(None, &message);
-                self.review.failed(None, &message);
-                if self.checkpoints.read.take().is_some() {
-                    self.checkpoints.error = Some(message.clone());
-                }
-                self.opening_client = None;
-                self.checking_paths.clear();
-                self.references = Default::default();
-                self.suggestion = Default::default();
-                self.connection = "offline".into();
-                self.live = false;
-                self.pending = None;
-                self.details.loading = false;
-                self.details.follow = None;
-                self.details.pictures = Default::default();
-                self.details
-                    .activity
-                    .retain(|_, view| view.pending.is_none());
-                self.terminal.suspend();
-                self.library.disconnected();
-                self.catalog.id = None;
-                self.downloads.clear();
-                if let Some(preview) = &mut self.preview {
-                    preview.disconnected();
-                }
-                self.dismiss_markup();
-                if self.panel == Panel::Markup {
-                    self.panel = Panel::Closed;
+                self.server_gone(&message);
+                if self.carry_over.stopped() {
+                    self.error = Some(
+                        "The local server stopped while bringing over T3 Code data. Try again."
+                            .into(),
+                    );
                 }
                 self.server_lost(message, tx);
             }
+            Event::CarryOver(status) => self.carry_over.receive(status),
+        }
+    }
+
+    /// Drops what only the server that just went away could finish or answer.
+    pub(crate) fn server_gone(&mut self, message: &str) {
+        self.activation = None;
+        self.queue_failed();
+        self.browser = Default::default();
+        self.network = Default::default();
+        self.cli = Default::default();
+        self.editors = Default::default();
+        self.inbox.reset_host();
+        self.export = Default::default();
+        self.provider_settings = Default::default();
+        self.private_input = Default::default();
+        self.peers = Default::default();
+        self.report = Default::default();
+        self.imports = Default::default();
+        self.preferences = Default::default();
+        self.tasks = Default::default();
+        if self.panel == Panel::Workflows {
+            self.workflows.pending = None;
+            self.workflows.confirm = None;
+            self.workflows.error = Some(message.to_owned());
+            self.workflows.access = None;
+        }
+        self.moves = Default::default();
+        self.projects_form = Default::default();
+        self.capture.reset();
+        self.devices = Default::default();
+        if matches!(
+            self.panel,
+            Panel::Devices
+                | Panel::Peers
+                | Panel::Report
+                | Panel::Imports
+                | Panel::Preferences
+                | Panel::Tasks
+                | Panel::Move
+                | Panel::Projects
+                | Panel::Capture
+                | Panel::Network
+                | Panel::Cli
+                | Panel::Editors
+                | Panel::SavePlan
+                | Panel::Incoming
+                | Panel::OpenLink
+                | Panel::Providers
+                | Panel::Organize
+                | Panel::Private
+        ) {
+            self.panel = Panel::Closed;
+        }
+        self.connections.stop_request();
+        self.connections.login = None;
+        self.connections.password = TextEdit::new("").secure();
+        self.rewind_failure(None);
+        self.files.failed(None, message);
+        self.forge.failed(None, message);
+        self.review.failed(None, message);
+        if self.checkpoints.read.take().is_some() {
+            self.checkpoints.error = Some(message.to_owned());
+        }
+        self.opening_client = None;
+        self.checking_paths.clear();
+        self.references = Default::default();
+        self.suggestion = Default::default();
+        self.connection = "offline".into();
+        self.live = false;
+        self.pending = None;
+        self.details.loading = false;
+        self.details.follow = None;
+        self.details.pictures = Default::default();
+        self.details
+            .activity
+            .retain(|_, view| view.pending.is_none());
+        self.terminal.suspend();
+        self.library.disconnected();
+        self.catalog.id = None;
+        self.downloads.clear();
+        if let Some(preview) = &mut self.preview {
+            preview.disconnected();
+        }
+        self.dismiss_markup();
+        if self.panel == Panel::Markup {
+            self.panel = Panel::Closed;
         }
     }
 }
@@ -1518,6 +1539,68 @@ mod tests {
             assert_eq!(released["command"]["watchId"], held["id"]);
             assert_eq!(released["environmentId"], held["environmentId"]);
             assert!(s.forge.selected.is_none() && !s.forge.loading());
+        });
+    }
+
+    #[test]
+    fn carrying_data_over_restarts_the_server_and_rereads_the_view_once_it_is_live() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let event = |value| serde_json::from_value::<Event>(value).unwrap();
+        let dev = json!({"operate":true,"projects":[{
+            "id":"dev","title":"armada","workspaceRoot":"/repo","pinned":false,"archived":false
+        }],"threads":[]});
+        rt.update(move |s, tx| {
+            s.receive(
+                event(json!({"type":"shell","status":"live","data":dev})),
+                tx,
+            );
+            assert!(!s.carry_over_offered(), "the bridge offered nothing");
+            s.receive(
+                event(json!({"type":"carryOver","source":"/home/me/.t3","bootstrapRoot":"/repo"})),
+                tx,
+            );
+            s.start_carry_over();
+            assert!(
+                !s.carry_over.running,
+                "nothing starts without the confirmation"
+            );
+            s.ask_carry_over(tx);
+            s.start_carry_over();
+            assert!(s.carry_over.running && !s.live && !s.carry_over_offered());
+            assert_eq!(s.connection, "restarting");
+            assert!(
+                s.recovery.message.is_none(),
+                "a requested restart is not a crash"
+            );
+
+            let done = json!({"type":"carryOver","source":null,"bootstrapRoot":"/repo",
+                "result":{"projects":4,"threads":12}});
+            s.receive(event(done), tx);
+            while receive().is_some() {}
+            let copied = json!({"operate":true,"projects":[{
+                "id":"app","title":"app","workspaceRoot":"/work/app","pinned":false,"archived":false
+            }],"threads":[]});
+            s.receive(
+                event(json!({"type":"shell","status":"live","data":copied})),
+                tx,
+            );
+            let sent: Vec<_> = std::iter::from_fn(&receive)
+                .map(|w| w["command"].clone())
+                .collect();
+            assert!(sent.contains(&json!({"action":"select","threadId":null})));
+            assert_eq!(s.target.project, "app", "the project that was open is gone");
+            assert!(!s.carry_over_offered());
+            assert_eq!(
+                s.carry_over.outcome,
+                Some(crate::carry_over::Outcome::Done(
+                    crate::carry_over::Counts {
+                        projects: 4,
+                        threads: 12
+                    }
+                ))
+            );
         });
     }
 

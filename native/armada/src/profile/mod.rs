@@ -113,6 +113,8 @@ struct Snapshot {
     notifications: crate::alerts::Mode,
     #[serde(default)]
     in_app: bool,
+    #[serde(default)]
+    carry_over_dismissed: bool,
     sidebar: bool,
     collapsed: HashSet<String>,
     tool_width: Option<f32>,
@@ -145,6 +147,7 @@ impl Snapshot {
             hide_skills: s.hide_skills,
             notifications: s.alerts.mode,
             in_app: s.alerts.in_app,
+            carry_over_dismissed: s.carry_over.dismissed,
             sidebar: s.sidebar,
             collapsed: s.collapsed.clone(),
             tool_width: s.tools.width,
@@ -170,6 +173,7 @@ impl Snapshot {
         s.hide_skills = self.hide_skills;
         s.alerts.mode = self.notifications;
         s.alerts.in_app = self.in_app;
+        s.carry_over.dismissed = self.carry_over_dismissed;
         s.sidebar = self.sidebar;
         s.collapsed = self.collapsed;
         s.tools.width = self.tool_width;
@@ -287,6 +291,7 @@ impl State {
         self.hide_skills.hash(&mut stamp);
         self.alerts.mode.hash(&mut stamp);
         self.alerts.in_app.hash(&mut stamp);
+        self.carry_over.dismissed.hash(&mut stamp);
         self.sidebar.hash(&mut stamp);
         self.collapsed.len().hash(&mut stamp);
         self.tools.width.map(f32::to_bits).hash(&mut stamp);
