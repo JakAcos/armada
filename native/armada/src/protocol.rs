@@ -85,6 +85,10 @@ pub struct Thread {
     #[serde(default)]
     pub can_move: bool,
     #[serde(default)]
+    pub change_directory: bool,
+    #[serde(default)]
+    pub change_project: bool,
+    #[serde(default)]
     pub can_start: bool,
     #[serde(default)]
     pub adopt: bool,
@@ -122,6 +126,9 @@ pub struct Workspace {
     pub peer_answer: bool,
     #[serde(rename = "move")]
     pub move_threads: bool,
+    pub promote: bool,
+    pub create: bool,
+    pub relocate: bool,
     #[serde(rename = "cancelMove")]
     pub cancel_move: bool,
     pub adopt: bool,
@@ -349,6 +356,7 @@ pub enum Event {
         ssh_hosts: Option<Vec<crate::connections::Host>>,
         thread_id: Option<String>,
         project_id: Option<String>,
+        commit_error: Option<String>,
         error: Option<String>,
     },
     Error {

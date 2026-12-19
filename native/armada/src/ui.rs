@@ -19,6 +19,7 @@ mod panels;
 mod peers;
 mod plans;
 mod private_input;
+mod projects;
 mod providers;
 mod queue;
 mod relations;

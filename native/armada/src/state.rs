@@ -32,6 +32,7 @@ pub enum Panel {
     Network,
     Private,
     Project,
+    Projects,
     Rename,
     RenameProject,
     Workspace,
@@ -219,6 +220,7 @@ pub struct State {
     pub connection: String,
     pub connections: crate::connections::Connections,
     pub browser: crate::browser::Browser,
+    pub projects_form: crate::projects::Form,
     pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
     pub devices: crate::devices::Devices,
@@ -285,6 +287,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             peers: Default::default(),
+            projects_form: Default::default(),
             moves: Default::default(),
             network: Default::default(),
             cli: Default::default(),
@@ -431,6 +434,7 @@ impl State {
             || self.private_input.pending.is_some()
             || self.peers.pending.is_some()
             || self.moves.pending.is_some()
+            || self.projects_form.pending.is_some()
             || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
             || self.cli.saving()
@@ -451,6 +455,7 @@ impl State {
                     | Panel::Devices
                     | Panel::Peers
                     | Panel::Move
+                    | Panel::Projects
                     | Panel::Network
                     | Panel::Cli
                     | Panel::Editors
@@ -518,6 +523,9 @@ impl State {
         }
         if self.panel == Panel::Network {
             self.close_network();
+        }
+        if self.panel == Panel::Projects {
+            self.projects_form = Default::default();
         }
         if self.panel == Panel::Move {
             let form = std::mem::take(&mut self.moves);
@@ -943,6 +951,7 @@ impl State {
                     self.validate_private(tx);
                     self.validate_peers();
                     self.validate_move();
+                    self.validate_project_form();
                     self.check_popout(tx);
                     if self.live {
                         if gained_access {
@@ -1051,8 +1060,18 @@ impl State {
                 ssh_hosts,
                 thread_id,
                 project_id,
+                commit_error,
                 error,
             } => {
+                if self.workspace_changed(
+                    id,
+                    project_id.as_deref(),
+                    commit_error.as_deref(),
+                    error.as_deref(),
+                    tx,
+                ) {
+                    return;
+                }
                 if self.link_result(
                     id,
                     project_id.as_deref(),
@@ -1099,12 +1118,14 @@ impl State {
                 self.private_input = Default::default();
                 self.peers = Default::default();
                 self.moves = Default::default();
+                self.projects_form = Default::default();
                 self.devices = Default::default();
                 if matches!(
                     self.panel,
                     Panel::Devices
                         | Panel::Peers
                         | Panel::Move
+                        | Panel::Projects
                         | Panel::Network
                         | Panel::Cli
                         | Panel::Editors
