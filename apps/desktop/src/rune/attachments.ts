@@ -106,13 +106,14 @@ export const upload = Effect.fn("Armada.attachments.upload")(function* (
     remove.run(registry, { environmentId, input: { attachmentId } }).pipe(Effect.ignore);
   const result: ChatAttachment[] = [];
   for (const { path, upload } of files) {
+    const origin = yield* httpBaseUrl;
     const slot = yield* runAttachmentUploadCycle({
       registry,
       createUploadUrl,
       remove,
       environmentId,
       upload,
-      resolveUploadUrl: (relative) => resolveAssetUrl(httpBaseUrl, relative),
+      resolveUploadUrl: (relative) => resolveAssetUrl(origin, relative),
       transport: (url) => transfer(url, path, upload.mimeType).pipe(Effect.provide(services)),
     });
     if (slot.status === "failed") {

@@ -1,6 +1,7 @@
 import {
   EnvironmentRegistry,
-  type PrimaryConnectionTarget,
+  EnvironmentSupervisor,
+  ConnectionBlockedError,
 } from "@t3tools/client-runtime/connection";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import {
@@ -9,6 +10,9 @@ import {
 } from "@t3tools/client-runtime/state/server";
 import { EnvironmentSessions } from "@t3tools/client-runtime/state/session";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
+import type { EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -18,10 +22,23 @@ import { HttpClient } from "effect/http";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 export const makeClients = Effect.fn("Armada.makeClients")(function* (
-  { environmentId, httpBaseUrl }: PrimaryConnectionTarget,
+  environmentId: EnvironmentId,
   output: Queue.Enqueue<object>,
 ) {
   const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const httpBaseUrl = environments.run(
+    environmentId,
+    Effect.gen(function* () {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const current = yield* SubscriptionRef.get(supervisor.prepared);
+      if (Option.isNone(current))
+        return yield* new ConnectionBlockedError({
+          reason: "configuration",
+          detail: "The environment is not connected.",
+        });
+      return current.value.httpBaseUrl;
+    }),
+  );
   const cache = yield* Persistence.EnvironmentCacheStore;
   const statuses = yield* VcsStatuses.VcsStatuses;
   const servers = yield* EnvironmentServers.EnvironmentServers;

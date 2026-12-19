@@ -1,3 +1,4 @@
+import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
 import * as Checkpoints from "./checkpoints.ts";
 import * as Queued from "./queue.ts";
@@ -13,6 +14,7 @@ import * as Operations from "@t3tools/client-runtime/operations";
 import { runEnvironmentCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type ChatAttachment,
+  EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   GitRefName,
@@ -30,7 +32,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Path from "effect/Path";
+import { fileBasename, isHostPath, normalizeProjectPathForDispatch } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -79,6 +81,7 @@ const Send = Schema.Struct({
   Schema.makeFilter(({ text, attachments }) => text.length > 0 || (attachments?.length ?? 0) > 0),
 );
 const Command = Schema.Union([
+  Connections.Command,
   Terminal.Command,
   Media.Command,
   Files.Command,
@@ -92,7 +95,10 @@ const Command = Schema.Union([
   Schema.Struct({ action: Schema.Literal("cancelPairing"), linkId: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("release"), watchId: Schema.Int }),
   Schema.Struct({ action: Schema.Literal("select"), threadId: Schema.NullOr(ThreadId) }),
-  Schema.Struct({ action: Schema.Literal("addProject"), path: TrimmedNonEmptyString }),
+  Schema.Struct({
+    action: Schema.Literal("addProject"),
+    path: TrimmedNonEmptyString.check(Schema.makeFilter(isHostPath)),
+  }),
   Schema.Struct({
     action: Schema.Literal("project"),
     projectId: ProjectId,
@@ -149,6 +155,7 @@ export const decode = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       id: Schema.Int,
+      environmentId: Schema.optionalKey(EnvironmentId),
       command: Command,
     }),
   ),
@@ -159,6 +166,7 @@ const execute = Effect.fn("Armada.command")(function* (
     typeof Command.Type,
     {
       action:
+        | "connections"
         | "select"
         | "history"
         | "terminal"
@@ -180,12 +188,11 @@ const execute = Effect.fn("Armada.command")(function* (
   const random = yield* SecureRandom.SecureRandom;
   switch (command.action) {
     case "addProject": {
-      const path = yield* Path.Path;
-      const workspaceRoot = path.resolve(command.path);
+      const workspaceRoot = normalizeProjectPathForDispatch(command.path);
       const projectId = ProjectId.make(yield* random.uuidV4());
       yield* Operations.createProject({
         projectId,
-        title: path.basename(workspaceRoot) || workspaceRoot,
+        title: fileBasename(workspaceRoot) || workspaceRoot,
         workspaceRoot,
       });
       return { projectId };
@@ -316,7 +323,6 @@ export const run = Effect.fn("Armada.run")(function* (
   command: Parameters<typeof execute>[0],
 ) {
   const random = yield* SecureRandom.SecureRandom;
-  const path = yield* Path.Path;
   const attachments =
     command.action === "send" && command.attachments?.length
       ? yield* Attachments.upload(clients, command.attachments)
@@ -335,9 +341,6 @@ export const run = Effect.fn("Armada.run")(function* (
           }
         : command,
       attachments,
-    ).pipe(
-      Effect.provideService(SecureRandom.SecureRandom, random),
-      Effect.provideService(Path.Path, path),
-    ),
+    ).pipe(Effect.provideService(SecureRandom.SecureRandom, random)),
   );
 }, Effect.scoped);
