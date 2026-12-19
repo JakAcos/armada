@@ -5,7 +5,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget, RemoteOpenTarget } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -594,6 +594,29 @@ export function pendingRouteOrder(
 /** Whether a T3 Connect sign-out removes the whole environment. */
 export function removedWithRelay(entry: ConnectionCatalogEntry): boolean {
   return routesAfterSignOut(connectionRoutes(entry)).length === 0;
+}
+
+export interface RemoteOpenHost {
+  readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
+  readonly host: string;
+  readonly username?: string;
+}
+
+export function resolveRemoteOpenHost(
+  routes: ReadonlyArray<ConnectionRoute>,
+  targets: ReadonlyArray<RemoteOpenTarget> | undefined,
+): RemoteOpenHost | undefined {
+  for (const route of routes) {
+    const profile = Option.getOrNull(route.profile);
+    if (profile?._tag !== "SshConnectionProfile" || !profile.target.alias) continue;
+    const { alias } = profile.target;
+    const separator = alias.lastIndexOf("@");
+    const host = separator === -1 ? alias : alias.slice(separator + 1);
+    const username =
+      profile.target.username?.trim() || (separator === -1 ? null : alias.slice(0, separator));
+    return { kind: "ssh-alias", host, ...(username === null ? {} : { username }) };
+  }
+  return targets?.[0];
 }
 
 export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {
