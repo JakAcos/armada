@@ -1,3 +1,4 @@
+mod annotations;
 mod browser;
 mod capture;
 mod catalog;

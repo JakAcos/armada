@@ -20,10 +20,13 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { Clients } from "./clients.ts";
 import { label } from "./composerContext.ts";
+import * as Review from "./reviewSelection.ts";
 
 export const Command = Schema.Struct({
   action: Schema.Literal("reference"),
   request: Schema.Union([
+    Review.Selection,
+    Review.Edit,
     Schema.Struct({
       kind: Schema.Literal("terminal"),
       terminalId: TrimmedNonEmptyString,
@@ -54,6 +57,18 @@ export const resolve = Effect.fn("Armada.references.resolve")(function* (
       ?.title;
   };
   switch (request.kind) {
+    case "excerpt":
+    case "revise": {
+      const random = yield* SecureRandom.SecureRandom;
+      const record = Review.build(request, yield* random.uuidV4());
+      if (Review.containsCredential(record)) {
+        return {
+          ...event,
+          error: "This selection or note may contain a secret. Exclude it or use private paste.",
+        };
+      }
+      return reply(record);
+    }
     case "terminal": {
       if (!request.text.trim())
         return { ...event, error: "Select some terminal output to attach." };

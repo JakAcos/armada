@@ -340,6 +340,19 @@ fn editor(s: &State, t: Theme, area: El, mut available: f32) -> El {
                 .on_press(|s: &mut State| s.files.wrap = !s.files.wrap),
         )
         .child(
+            t.tool(
+                "comment-file",
+                if cfg!(target_os = "macos") {
+                    "Quote lines (Cmd+Shift+I)"
+                } else {
+                    "Quote lines (Ctrl+Shift+I)"
+                },
+                &ic::PLUS,
+            )
+            .disabled(!s.can_attach() || s.sending() || s.references.busy())
+            .on_press(State::comment_file),
+        )
+        .child(
             t.tool("open-file-in", "Open file in editor", &super::editors::OPEN)
                 .disabled(tab.saving())
                 .on_press(|s: &mut State| s.show_editors(true)),
@@ -435,7 +448,7 @@ fn editor(s: &State, t: Theme, area: El, mut available: f32) -> El {
                 (k.is_command('s')
                     || k.is_command('w')
                     || k.is_command('p')
-                    || (k.mods.shift && k.is_command('f')))
+                    || (k.mods.shift && (k.is_command('f') || k.is_command('i'))))
                     && crate::shortcuts(s, k, tx)
             })
             .build(&Kit::neutral(t.dark)),

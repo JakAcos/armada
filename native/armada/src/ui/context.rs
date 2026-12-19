@@ -52,6 +52,7 @@ pub(super) fn view(s: &State, t: Theme, list: El) -> El {
     };
     let data = &record.data;
     let mut list = list
+        .key(record.context_id.clone())
         .gap(10.)
         .child(label(name(record), 12., 560., t.accent))
         .child(label(&record.label, 16., 580., t.ink).w_full().wrap());
@@ -126,6 +127,21 @@ pub(super) fn view(s: &State, t: Theme, list: El) -> El {
         list = list.child(
             t.button("copy-reference", "Copy text")
                 .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(text.clone())),
+        );
+    }
+    if let Some(record) = s.draft_reference() {
+        let mut actions = row().center_y().gap(8.);
+        if record.kind == "review-comment" {
+            actions = actions.child(
+                t.button("edit-reference", "Edit comment")
+                    .on_press(State::revise_comment),
+            );
+        }
+        list = list.child(
+            actions.child(
+                t.button("remove-reference", "Remove from prompt")
+                    .on_press(State::remove_reference),
+            ),
         );
     }
     list
