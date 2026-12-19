@@ -6,6 +6,7 @@ import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
 import { DesktopServerExposure } from "../backend/DesktopServerExposure.ts";
+import * as Browser from "./browser.ts";
 import * as Network from "./network.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
@@ -158,6 +159,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       }),
     ),
   );
+  const browser = Browser.make(clients);
   const terminal = Terminal.make(clients);
   const review = Review.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
@@ -327,6 +329,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       yield* clients.watch(id, Stream.fromEffect(Files.handle(environmentId, id, command.request)));
       return;
     }
+    if (command.action === "browser") {
+      yield* browser.handle(id, command.request);
+      return;
+    }
     if (command.action === "terminal") {
       const job = terminal.handle(id, command.request).pipe(
         Effect.catch((error) =>
@@ -449,6 +455,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
           ),
         ),
       terminal.metadata.pipe(Stream.runForEach(send)),
+      SubscriptionRef.changes(selected).pipe(
+        Stream.switchMap((threadId) => (threadId === null ? Stream.empty : browser.tabs(threadId))),
+        Stream.runForEach(send),
+      ),
       details,
       projectEvents,
       Stream.runForEach(notifications.events, send),

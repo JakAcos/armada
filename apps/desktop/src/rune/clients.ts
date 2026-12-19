@@ -29,7 +29,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
   output: Queue.Enqueue<object>,
 ) {
   const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const httpBaseUrl = environments.run(
+  const prepared = environments.run(
     environmentId,
     Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -39,9 +39,10 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
           reason: "configuration",
           detail: "The environment is not connected.",
         });
-      return current.value.httpBaseUrl;
+      return current.value;
     }),
   );
+  const httpBaseUrl = Effect.map(prepared, (connection) => connection.httpBaseUrl);
   const cache = yield* Persistence.EnvironmentCacheStore;
   const statuses = yield* VcsStatuses.VcsStatuses;
   const servers = yield* EnvironmentServers.EnvironmentServers;
@@ -77,7 +78,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       FiberMap.run(active, id),
       Effect.asVoid,
     );
-  return { runtime, auth, server, registry, environmentId, httpBaseUrl, watch, release };
+  return { runtime, auth, server, registry, environmentId, prepared, httpBaseUrl, watch, release };
 });
 
 export type Clients = Effect.Success<ReturnType<typeof makeClients>>;

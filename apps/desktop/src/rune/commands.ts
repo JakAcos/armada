@@ -1,3 +1,4 @@
+import * as Browser from "./browserInput.ts";
 import * as Network from "./network.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
@@ -85,6 +86,7 @@ const Send = Schema.Struct({
 const Command = Schema.Union([
   Connections.Command,
   Network.Command,
+  Browser.Command,
   Devices.Command,
   Terminal.Command,
   Media.Command,
@@ -174,6 +176,9 @@ const execute = Effect.fn("Armada.command")(function* (
         | "select"
         | "history"
         | "terminal"
+        | "browser"
+        | "devices"
+        | "network"
         | "release"
         | "files"
         | "review"
