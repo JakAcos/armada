@@ -1,8 +1,10 @@
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  EnvironmentRegistry,
+  type PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { EnvironmentSessions } from "@t3tools/client-runtime/state/session";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
-import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -12,7 +14,7 @@ import { HttpClient } from "effect/http";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 export const makeClients = Effect.fn("Armada.makeClients")(function* (
-  environmentId: EnvironmentId,
+  { environmentId, httpBaseUrl }: PrimaryConnectionTarget,
   output: Queue.Enqueue<object>,
 ) {
   const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -41,7 +43,7 @@ export const makeClients = Effect.fn("Armada.makeClients")(function* (
       FiberMap.run(active, id),
       Effect.asVoid,
     );
-  return { runtime, registry, environmentId, watch, release };
+  return { runtime, registry, environmentId, httpBaseUrl, watch, release };
 });
 
 export type Clients = Effect.Success<ReturnType<typeof makeClients>>;

@@ -1,10 +1,14 @@
+import * as Attachments from "./attachments.ts";
+import type { Clients } from "./clients.ts";
 import * as Review from "./review.ts";
 import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { runEnvironmentCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  type EnvironmentId,
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   GitRefName,
   MessageId,
   ModelSelection,
@@ -46,7 +50,10 @@ const Send = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   draftId: Schema.optionalKey(ThreadId),
   projectId: ProjectId,
-  text: TrimmedNonEmptyString,
+  text: Schema.Trim.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  attachments: Schema.optionalKey(
+    Schema.Array(Attachments.Source).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
+  ),
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -59,7 +66,9 @@ const Send = Schema.Struct({
       startFromOrigin: Schema.optionalKey(Schema.Boolean),
     }),
   ),
-});
+}).check(
+  Schema.makeFilter(({ text, attachments }) => text.length > 0 || (attachments?.length ?? 0) > 0),
+);
 const Command = Schema.Union([
   Terminal.Command,
   Files.Command,
@@ -146,6 +155,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "cancelPairing";
     }
   >,
+  attachments: ReadonlyArray<ChatAttachment>,
 ) {
   const random = yield* SecureRandom.SecureRandom;
   switch (command.action) {
@@ -243,7 +253,7 @@ const execute = Effect.fn("Armada.command")(function* (
       const { modelSelection, interactionMode, runtimeMode, projectId, text } = command;
       const threadId = command.threadId ?? command.draftId ?? ThreadId.make(yield* random.uuidV4());
       const messageId = MessageId.make(yield* random.uuidV4());
-      const title = Operations.deriveThreadTitleSeed({ text, attachments: [] });
+      const title = Operations.deriveThreadTitleSeed({ text, attachments });
       const launch =
         command.threadId === null
           ? {
@@ -267,7 +277,7 @@ const execute = Effect.fn("Armada.command")(function* (
         modelSelection,
         interactionMode,
         runtimeMode,
-        message: { messageId, role: "user", text, attachments: [] },
+        message: { messageId, role: "user", text, attachments },
         dispatchMode: command.dispatch,
         ...launch,
       });
@@ -278,16 +288,20 @@ const execute = Effect.fn("Armada.command")(function* (
 });
 
 export const run = Effect.fn("Armada.run")(function* (
-  environmentId: EnvironmentId,
+  clients: Clients,
   command: Parameters<typeof execute>[0],
 ) {
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
+  const attachments =
+    command.action === "send" && command.attachments?.length
+      ? yield* Attachments.upload(clients, command.attachments)
+      : [];
   return yield* runEnvironmentCommand(
-    environmentId,
-    execute(command).pipe(
+    clients.environmentId,
+    execute(command, attachments).pipe(
       Effect.provideService(SecureRandom.SecureRandom, random),
       Effect.provideService(Path.Path, path),
     ),
   );
-});
+}, Effect.scoped);
