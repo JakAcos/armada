@@ -22,6 +22,8 @@ pub struct Provider {
     pub id: String,
     pub name: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub overrides: std::collections::HashMap<String, bool>,
     pub installed: bool,
     pub status: String,
     pub message: Option<String>,
@@ -29,6 +31,12 @@ pub struct Provider {
     pub runtime_modes: Option<Vec<String>>,
     #[serde(default)]
     pub supports_rollback: bool,
+}
+
+impl Provider {
+    pub fn enabled_for(&self, project: &str) -> bool {
+        self.overrides.get(project).copied().unwrap_or(self.enabled)
+    }
 }
 
 #[derive(Deserialize)]
@@ -202,6 +210,7 @@ pub enum Event {
     },
     Devices(Box<crate::devices::Reply>),
     Network(crate::network::Reply),
+    ProviderSettings(Box<crate::providers::protocol::Reply>),
     BrowserTabs(crate::browser::protocol::Tabs),
     Browser(Box<crate::browser::protocol::Reply>),
     BrowserFrame(crate::browser::protocol::Frame),

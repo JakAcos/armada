@@ -21,6 +21,7 @@ pub enum Panel {
     Connections,
     SshLogin,
     Devices,
+    Providers,
     Network,
     Project,
     Rename,
@@ -181,6 +182,7 @@ pub struct State {
     pub browser: crate::browser::Browser,
     pub devices: crate::devices::Devices,
     pub network: crate::network::Network,
+    pub provider_settings: crate::providers::Settings,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -233,6 +235,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             network: Default::default(),
+            provider_settings: Default::default(),
             live: false,
             error: None,
             workspace: Workspace::default(),
@@ -330,10 +333,11 @@ impl State {
             .or(self.default_model.as_ref())
             .cloned()
             .or_else(|| {
-                let p = self
-                    .providers
-                    .iter()
-                    .find(|p| p.enabled && p.status == "ready" && !p.models.is_empty())?;
+                let p = self.providers.iter().find(|p| {
+                    p.enabled_for(&self.target.project)
+                        && p.status == "ready"
+                        && !p.models.is_empty()
+                })?;
                 let m = p
                     .models
                     .iter()
@@ -367,6 +371,7 @@ impl State {
             || self.queue_busy.is_some()
             || self.queue_edits.values().any(crate::queue::Edit::saving)
             || self.review.busy()
+            || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
             || self.opening_client.is_some()
             || !self.downloads.is_empty()
@@ -379,7 +384,7 @@ impl State {
             || self.rewind.is_some()
             || matches!(
                 self.panel,
-                Panel::Connections | Panel::Devices | Panel::Network
+                Panel::Connections | Panel::Devices | Panel::Network | Panel::Providers
             )
         {
             self.close_panel();
@@ -414,6 +419,9 @@ impl State {
     }
     pub fn close_panel(&mut self) {
         self.cancel_rewind();
+        if self.panel == Panel::Providers {
+            self.hide_providers();
+        }
         if self.panel == Panel::Network {
             self.close_network();
         }
@@ -578,6 +586,18 @@ impl State {
             self.panel = Panel::Models;
             return;
         };
+        if self
+            .providers
+            .iter()
+            .any(|p| p.id == model.instance_id && !p.enabled_for(&self.target.project))
+        {
+            self.error = Some(
+                "This provider is disabled here. Choose another model or enable it in Providers."
+                    .into(),
+            );
+            self.panel = Panel::Models;
+            return;
+        }
         let text = self.draft.input.text.clone();
         let mut request = json!({"action":"send","cwd":self.workspace_cwd(),"projectId":self.target.project, "threadId": self.target.thread,
             "draftId":self.draft.id,"text":text,"attachments":self.draft.attachments,"modelSelection":model,"runtimeMode":self.access(),
@@ -626,6 +646,7 @@ impl State {
         if let Some(message) = error {
             self.browser.failed(id, &message);
             self.network.failed(id, &message);
+            self.provider_settings.failed(id, &message);
             self.devices.failed(id, &message);
             self.files.failed(Some(id), &message);
             self.review.failed(Some(id), &message);
@@ -713,6 +734,7 @@ impl State {
             }
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
+            Event::ProviderSettings(reply) => self.provider_reply(*reply, tx),
             Event::BrowserTabs(update) => self.browser_tabs(update, tx),
             Event::Browser(reply) => self.browser_reply(*reply, tx),
             Event::BrowserFrame(_) => unreachable!("decoded on the browser worker"),
@@ -843,8 +865,12 @@ impl State {
                 self.queue_failed();
                 self.browser = Default::default();
                 self.network = Default::default();
+                self.provider_settings = Default::default();
                 self.devices = Default::default();
-                if matches!(self.panel, Panel::Devices | Panel::Network) {
+                if matches!(
+                    self.panel,
+                    Panel::Devices | Panel::Network | Panel::Providers
+                ) {
                     self.panel = Panel::Closed;
                 }
                 self.connections.stop_request();

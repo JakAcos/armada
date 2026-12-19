@@ -88,7 +88,7 @@ fn models(s: &State, t: Theme, mut list: El) -> El {
     let selected = s.model();
     let query = s.field.text.to_lowercase();
     for provider in &s.providers {
-        if !provider.enabled {
+        if !provider.enabled_for(&s.target.project) {
             continue;
         }
         let models = s
@@ -101,7 +101,8 @@ fn models(s: &State, t: Theme, mut list: El) -> El {
                     .contains(&query)
             })
             .collect::<Vec<_>>();
-        if !query.is_empty() && models.is_empty() {
+        if !query.is_empty() && models.is_empty() && !provider.name.to_lowercase().contains(&query)
+        {
             continue;
         }
         list = list.child(
@@ -118,6 +119,19 @@ fn models(s: &State, t: Theme, mut list: El) -> El {
                 }))
                 .child(label(&provider.name, 12.5, 620., t.muted)),
         );
+        if !provider.installed || provider.status != "ready" {
+            let id = provider.id.clone();
+            list = list.child(
+                t.button(format!("setup-{id}"), format!("Set up {}", provider.name))
+                    .on_press(move |s: &mut State| {
+                        s.show_providers();
+                        if s.panel == Panel::Providers {
+                            s.provider_settings.selected = Some(id.clone());
+                            s.provider_page(crate::providers::Page::Detail);
+                        }
+                    }),
+            );
+        }
         if models.is_empty() {
             list = list.child(
                 label(
@@ -202,6 +216,7 @@ fn access(s: &State, t: Theme, mut list: El) -> El {
 
 fn settings(s: &State, t: Theme, mut list: El) -> El {
     list = list
+        .child(line(t, "settings-providers", "Providers", false).on_press(State::show_providers))
         .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
         .child(line(t, "settings-devices", "Device access", false).on_press(State::show_devices));
     if s.local() {
@@ -298,38 +313,6 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
             }
         }),
     );
-    list = list
-        .child(t.separator())
-        .child(label("Providers", 13., 620., t.muted).padding(9.));
-    for p in &s.providers {
-        list = list.child(
-            row()
-                .w_full()
-                .center_y()
-                .px(9.)
-                .h(30.)
-                .gap(8.)
-                .child(dot(match p.status.as_str() {
-                    "ready" => t.ok,
-                    "disabled" => t.muted,
-                    _ => t.warning,
-                }))
-                .child(label(&p.name, 13., 510., t.ink))
-                .child(spacer())
-                .child(label(
-                    if !p.enabled {
-                        "Disabled"
-                    } else if !p.installed {
-                        "Not installed"
-                    } else {
-                        &p.status
-                    },
-                    12.,
-                    460.,
-                    t.muted,
-                )),
-        );
-    }
     list
 }
 
@@ -398,6 +381,11 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         list = list.child(
             line(t, "palette-restart-session", "Restart agent session", false)
                 .on_press(|s: &mut State| s.thread_action("restartSession")),
+        );
+    }
+    if "providers settings accounts sign in models configure".contains(&query) {
+        list = list.child(
+            line(t, "palette-providers", "Providers", false).on_press(State::show_providers),
         );
     }
     if "connections pair remote environment".contains(&query) {
@@ -667,6 +655,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => ("Commands and skills", Some("Search commands and skills")),
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
+        Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
@@ -688,7 +677,9 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         .role("dialog")
         .a11y_modal()
         .label(title)
-        .w(if panel == Panel::Attachment {
+        .w(if panel == Panel::Providers {
+            632f32
+        } else if panel == Panel::Attachment {
             760f32
         } else {
             480f32
@@ -714,6 +705,10 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::SshLogin | Panel::Connections | Panel::Devices | Panel::Network
     ) {
         content = content.modal_tx(true, close).on_escape(close);
+    } else if panel == Panel::Providers {
+        content = content
+            .modal_tx(true, close)
+            .on_escape(State::provider_back);
     }
     if let Some(placeholder) = placeholder {
         content = content.child(
@@ -741,6 +736,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => super::catalog::commands(s, t, list),
         Panel::Access => access(s, t, list),
         Panel::Settings => settings(s, t, list),
+        Panel::Providers => super::providers::view(s, t, list),
         Panel::Network => super::network::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
@@ -837,7 +833,9 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     };
     content = content.child(
         col()
-            .key(if panel == Panel::Devices {
+            .key(if panel == Panel::Providers {
+                s.provider_settings.scroll_key()
+            } else if panel == Panel::Devices {
                 super::devices::scroll_key(&s.devices.page)
             } else if panel == Panel::Network && s.network.change.is_some() {
                 "confirm-network"

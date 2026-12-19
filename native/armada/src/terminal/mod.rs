@@ -1,4 +1,4 @@
-mod input;
+pub(crate) mod input;
 pub mod screen;
 
 use crate::state::{Panel, State};

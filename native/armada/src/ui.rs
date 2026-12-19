@@ -10,6 +10,7 @@ mod media;
 mod messages;
 mod network;
 mod panels;
+mod providers;
 mod queue;
 mod requests;
 mod review;

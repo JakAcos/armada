@@ -65,6 +65,15 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         { method: WS_METHODS.previewClearProfile, scope: AuthPreviewOperateScope },
         { method: WS_METHODS.previewReportProfiles, scope: AuthPreviewOperateScope },
         { method: WS_METHODS.previewReportStatus, scope: AuthPreviewOperateScope },
+        { method: WS_METHODS.serverUpdateProvider, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.providerAuthStart, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.providerAuthRespond, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.providerAuthComplete, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.providerAuthCancel, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.providerInstallStart, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.providerInstallCancel, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.providerInstallRemove, scope: AuthProvidersManageScope },
+        { method: WS_METHODS.providerAuthLogout, scope: AuthProvidersManageScope },
         { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
         { method: WS_METHODS.workflowsSaveDefinition, scope: AuthTerminalOperateScope },
         { method: WS_METHODS.peerLinksAnswerRequest, scope: AuthAccessWriteScope },
@@ -116,6 +125,9 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
     () => {
       const target = Commands.host("target", { label: "Target Host" });
       const threadId = ThreadId.make("thread");
+      const providerInstanceMutation = { operation: "remove", instanceId: "codex_work" };
+      const providerOnly = { patch: {}, providerInstanceMutation };
+      const combined = { patch: { hideTaggedThreads: true }, providerInstanceMutation };
       const prepareInput = { cwd: "/repo", reference: "123", mode: "worktree", threadId };
       const stackedActions = [
         "commit",
@@ -170,6 +182,23 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
             input: { actionId: "action", cwd: "/repo", action, threadId },
           }),
         ),
+
+        Commands.grant(target, [AuthProvidersManageScope]),
+        Commands.expectAllowed(target, WS_METHODS.serverUpdateSettings, { input: providerOnly }),
+        Commands.expectDenied(target, WS_METHODS.serverUpdateSettings, {
+          input: combined,
+          requiredPermission: AuthSettingsWriteScope,
+        }),
+        Commands.grant(target, [AuthSettingsWriteScope]),
+        Commands.expectAllowed(target, WS_METHODS.serverUpdateSettings, {
+          input: { patch: combined.patch },
+        }),
+        Commands.expectDenied(target, WS_METHODS.serverUpdateSettings, {
+          input: providerOnly,
+          requiredPermission: AuthProvidersManageScope,
+        }),
+        Commands.grant(target, [AuthProvidersManageScope, AuthSettingsWriteScope]),
+        Commands.expectAllowed(target, WS_METHODS.serverUpdateSettings, { input: combined }),
 
         // Exact empty permissions deny; legacy omitted permissions and default host scopes fall back.
         Commands.setSession(target, {

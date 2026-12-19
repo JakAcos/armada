@@ -13,6 +13,7 @@ mod media;
 mod network;
 mod profile;
 mod protocol;
+mod providers;
 mod queue;
 mod review;
 mod rewind;
@@ -39,6 +40,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
+    if s.panel == Panel::Providers && key.key == Key::Escape {
+        s.provider_back(tx);
+        return true;
+    }
     if s.network.saving.is_some() {
         return true;
     }
@@ -47,6 +52,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if key.mods.shift && key.is_command('b') && s.thread().is_some() {
         s.toggle_browser(tx);
+    } else if key.mods.alt && key.is_command('p') {
+        s.show_providers();
     } else if key.mods.alt && key.is_command('l') {
         s.show_devices();
     } else if key.mods.shift && key.is_command('l') {
