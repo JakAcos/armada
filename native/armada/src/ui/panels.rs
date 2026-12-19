@@ -202,6 +202,66 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
                 .on_press(move |s: &mut State| s.theme = mode),
         );
     }
+    use crate::alerts::Mode;
+    list = list
+        .child(t.separator())
+        .child(label("Notifications", 13., 620., t.muted).padding(9.));
+    for (mode, title) in [
+        (Mode::Off, "Off"),
+        (Mode::Notifications, "Notifications only"),
+        (Mode::Sound, "Sound only"),
+        (Mode::NotificationsAndSound, "Notifications with sound"),
+    ] {
+        list = list.child(
+            line(
+                t,
+                format!("notifications-{title}"),
+                title,
+                s.alerts.mode == mode,
+            )
+            .on_press(move |s: &mut State| s.set_notifications(mode)),
+        );
+    }
+    if s.alerts.mode.desktop()
+        && let Some(permission) = s.alerts.permission
+        && !permission.is_allowed()
+    {
+        let reason = if permission == rune_notify::Permission::Denied {
+            "Allow notifications for Armada in system settings."
+        } else {
+            "Desktop notifications are unavailable on this system."
+        };
+        list = list.child(
+            label(reason, 12., 460., t.warning)
+                .key("notification-warning")
+                .wrap()
+                .w_full()
+                .px(9.),
+        );
+    }
+    if s.alerts.audio_failed {
+        list = list.child(
+            label("Check your audio output device.", 12., 460., t.warning)
+                .key("audio-warning")
+                .wrap()
+                .w_full()
+                .px(9.),
+        );
+    }
+    list = list.child(
+        line(
+            t,
+            "in-app",
+            "Show alerts for other threads while using Armada",
+            s.alerts.in_app,
+        )
+        .on_press(|s: &mut State| {
+            s.alerts.in_app = !s.alerts.in_app;
+            if !s.alerts.in_app {
+                s.alerts.toast = None;
+            }
+        }),
+    );
     list = list
         .child(t.separator())
         .child(label("Providers", 13., 620., t.muted).padding(9.));

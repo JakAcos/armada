@@ -321,6 +321,45 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .h_full(),
         );
     }
+    if let Some(alert) = &s.alerts.toast
+        && s.panel == Panel::Closed
+    {
+        let id = alert.thread_id.clone();
+        root = root.child(
+            row()
+                .key("thread-notification")
+                .pin(None, Some(62.), Some(16.), None)
+                .w(332.)
+                .padding(9.)
+                .gap(4.)
+                .center_y()
+                .fill(t.surface)
+                .border(1., t.line)
+                .radius(10.)
+                .child(
+                    col()
+                        .key("notification-open")
+                        .grow(1.)
+                        .shrink()
+                        .gap(4.)
+                        .padding(6.)
+                        .role("button")
+                        .focusable(true)
+                        .hover_fill(t.hover)
+                        .radius(6.)
+                        .label(format!("{} · {}", alert.heading(), alert.title))
+                        .child(label(alert.heading(), 13.5, 610., t.ink))
+                        .child(label(&alert.title, 12.5, 470., t.muted).w_full().truncate())
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            s.select_thread(id.clone(), tx)
+                        }),
+                )
+                .child(
+                    t.tool("notification-close", "Dismiss", &ic::CLOSE)
+                        .on_press(|s: &mut State| s.alerts.toast = None),
+                ),
+        );
+    }
     if s.panel != Panel::Closed {
         root = root.child(panels::view(s, t, width, height).key("overlay"));
     }

@@ -89,6 +89,10 @@ struct Snapshot {
     target: Target,
     drafts: Vec<SavedDraft>,
     theme: Option<bool>,
+    #[serde(default)]
+    notifications: crate::alerts::Mode,
+    #[serde(default)]
+    in_app: bool,
     sidebar: bool,
     collapsed: HashSet<String>,
     tool_width: Option<f32>,
@@ -108,6 +112,8 @@ impl Snapshot {
                 .filter_map(SavedDraft::capture)
                 .collect(),
             theme: s.theme,
+            notifications: s.alerts.mode,
+            in_app: s.alerts.in_app,
             sidebar: s.sidebar,
             collapsed: s.collapsed.clone(),
             tool_width: s.tools.width,
@@ -119,6 +125,8 @@ impl Snapshot {
         s.profile.resume = Some(self.target);
         s.profile.placement = self.placement;
         s.theme = self.theme;
+        s.alerts.mode = self.notifications;
+        s.alerts.in_app = self.in_app;
         s.sidebar = self.sidebar;
         s.collapsed = self.collapsed;
         s.tools.width = self.tool_width;
@@ -232,6 +240,8 @@ impl State {
         self.target.hash(&mut stamp);
         self.sending().hash(&mut stamp);
         self.theme.hash(&mut stamp);
+        self.alerts.mode.hash(&mut stamp);
+        self.alerts.in_app.hash(&mut stamp);
         self.sidebar.hash(&mut stamp);
         self.collapsed.len().hash(&mut stamp);
         self.tools.width.map(f32::to_bits).hash(&mut stamp);
@@ -251,9 +261,9 @@ impl State {
         stamp.finish()
     }
 
-    pub fn save_if_changed(&mut self, now: f64, tx: &mut Tx) -> bool {
+    pub fn save_if_changed(&mut self, now: f64, tx: &mut Tx) {
         let Some(writer) = &self.profile.writer else {
-            return false;
+            return;
         };
         let stamp = self.revision();
         if self.profile.last != Some(stamp) {
@@ -270,7 +280,6 @@ impl State {
                 tx.wake_at_key(SAVE, now + 0.45);
             }
         }
-        false
     }
 
     pub fn finish_profile(&mut self) -> impl FnOnce() + Send + 'static {

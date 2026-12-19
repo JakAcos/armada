@@ -170,6 +170,7 @@ pub struct Patch {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
+    Notification(crate::alerts::Alert),
     Attachment {
         id: u64,
         result: crate::media::Reply,

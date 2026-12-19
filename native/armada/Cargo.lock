@@ -43,6 +43,7 @@ dependencies = [
  "base64",
  "rune",
  "rune-kit-core",
+ "rune-notify",
  "serde",
  "serde_json",
  "tempfile",
@@ -429,6 +430,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ee8292efbc2fae95cba793cdda7db67c8221f25f#ee8292efbc2fae95cba793cdda7db67c8221f25f"
 
 [[package]]
+name = "rune-audio"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ee8292efbc2fae95cba793cdda7db67c8221f25f#ee8292efbc2fae95cba793cdda7db67c8221f25f"
+
+[[package]]
 name = "rune-brotli"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ee8292efbc2fae95cba793cdda7db67c8221f25f#ee8292efbc2fae95cba793cdda7db67c8221f25f"
@@ -625,6 +631,7 @@ dependencies = [
  "bytemuck",
  "js-sys",
  "libc",
+ "rune-audio",
  "rune-core",
  "rune-gpu",
  "rune-image",
@@ -640,6 +647,19 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ee8292efbc2fae95cba793cdda7db67c8221f25f#ee8292efbc2fae95cba793cdda7db67c8221f25f"
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=ee8292efbc2fae95cba793cdda7db67c8221f25f#ee8292efbc2fae95cba793cdda7db67c8221f25f"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "rune-objc"

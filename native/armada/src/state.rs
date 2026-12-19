@@ -123,6 +123,7 @@ pub struct Tools {
 }
 
 pub struct State {
+    pub alerts: crate::alerts::Alerts,
     pub preview: Option<crate::media::Preview>,
     pub downloads: HashSet<u64>,
     pub transport: Option<Transport>,
@@ -160,6 +161,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            alerts: Default::default(),
             preview: None,
             downloads: HashSet::new(),
             transport: None,
@@ -372,6 +374,7 @@ impl State {
         tx.scroll_to_bottom("conversation");
     }
     pub fn select_thread(&mut self, id: String, tx: &mut Tx) {
+        self.alerts.dismiss(&id);
         let Some(thread) = self.workspace.threads.iter().find(|t| t.id == id) else {
             return;
         };
@@ -515,6 +518,7 @@ impl State {
 
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
+            Event::Notification(alert) => self.notify(alert, tx),
             Event::Attachment { id, result } => self.attachment_reply(id, result),
             Event::OpenClient { url, link_id } => {
                 self.opening_client = None;
