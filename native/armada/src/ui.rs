@@ -6,6 +6,7 @@ mod composer;
 mod connections;
 mod devices;
 mod diff;
+mod editors;
 mod files;
 mod find;
 mod media;
@@ -243,6 +244,12 @@ fn header(s: &State, t: Theme, width: f32) -> El {
         return bar.child(
             t.tool("new", "New thread", &PEN)
                 .on_press(|s: &mut State, tx: &mut Tx| s.new_thread(s.target.project.clone(), tx)),
+        );
+    }
+    if s.project().is_some() && width > 660. && (!s.local() || s.workspace.operate) {
+        bar = bar.child(
+            t.chip("open-workspace", "Open in", &editors::OPEN)
+                .on_press(|s: &mut State| s.show_editors(false)),
         );
     }
     if s.thread().is_some() && width > 510. {

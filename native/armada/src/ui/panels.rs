@@ -573,6 +573,25 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             line(t, "palette-devices", "Device access", false).on_press(State::show_devices),
         );
     }
+    if here && s.project().is_some() && (!s.local() || s.workspace.operate) {
+        if "open workspace in editor file manager".contains(&query) {
+            list = list.child(
+                line(
+                    t,
+                    "palette-open-workspace",
+                    "Open workspace in editor",
+                    false,
+                )
+                .on_press(|s: &mut State| s.show_editors(false)),
+            );
+        }
+        if s.external_file() && "open file in editor reveal".contains(&query) {
+            list = list.child(
+                line(t, "palette-open-file", "Open file in editor", false)
+                    .on_press(|s: &mut State| s.show_editors(true)),
+            );
+        }
+    }
     if s.local() && "command line t3 cli install path".contains(&query) {
         list = list.child(line(t, "palette-cli", "Command line", false).on_press(State::show_cli));
     }
@@ -726,6 +745,12 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
 }
 
 fn workspace(s: &State, t: Theme, mut list: El) -> El {
+    if s.project().is_some() && (!s.local() || s.workspace.operate) {
+        list = list.child(
+            line(t, "workspace-open-in", "Open workspace in editor", false)
+                .on_press(|s: &mut State| s.show_editors(false)),
+        );
+    }
     if let Some(path) = s
         .thread()
         .and_then(|th| th.worktree_path.as_ref())
@@ -869,6 +894,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Providers => ("Providers", None),
         Panel::Network => ("Network access", None),
         Panel::Cli => ("Command line", None),
+        Panel::Editors => ("Open in", None),
         Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
@@ -921,6 +947,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Devices
             | Panel::Network
             | Panel::Cli
+            | Panel::Editors
             | Panel::Organize
     ) {
         content = content.modal_tx(true, close).on_escape(close);
@@ -959,6 +986,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Providers => super::providers::view(s, t, list),
         Panel::Network => super::network::view(s, t, list),
         Panel::Cli => super::cli::view(s, t, list),
+        Panel::Editors => super::editors::view(s, t, list),
         Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),

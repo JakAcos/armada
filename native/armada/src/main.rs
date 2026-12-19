@@ -9,6 +9,7 @@ mod cli;
 mod completion;
 mod connections;
 mod devices;
+mod editors;
 mod files;
 mod library;
 mod media;
@@ -70,6 +71,14 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.network.saving.is_some() || s.cli.saving() {
         return true;
     }
+    if s.panel == Panel::Editors && key.mods.primary() && key.key == Key::Enter {
+        if let Some(id) = s.preferred_editor.clone()
+            && s.editors.reply.choices.iter().any(|choice| choice.id == id)
+        {
+            s.launch_editor(&id);
+        }
+        return true;
+    }
     if key.mods.shift && key.is_command('n') && s.target.thread.is_some() {
         s.open_thread_window(tx);
         return true;
@@ -81,7 +90,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             .any(|c| key.is_command(*c))
             || key.is_command('b') && (key.mods.shift || key.mods.alt)
             || key.is_command('f') && !key.mods.alt
-            || key.mods.shift && ['r', 's', 'o'].iter().any(|c| key.is_command(*c)))
+            || key.mods.shift && ['r', 's', 'o', 'e'].iter().any(|c| key.is_command(*c)))
         && !(key.mods.alt && key.is_command('p'))
     {
         let key = key.clone();
@@ -135,6 +144,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.pick_attachments(tx);
     } else if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
         s.toggle_terminal(tx);
+    } else if s.project().is_some() && key.mods.shift && !key.mods.alt && key.is_command('e') {
+        s.show_editors(s.external_file());
     } else if s.project().is_some() && key.mods.shift && key.is_command('g') {
         s.show_review(review::Page::Branches, tx);
     } else if s.thread().is_some() && key.mods.shift && key.is_command('r') {

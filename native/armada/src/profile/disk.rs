@@ -168,6 +168,7 @@ mod tests {
         state.target.project = "one".into();
         state.draft.input.insert("pending");
         state.zoom(crate::shell::Zoom::In);
+        state.prefer_editor("vscode".into());
         let other = Target {
             environment: None,
             project: "two".into(),
@@ -210,6 +211,7 @@ mod tests {
         saved.apply(&mut restored, directory);
         assert_eq!(restored.drafts[&other].input.text, "other");
         assert_eq!(restored.zoom_level, 1);
+        assert_eq!(restored.preferred_editor.as_deref(), Some("vscode"));
         let draft = restored.drafts.get_mut(&state.target).unwrap();
         assert_eq!(draft.input.text, "pending");
         let clip_path = draft.attachments[0].path.clone().unwrap();

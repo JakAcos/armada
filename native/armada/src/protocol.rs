@@ -251,6 +251,7 @@ pub enum Event {
     PrivateInput(crate::private_input::Reply),
     Network(crate::network::Reply),
     Cli(crate::cli::Reply),
+    Editors(Box<crate::editors::Reply>),
     Archives(crate::library::Archives),
     Relations(crate::library::Links),
     RelatedPreview(Box<crate::library::Preview>),

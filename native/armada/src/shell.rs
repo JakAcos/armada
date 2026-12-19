@@ -69,6 +69,7 @@ pub fn menu(app: App<State>, detached: bool) -> App<State> {
         command("File", "New Thread", 'n', false),
         command("File", "Open Project…", 'o', false),
         command("File", "Find File…", 'p', false),
+        command("File", "Open in Editor…", 'e', true),
         command("File", "Save", 's', false),
         command("File", "Save As…", 's', true),
         MenuItem::separator().menu("File"),
