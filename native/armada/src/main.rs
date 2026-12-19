@@ -67,6 +67,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_terminal(tx);
     } else if s.project().is_some() && key.mods.shift && key.is_command('g') {
         s.show_review(review::Page::Branches, tx);
+    } else if s.thread().is_some() && key.mods.shift && key.is_command('r') {
+        s.toggle_relations(tx);
+    } else if s.tools.active == Some(Tool::Relations) && key.is_command('w') {
+        s.hide_tools(tx);
     } else if s.thread().is_some() && key.mods.shift && key.is_command('d') {
         s.toggle_checkpoints(tx);
     } else if s.tools.active == Some(Tool::Checkpoints) && key.is_command('w') {
@@ -141,6 +145,9 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     } else if key.is_command('q') {
         tx.request_quit();
     } else if key.key == Key::Escape {
+        if s.panel == Panel::Closed && s.tools.active == Some(Tool::Relations) && s.related_back() {
+            return true;
+        }
         if s.panel == Panel::Closed && s.tools.active == Some(Tool::Review) {
             if s.review.confirmation.take().is_some() {
                 s.read_review();

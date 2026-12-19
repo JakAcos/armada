@@ -14,6 +14,7 @@ mod organize;
 mod panels;
 mod providers;
 mod queue;
+mod relations;
 mod requests;
 mod review;
 mod sidebar;
@@ -237,15 +238,29 @@ fn header(s: &State, t: Theme) -> El {
                     .on_press(State::toggle_browser),
             );
         }
-        bar = bar.child(
-            t.tool("thread-changes", "Thread changes", &ic::CLOCK)
-                .fill(if s.tools.active == Some(Tool::Checkpoints) {
+        bar = bar
+            .child(
+                t.tool(
+                    "thread-relations",
+                    "Related conversations",
+                    &relations::LINKS,
+                )
+                .fill(if s.tools.active == Some(Tool::Relations) {
                     t.tint
                 } else {
                     Color::TRANSPARENT
                 })
-                .on_press(State::toggle_checkpoints),
-        );
+                .on_press(State::toggle_relations),
+            )
+            .child(
+                t.tool("thread-changes", "Thread changes", &ic::CLOCK)
+                    .fill(if s.tools.active == Some(Tool::Checkpoints) {
+                        t.tint
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .on_press(State::toggle_checkpoints),
+            );
     }
     if s.project().is_some() {
         bar = bar
@@ -350,6 +365,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         let view = match tool {
             Tool::Browser => browser::view(s, t),
+            Tool::Relations => relations::view(s, t),
             Tool::Files => files::view(s, t, height),
             Tool::Review => review::view(s, t),
             Tool::Checkpoints => checkpoints::view(s, t),

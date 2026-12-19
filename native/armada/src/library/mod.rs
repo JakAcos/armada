@@ -1,8 +1,10 @@
 mod find;
 mod organize;
+mod relations;
 pub(super) use find::Find;
 pub use find::Found;
 pub use organize::{Options, Organizer, Page};
+pub use relations::{Links, Preview, RelAction, Relation};
 
 use crate::protocol::{Project, Thread, Workspace};
 use crate::state::{State, Target};
@@ -27,6 +29,7 @@ pub struct Library {
     pub filter: Filter,
     pub filters_open: bool,
     pub organizer: organize::Organizer,
+    pub links: relations::Related,
     pub folded: HashSet<(String, String, &'static str)>,
 }
 
