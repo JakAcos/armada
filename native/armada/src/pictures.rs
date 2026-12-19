@@ -79,7 +79,7 @@ impl State {
             return false;
         };
         let image = match (reply, &self.transport) {
-            (Reply::Image { data }, Some(transport)) => {
+            (Reply::Image { data, .. }, Some(transport)) => {
                 Some(transport.images.load_scaled(std::mem::take(data), 720., 1.))
             }
             _ => None,

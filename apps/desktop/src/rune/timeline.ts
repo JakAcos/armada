@@ -23,6 +23,13 @@ import {
   proposedPlanPreview,
   proposedPlanTitle,
 } from "@t3tools/shared/proposedPlanText";
+import {
+  toolCallLines,
+  turnItemDetailRevision,
+  turnItemNeedsDetailFetch,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "@t3tools/client-runtime/work-log/item-detail";
 import { checkpointProjection } from "./checkpoints.ts";
 import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
@@ -61,6 +68,16 @@ function requests(data: OrchestrationV2ThreadProjection) {
 }
 
 export function content(
+  item: OrchestrationV2TurnItem,
+  visibility: OrchestrationV2ProjectedTurnItem["visibility"],
+) {
+  const row = display(item, visibility);
+  return turnItemNeedsDetailFetch(item)
+    ? { ...row, fetchRevision: turnItemDetailRevision(item) }
+    : row;
+}
+
+function display(
   item: OrchestrationV2TurnItem,
   visibility: OrchestrationV2ProjectedTurnItem["visibility"],
 ) {
@@ -108,11 +125,11 @@ export function content(
         deletions: item.deletions,
       };
     case "command_execution":
-      return { text: item.input, detail: item.output, exitCode: item.exitCode };
+      return { text: item.input, detail: turnItemOutputText(item), exitCode: item.exitCode };
     case "file_search":
-      return { text: item.pattern ?? "Files" };
+      return { text: item.pattern ?? "Files", detail: turnItemOutputText(item) };
     case "web_search":
-      return { text: item.patterns?.join(", ") ?? "Web" };
+      return { text: item.patterns?.join(", ") ?? "Web", detail: turnItemOutputText(item) };
     case "approval_request":
       return {
         text: approvalText(item.prompt) ?? item.requestKind,
@@ -142,11 +159,24 @@ export function content(
         detail: item.result ?? item.progress,
         childThreadId: item.childThreadId,
       };
-    case "dynamic_tool":
+    case "dynamic_tool": {
+      const { args, argsText } = toolCallLines({ args: item.input });
+      const images = turnItemOutputImages(item);
       return {
         text: item.toolName ?? "Tool",
-        detail: typeof item.output === "string" ? item.output : undefined,
+        arguments: args?.map(({ key, text }) => key + ": " + text).join("\n") ?? argsText,
+        detail: turnItemOutputText(item),
+        ...(images.length
+          ? {
+              toolImages: images.map(({ threadId, itemId, index }) => ({
+                threadId,
+                itemId,
+                index,
+              })),
+            }
+          : {}),
       };
+    }
     case "secret_request":
       return PrivateInput.card(item, visibility);
     case "handoff_request":

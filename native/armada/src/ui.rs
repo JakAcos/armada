@@ -1,3 +1,4 @@
+mod activity;
 mod annotations;
 mod browser;
 mod capture;

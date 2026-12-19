@@ -35,6 +35,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   OrchestrationV2SearchThreadInput,
+  OrchestrationV2GetTurnItemInput,
   ThreadId,
   TrimmedNonEmptyString,
   THREAD_SEARCH_QUERY_MAX_LENGTH,
@@ -52,7 +53,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import * as Moves from "./moves.ts";
 import * as PrivateInput from "./privateInput.ts";
 import * as Relationships from "./relationships.ts";
-import { timeline } from "./timeline.ts";
+import { content, timeline } from "./timeline.ts";
 
 export const Command = Schema.Struct({
   action: Schema.Literal("library"),
@@ -62,6 +63,7 @@ export const Command = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("archives") }),
     Schema.Struct({ type: Schema.Literal("older") }),
     Schema.Struct({ type: Schema.Literal("search"), query: TrimmedNonEmptyString }),
+    Schema.Struct({ type: Schema.Literal("activity"), input: OrchestrationV2GetTurnItemInput }),
     Schema.Struct({ type: Schema.Literal("find"), input: OrchestrationV2SearchThreadInput }),
     Schema.Struct({
       type: Schema.Literals(["family", "relations", "preview"]),
@@ -416,6 +418,33 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
             }),
           ),
         );
+      }
+      case "activity": {
+        const { input } = request;
+        const query = queries.turnItem({ environmentId, input });
+        const read = AtomRegistry.getResult(registry, query, { suspendOnWaiting: true }).pipe(
+          Effect.map(({ item }) =>
+            item && item.id === input.itemId && item.threadId === input.threadId
+              ? {
+                  type: "activity",
+                  id,
+                  item: {
+                    id: item.id,
+                    sourceThreadId: item.threadId,
+                    kind: item.type,
+                    status: item.status,
+                    ...content(item, "inherited"),
+                  },
+                }
+              : { type: "activity", id, error: "This activity is no longer available." },
+          ),
+          Effect.orElseSucceed(() => ({
+            type: "activity",
+            id,
+            error: "Could not load the activity.",
+          })),
+        );
+        return yield* clients.watch(id, Stream.fromEffect(read));
       }
       case "find": {
         const config = registry.get(clients.server.configValueAtom(environmentId));

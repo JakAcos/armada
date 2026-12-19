@@ -2,7 +2,9 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { decode } from "./commands.ts";
 import { inspect } from "./privateInput.ts";
-import { approvalText, splice } from "./timeline.ts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { approvalText, content, splice } from "./timeline.ts";
 
 describe("Rune desktop protocol", () => {
   it("replaces only changed rows when an answer streams, history grows, or a checkpoint rewinds", () => {
@@ -27,6 +29,54 @@ describe("Rune desktop protocol", () => {
     assert.deepEqual(apply(["older", "request"]), { start: 2, remove: 0, insert: [] });
     apply([]);
     apply(["new"]);
+  });
+
+  it("marks withheld output for fetching and separates tool images from readable content", () => {
+    const item = {
+      id: TurnItemId.make("step"),
+      threadId: ThreadId.make("original"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-10-01T00:00:00Z"),
+      type: "dynamic_tool",
+      toolName: "inspect",
+      input: { retry: false, text: "example" },
+    } as const;
+    const compact = content({ ...item, outputOmitted: true }, "inherited");
+    assert.include(compact, { fetchRevision: "2026-10-01T00:00:00.000Z" });
+    assert.include(content({ ...item, status: "running", outputOmitted: true }, "local"), {
+      fetchRevision: "live",
+    });
+    const visible = content(
+      {
+        ...item,
+        output: {
+          content: [
+            { type: "text", text: "Capture complete" },
+            { type: "image", mimeType: "image/png", data: "aW1hZ2U=" },
+          ],
+        },
+      },
+      "inherited",
+    );
+    assert.include(visible, {
+      detail: "Capture complete",
+      arguments: "retry: false\ntext: example",
+    });
+    assert.notProperty(visible, "fetchRevision");
+    assert.notInclude(JSON.stringify(visible), "aW1hZ2U=");
+    assert.deepEqual("toolImages" in visible && visible.toolImages, [
+      { threadId: item.threadId, itemId: item.id, index: 0 },
+    ]);
   });
 
   it("keeps key values out of clipboard replies and accounts for previously stored names", () => {

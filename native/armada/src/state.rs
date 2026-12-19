@@ -126,6 +126,7 @@ struct PendingSend {
 #[derive(Default)]
 pub struct Details {
     pub items: Vec<Item>,
+    pub activity: HashMap<String, crate::activity::Activity>,
     pub follow: Option<crate::file_links::Pending>,
     pub pictures: crate::pictures::Pictures,
     pub approvals: Vec<Approval>,
@@ -663,6 +664,7 @@ impl State {
         }
         if changed {
             self.release_pictures();
+            self.release_activity();
             let follow = self.details.follow.take();
             self.release(follow.map(|p| p.id));
             self.cancel_reference();
@@ -1032,6 +1034,11 @@ impl State {
             Event::Files(reply) => self.file_reply(reply, tx),
             Event::Terminal(frame) => self.terminal_output(frame, tx),
             Event::TerminalLink(link) => self.terminal_link(link, tx),
+            Event::Activity(reply) => {
+                if let Some(key) = self.activity_reply(reply) {
+                    tx.keep_on_screen(format!("toggle-{key}"));
+                }
+            }
             Event::FileLink(link) => self.file_link(link, tx),
             Event::Connection { status, error } => {
                 if status != "connected" {
@@ -1155,6 +1162,7 @@ impl State {
                         self.command(json!({"action":"select","threadId":thread_id}));
                         return;
                     }
+                    self.refresh_activity();
                     if first {
                         tx.scroll_to_bottom("conversation");
                     }
