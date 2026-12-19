@@ -104,6 +104,7 @@ impl State {
     }
 
     pub fn close_panel(&mut self) {
+        self.cancel_rewind();
         self.panel = Panel::Closed;
         if let Some(preview) = self.preview.take()
             && matches!(preview.content, Content::Loading)

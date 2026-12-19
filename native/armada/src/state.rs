@@ -16,6 +16,7 @@ pub enum Panel {
     Attach,
     Attachment,
     SaveAttachment,
+    Rewind,
     Settings,
     Project,
     Rename,
@@ -75,7 +76,8 @@ pub struct Details {
     pub items: Vec<Item>,
     pub approvals: Vec<Approval>,
     pub questions: Vec<Questionnaire>,
-    pub queue: Vec<QueuedRun>,
+    pub queue: Vec<crate::queue::QueuedRun>,
+    pub rewindable: HashSet<String>,
     pending_fork_runs: Vec<String>,
     pub loading: bool,
     pub has_more: bool,
@@ -126,7 +128,16 @@ impl Details {
         }
         self.approvals = patch.approvals;
         self.questions = patch.user_inputs;
-        self.queue = patch.queued;
+        if let Some(queue) = patch.queued {
+            self.queue = queue;
+        } else if patch.reset {
+            self.queue.clear();
+        }
+        if let Some(eligible) = patch.rewindable {
+            self.rewindable = eligible;
+        } else if patch.reset {
+            self.rewindable.clear();
+        }
         self.pending_fork_runs = patch.pending_fork_runs;
         true
     }
@@ -134,6 +145,7 @@ impl Details {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    Checkpoints,
     Files,
     Review,
 }
@@ -144,6 +156,7 @@ pub struct Tools {
     pub maximized: bool,
     pub width: Option<f32>,
     pub compact: bool,
+    pub covers_chat: bool,
 }
 
 pub struct State {
@@ -151,6 +164,7 @@ pub struct State {
     pub preview: Option<crate::media::Preview>,
     pub downloads: HashSet<u64>,
     pub transport: Option<Transport>,
+    pub checkpoints: crate::checkpoints::Checkpoints,
     pub review: crate::review::Review,
     pub files: crate::files::Files,
     pub tools: Tools,
@@ -168,6 +182,10 @@ pub struct State {
     pub target: Target,
     pub details: Details,
     pub draft: Draft,
+    pub queue_edits: HashMap<Target, crate::queue::Edit>,
+    pub queue_busy: Option<u64>,
+    pub rewind: Option<crate::rewind::Request>,
+    pub pending_rewind: Option<crate::rewind::Pending>,
     pub search: TextEdit,
     pub field: TextEdit,
     pub feedback: TextEdit,
@@ -194,6 +212,7 @@ impl Default for State {
             preview: None,
             downloads: HashSet::new(),
             transport: None,
+            checkpoints: Default::default(),
             review: Default::default(),
             files: Default::default(),
             tools: Default::default(),
@@ -211,6 +230,10 @@ impl Default for State {
             target: Target::default(),
             details: Details::default(),
             draft: Draft::default(),
+            queue_edits: HashMap::new(),
+            queue_busy: None,
+            rewind: None,
+            pending_rewind: None,
             search: TextEdit::new(""),
             field: TextEdit::new(""),
             feedback: TextEdit::new(""),
@@ -251,6 +274,7 @@ impl State {
     pub fn hide_tools(&mut self, tx: &mut Tx) {
         self.release_files();
         self.release_review();
+        self.release_checkpoints();
         self.tools.active = None;
         self.tools.maximized = false;
         tx.focus("composer", false);
@@ -305,10 +329,12 @@ impl State {
         self.thread().is_some_and(|t| t.active_run_id.is_some())
     }
     pub fn sending(&self) -> bool {
-        self.pending.is_some()
+        self.rewinding()
+            || self.pending.is_some()
+            || self.editing().is_some_and(crate::queue::Edit::saving)
     }
     pub fn toggle(&mut self, panel: Panel) {
-        if self.preview.is_some() {
+        if self.preview.is_some() || self.rewind.is_some() {
             self.close_panel();
         }
         self.panel = if self.panel == panel {
@@ -394,6 +420,7 @@ impl State {
             self.switch_terminal(tx);
             self.switch_files();
             self.switch_review();
+            self.switch_checkpoints();
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -460,6 +487,10 @@ impl State {
         if !self.can_send() {
             return;
         }
+        if self.editing().is_some() {
+            self.save_queue_edit();
+            return;
+        }
         if self.local_command(tx) {
             return;
         }
@@ -511,10 +542,16 @@ impl State {
         tx: &mut Tx,
     ) {
         self.opening_client.take_if(|request| *request == id);
+        self.queue_result(id, error.is_none(), tx);
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
             self.files.failed(Some(id), &message);
             self.review.failed(Some(id), &message);
+            self.rewind_failure(Some(id));
+            if self.checkpoints.read == Some(id) {
+                self.checkpoints.read = None;
+                self.checkpoints.error = Some(message.clone());
+            }
             self.error = Some(message);
             return;
         }
@@ -582,6 +619,8 @@ impl State {
             }
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
             Event::Review(reply) => self.review_reply(reply),
+            Event::CheckpointDiff(reply) => self.checkpoint_reply(reply),
+            Event::Rewind(reply) => self.rewind_reply(*reply, tx),
             Event::Catalog(catalog) => self.receive_catalog(catalog),
             Event::Completion(reply) => self.complete(reply, tx),
             Event::Files(reply) => self.file_reply(reply, tx),
@@ -654,8 +693,11 @@ impl State {
                 }
                 self.details.has_more = has_more;
                 self.details.loading = loading || (patch.is_none() && status != "live");
-                if let Some(patch) = patch {
+                if let Some(mut patch) = patch {
                     let first = patch.reset;
+                    if let Some(turns) = patch.turns.take() {
+                        self.update_checkpoints(turns);
+                    }
                     if !self.details.apply(patch) {
                         self.command(json!({"action":"select","threadId":thread_id}));
                         return;
@@ -673,8 +715,13 @@ impl State {
             } => self.finish(id, thread_id, project_id, error, tx),
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
+                self.queue_failed();
+                self.rewind_failure(None);
                 self.files.failed(None, &message);
                 self.review.failed(None, &message);
+                if self.checkpoints.read.take().is_some() {
+                    self.checkpoints.error = Some(message.clone());
+                }
                 self.error = Some(message);
                 self.opening_client = None;
                 self.suggestion = Default::default();
@@ -888,6 +935,40 @@ mod tests {
             json!(rt.state.model().unwrap().options),
             json!([{"id":"fastMode","value":false}])
         );
+    }
+
+    #[test]
+    fn a_queued_edit_keeps_the_ordinary_draft_when_saved_after_navigation() {
+        let mut rt = runtime();
+        rt.update(|s,tx|{
+            s.target.thread=Some("thread".into());
+            let original=s.target.clone();
+            s.draft.input.insert("private draft");
+            s.details.queue=serde_json::from_value(json!([{
+                "id":"queued","text":"check","version":"one","moves":[],"canStart":true,"held":true,
+                "attachments":[{"id":"file","name":"test.png","mimeType":"image/png","sizeBytes":90}]
+            }])).unwrap();
+            s.edit_queued("queued",tx);
+            s.draft.input.clear();
+            assert!(s.can_send());
+            s.toggle_queued_file("file");
+            assert!(!s.can_send());
+            s.draft.input.insert("updated");
+            s.details.queue[0].version=Some("two".into());
+            assert!(!s.can_send());
+            s.details.queue[0].version=Some("one".into());
+            s.queue_edits.get_mut(&original).unwrap().saving=Some(7);
+            s.queue_result(7,false,tx);
+            assert_eq!(s.draft.input.text,"updated");
+            s.queue_edits.get_mut(&original).unwrap().saving=Some(8);
+            s.new_thread("second".into(),tx);
+            s.draft.input.insert("unrelated");
+            s.queue_result(8,true,tx);
+            assert_eq!(s.draft.input.text,"unrelated");
+            s.switch(original,tx);
+            assert_eq!(s.draft.input.text,"private draft");
+            assert!(s.editing().is_none());
+        });
     }
 
     #[test]

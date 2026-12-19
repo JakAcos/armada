@@ -1,3 +1,10 @@
+import type { ThreadStructure } from "./models.ts";
+import type { ThreadHistoryGapSeam } from "./threadHistoryMerge.ts";
+import {
+  findProviderHandoffAtRewindBoundary,
+  type OrchestrationV2ProviderTurn,
+  type RunAttemptId,
+} from "@t3tools/contracts";
 import type {
   CheckpointId,
   CheckpointRef,
@@ -122,4 +129,145 @@ export function deriveThreadCheckpointSummaries(
       },
     ];
   });
+}
+
+export function hasThreadStartCheckpoint(
+  projection: ThreadStructure | null,
+  hasMoreHistory: boolean,
+) {
+  if (!projection || !findRevertCheckpoint(projection, 0)) return false;
+  // The current fork's marker separates the paged parent prefix from all local runs.
+  return (
+    !hasMoreHistory ||
+    projection.visibleTurnItems.some(
+      (row) =>
+        row.visibility === "synthetic" &&
+        row.item.type === "fork" &&
+        row.item.targetThreadId === projection.thread.id,
+    )
+  );
+}
+
+/** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
+export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
+  const available = new Map<RunId | null, number>();
+  const providerThread = projection?.providerThreads.find(
+    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+  );
+  if (
+    !providerThread?.providerSessionId ||
+    providerThread.providerInstanceId !== projection?.thread.modelSelection.instanceId
+  )
+    return available;
+  available.set(null, 0);
+  const captured = new Set(
+    projection.checkpoints.flatMap((checkpoint) =>
+      checkpoint.runId !== null &&
+      checkpoint.appRunOrdinal !== null &&
+      checkpoint.status !== "stale"
+        ? [checkpoint.runId]
+        : [],
+    ),
+  );
+  const attemptsById = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
+  const providerTurnsById = new Map<
+    OrchestrationV2ProviderTurn["id"],
+    OrchestrationV2ProviderTurn
+  >();
+  const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationV2ProviderTurn>();
+  for (const turn of projection.providerTurns) {
+    providerTurnsById.set(turn.id, turn);
+    if (turn.runAttemptId === null) continue;
+    const latest = latestTurnByAttempt.get(turn.runAttemptId);
+    if (latest === undefined || turn.ordinal > latest.ordinal) {
+      latestTurnByAttempt.set(turn.runAttemptId, turn);
+    }
+  }
+  for (const run of projection.runs) {
+    if (
+      providerThread.firstRunOrdinal === run.ordinal + 1 &&
+      findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)?.delivery
+        ?.status === "inline" &&
+      findRevertCheckpoint(projection, run.ordinal)?.conversationOnly
+    ) {
+      available.set(run.id, run.ordinal);
+    }
+    if (run.activeAttemptId === null || !captured.has(run.id)) continue;
+    const attempt = attemptsById.get(run.activeAttemptId);
+    const providerTurn =
+      latestTurnByAttempt.get(run.activeAttemptId) ??
+      (attempt?.providerTurnId == null ? undefined : providerTurnsById.get(attempt.providerTurnId));
+    // A ready file checkpoint alone cannot restore the provider conversation.
+    if (providerTurn?.providerThreadId === providerThread.id) available.set(run.id, run.ordinal);
+  }
+  return available;
+}
+
+export function rewindCompletion(initial: ThreadStructure, turnCount: number) {
+  const providerThreadId = initial.thread.activeProviderThreadId;
+  const initialProviderThread = initial.providerThreads.find(
+    (providerThread) => providerThread.id === providerThreadId,
+  );
+  const initialProviderThreadIds = new Set(initial.providerThreads.map((thread) => thread.id));
+  // Paging can omit the source run. Rollback commits the entire settled suffix atomically.
+  const witness = initial.runs.reduce<(typeof initial.runs)[number] | undefined>((latest, run) => {
+    if (
+      run.ordinal <= turnCount ||
+      (run.status !== "completed" &&
+        run.status !== "interrupted" &&
+        run.status !== "failed" &&
+        run.status !== "cancelled")
+    )
+      return latest;
+    return latest === undefined || run.ordinal > latest.ordinal ? run : latest;
+  }, undefined);
+  if (witness === undefined) return undefined;
+  return (thread: ThreadStructure) =>
+    thread.providerThreads.some(
+      (providerThread) =>
+        (providerThread.id === providerThreadId ||
+          // Claude resets to a fresh root session when rewinding to thread start.
+          ((turnCount === 0 || initialProviderThread?.firstRunOrdinal === turnCount + 1) &&
+            providerThread.ownerNodeId === null &&
+            providerThread.appThreadId === initial.thread.id &&
+            providerThread.providerInstanceId === initialProviderThread?.providerInstanceId &&
+            !initialProviderThreadIds.has(providerThread.id))) &&
+        providerThread.lastRunOrdinal === (turnCount === 0 ? null : turnCount),
+    ) && thread.runs.some((run) => run.id === witness.id && run.status === "rolled_back");
+}
+
+// Run ordinals keep increasing after a rewind. A history gap breaks the predecessor chain.
+export function rewindTargetResolver(input: {
+  readonly historyGaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
+  readonly threadStartCheckpointAvailable: boolean;
+  readonly turnCountByRunId: ReadonlyMap<RunId | null, number>;
+}) {
+  const targetByRunId = new Map<RunId, number | undefined>();
+  const historyGaps = input.historyGaps ?? [];
+  let nextGap = 0;
+  let previousRunId: RunId | null = null;
+  return (runId: RunId | null | undefined, ordinal: number | undefined) => {
+    if (
+      ordinal !== undefined &&
+      nextGap < historyGaps.length &&
+      ordinal >= historyGaps[nextGap]!.ordinal
+    ) {
+      while (nextGap < historyGaps.length && ordinal >= historyGaps[nextGap]!.ordinal) nextGap += 1;
+      previousRunId = null;
+      targetByRunId.clear();
+    }
+    if (runId == null) return undefined;
+    if (!targetByRunId.has(runId)) {
+      targetByRunId.set(
+        runId,
+        previousRunId === null
+          ? nextGap === 0 && input.threadStartCheckpointAvailable
+            ? 0
+            : undefined
+          : input.turnCountByRunId.get(previousRunId),
+      );
+      previousRunId = runId;
+    }
+    return targetByRunId.get(runId);
+  };
 }

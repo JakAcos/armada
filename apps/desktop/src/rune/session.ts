@@ -6,6 +6,9 @@ import { createAuthEnvironmentAtoms } from "@t3tools/client-runtime/state/auth";
 import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
+import * as Rewind from "./rewind.ts";
+import * as Checkpoints from "./checkpoints.ts";
+import * as Queued from "./queue.ts";
 import * as Catalog from "./catalog.ts";
 import * as Completions from "./completions.ts";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
@@ -74,6 +77,7 @@ function providers(config: ServerConfig) {
     id: provider.instanceId,
     name: provider.displayName ?? provider.driver,
     driver: provider.driver,
+    supportsRollback: provider.supportsConversationRollback !== false,
     enabled: provider.enabled,
     installed: provider.installed,
     status: provider.status,
@@ -115,7 +119,10 @@ export const session = Effect.fn("Armada.session")(function* (
           }),
           hasMore: shouldShowLoadEarlierControl(state.history),
           loading: state.history.loading,
-          patch: Option.match(state.data, { onSome: project, onNone: () => null }),
+          patch: Option.match(state.data, {
+            onSome: (data) => project(data, state.history),
+            onNone: () => null,
+          }),
         })),
       );
     }),
@@ -192,6 +199,19 @@ export const session = Effect.fn("Armada.session")(function* (
       yield* clients.watch(id, catalog(id, command));
       return;
     }
+    if (command.action === "rewind") {
+      const job = Rewind.handle(clients, id, command);
+      if (command.confirm) yield* job.pipe(Effect.flatMap(send), Effect.forkScoped);
+      else yield* clients.watch(id, Stream.fromEffect(job));
+      return;
+    }
+    if (command.action === "checkpointDiff") {
+      yield* clients.watch(
+        id,
+        Stream.fromEffect(Checkpoints.read(environmentId, id, command.input)),
+      );
+      return;
+    }
     if (command.action === "review") {
       yield* clients.watch(id, review(id, command.request));
       return;
@@ -221,10 +241,14 @@ export const session = Effect.fn("Armada.session")(function* (
       }
       return;
     }
-    const action =
-      command.action === "history"
-        ? threads.loadEarlier({ environmentId, threadId: command.threadId }).pipe(Effect.as({}))
-        : Commands.run(clients, command);
+    const action = Effect.gen(function* () {
+      if (command.action === "history") {
+        yield* threads.loadEarlier({ environmentId, threadId: command.threadId });
+        return {};
+      }
+      if (command.action === "queue") return yield* Queued.run(clients, command);
+      return yield* Commands.run(clients, command);
+    });
     const job = Effect.matchEffect(action, {
       onFailure: (error) =>
         send({
@@ -234,7 +258,10 @@ export const session = Effect.fn("Armada.session")(function* (
         }),
       onSuccess: (result) => send({ type: "result", id, ...result }),
     });
-    if (command.action === "send" && command.attachments?.length) {
+    if (
+      (command.action === "send" && command.attachments?.length) ||
+      (command.action === "queue" && command.request.type === "edit")
+    ) {
       yield* job.pipe(Effect.forkScoped);
     } else {
       yield* job;

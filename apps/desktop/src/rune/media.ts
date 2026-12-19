@@ -67,7 +67,7 @@ export const saveDownload = Effect.fn("Armada.media.saveDownload")(function* <E>
   );
 }, Effect.scoped);
 
-const read = Effect.fn("Armada.media.read")(function* (
+export const read = Effect.fn("Armada.media.read")(function* (
   { environmentId, httpBaseUrl }: Clients,
   { attachmentId, fileName, mimeType, sizeBytes, destination }: typeof Command.Type,
 ) {

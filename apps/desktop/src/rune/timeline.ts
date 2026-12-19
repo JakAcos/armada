@@ -12,6 +12,10 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 
+import type { ThreadHistoryMeta } from "@t3tools/client-runtime/state/threads";
+import { checkpointProjection } from "./checkpoints.ts";
+import { queueProjection } from "./queue.ts";
+
 export function approvalText(text: string | undefined) {
   if (text === undefined) return undefined;
   const { parts, tail, hiddenLength } = approvalTextParts(text);
@@ -46,6 +50,7 @@ function content(item: OrchestrationV2TurnItem) {
     case "user_message":
     case "assistant_message":
       return {
+        ...(item.type === "user_message" ? { messageId: item.messageId } : {}),
         text: item.text,
         ...(item.type === "user_message" && item.freshContext ? { freshContext: true } : {}),
         attachments: item.attachments?.map(({ id, name, mimeType, sizeBytes, type }) => ({
@@ -165,8 +170,10 @@ export function splice<T>(
 }
 
 export function timeline() {
+  const queue = queueProjection();
+  const checkpoints = checkpointProjection();
   let previous: OrchestrationV2ThreadProjection["visibleTurnItems"] | undefined;
-  return (data: OrchestrationV2ThreadProjection) => {
+  return (data: OrchestrationV2ThreadProjection, history: ThreadHistoryMeta) => {
     const next = data.visibleTurnItems;
     const patch = splice(
       previous ?? [],
@@ -186,7 +193,8 @@ export function timeline() {
       insert: patch.insert.map((item) => present(item, data)),
       ...requests(data),
       pendingForkRuns: data.runs.filter((run) => !canForkFromRun(run)).map((run) => run.id),
-      queued: data.runs.filter((run) => run.status === "queued").map((run) => ({ id: run.id })),
+      queued: queue(data),
+      ...checkpoints(data, history),
     };
   };
 }

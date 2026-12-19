@@ -3,12 +3,15 @@
 mod alerts;
 mod attachments;
 mod catalog;
+mod checkpoints;
 mod completion;
 mod files;
 mod media;
 mod profile;
 mod protocol;
+mod queue;
 mod review;
+mod rewind;
 mod state;
 mod terminal;
 mod transport;
@@ -30,6 +33,10 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_terminal(tx);
     } else if s.project().is_some() && key.mods.shift && key.is_command('g') {
         s.show_review(review::Page::Branches, tx);
+    } else if s.thread().is_some() && key.mods.shift && key.is_command('d') {
+        s.toggle_checkpoints(tx);
+    } else if s.tools.active == Some(Tool::Checkpoints) && key.is_command('w') {
+        s.hide_tools(tx);
     } else if s.project().is_some() && !key.mods.shift && key.is_command('d') {
         s.toggle_review(tx);
     } else if s.project().is_some() && key.is_command('p') {
@@ -155,7 +162,10 @@ fn main() {
         });
     })
     .on_quit_request(|s, _| {
-        if s.files.tabs.iter().any(|f| f.dirty() || f.saving()) {
+        if s.pending_rewind.is_some() {
+            s.error = Some("Wait for the conversation to finish rewinding before quitting.".into());
+            rune::QuitResponse::Defer
+        } else if s.files.tabs.iter().any(|f| f.dirty() || f.saving()) {
             s.panel = Panel::Quit;
             rune::QuitResponse::Defer
         } else {

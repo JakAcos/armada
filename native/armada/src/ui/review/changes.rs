@@ -1,9 +1,5 @@
 use super::*;
-use rune_kit::{
-    Kit,
-    diff::{DiffMode, DiffView, Side},
-};
-
+use crate::ui::diff;
 pub(super) fn files(s: &State, t: Theme) -> El {
     let r = &s.review;
     let committing = r.page == Page::Changes && r.writable();
@@ -197,43 +193,6 @@ pub(super) fn patch(s: &State, t: Theme) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_file(file.clone(), None, tx)),
         );
     }
-    let split = r.diff.mode() == DiffMode::Split;
-    let wrap = r.diff.wrap();
-    let whitespace = r.whitespace;
-    let controls = row()
-        .key("diff-options")
-        .w_full()
-        .h(39.)
-        .px(9.)
-        .gap(5.)
-        .center_y()
-        .child(
-            t.button("diff-split", if split { "Unified" } else { "Split" })
-                .on_press(move |s: &mut State| {
-                    s.review.diff.set_mode(if split {
-                        DiffMode::Unified
-                    } else {
-                        DiffMode::Split
-                    })
-                }),
-        )
-        .child(
-            t.button("diff-wrap", "Wrap")
-                .fill(if wrap { t.tint } else { Color::TRANSPARENT })
-                .on_press(move |s: &mut State| s.review.diff.set_wrap(!wrap)),
-        )
-        .child(
-            t.button("diff-whitespace", "Ignore whitespace")
-                .fill(if whitespace {
-                    t.tint
-                } else {
-                    Color::TRANSPARENT
-                })
-                .on_press(move |s: &mut State| {
-                    s.review.whitespace = !whitespace;
-                    s.show_patch(index);
-                }),
-        );
     let mut body = col()
         .key("patch")
         .w_full()
@@ -241,55 +200,9 @@ pub(super) fn patch(s: &State, t: Theme) -> El {
         .min_h(0.)
         .grow(1.)
         .child(header)
-        .child(controls);
+        .child(diff::controls(s, t));
     if let Some(note) = &r.note {
         body = body.child(info("diff-note", note, t.muted));
     }
-    let mut view = DiffView::new(
-        |s: &State| &s.review.diff,
-        |s: &mut State| &mut s.review.diff,
-    )
-    .key("review-patch");
-    if !s.archived {
-        view = view.on_comment(|s: &mut State, lines, tx| {
-            let Some(change) = s.review.selected() else {
-                return;
-            };
-            let path = if lines.start.side == Side::Old {
-                change.previous_path.as_ref().unwrap_or(&change.path)
-            } else {
-                &change.path
-            };
-            let start = lines.start.line.min(lines.end.line);
-            let end = lines.start.line.max(lines.end.line);
-            let range = if end == start {
-                start.to_string()
-            } else {
-                format!("{start}-{end}")
-            };
-            let side = if lines.start.side == Side::Old {
-                " (before)"
-            } else {
-                ""
-            };
-            let reference = format!("{}:{range}{side} ", path);
-            let input = &mut s.draft.input;
-            input.set_caret(input.text.len());
-            if !input.text.is_empty() {
-                input.insert("\n");
-            }
-            input.insert(&reference);
-            if s.tools.maximized || s.tools.compact {
-                s.hide_tools(tx);
-            }
-            tx.focus("composer", false);
-        });
-    }
-    body.child(
-        view.build(s, &Kit::neutral(t.dark))
-            .grow(1.)
-            .h(0.)
-            .min_h(0.)
-            .shrink(),
-    )
+    body.child(diff::patch(s, t))
 }

@@ -416,6 +416,17 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         }
     }
     if s.project().is_some() {
+        if s.thread().is_some() && "thread changes and checkpoints".contains(&query) {
+            list = list.child(
+                line(
+                    t,
+                    "palette-checkpoints",
+                    "Thread changes and checkpoints",
+                    false,
+                )
+                .on_press(|s: &mut State| s.show_checkpoints(crate::checkpoints::Page::All)),
+            );
+        }
         for (key, title, page) in [
             (
                 "palette-diff",
@@ -533,6 +544,67 @@ fn workspace(s: &State, t: Theme, mut list: El) -> El {
     list.child(t.primary("done", "Done").on_press(close))
 }
 
+fn rewind(s: &State, t: Theme, mut list: El) -> El {
+    let Some(preview) = s.rewind.as_ref().and_then(|r| r.preview.as_ref()) else {
+        return list.child(label(
+            "Checking the conversation and workspace…",
+            13.,
+            480.,
+            t.muted,
+        ));
+    };
+    let boundary = if preview.turn_count == 0 {
+        "the beginning".to_owned()
+    } else {
+        format!("turn {}", preview.turn_count)
+    };
+    let description = if preview.files.is_empty() {
+        preview.text.clone()
+    } else {
+        format!("{}\n{}", preview.text, preview.files.join(", "))
+    };
+    list=list.gap(11.)
+        .child(label(&description,13.5,520.,t.ink).w_full().wrap().max_lines(3).padding(10.).radius(7.).fill(t.side))
+        .child(label(format!("Rewind to {boundary}. This removes the selected message and everything after it. The message and its attachments will be added to your draft."),13.,450.,t.ink).w_full().wrap());
+    if let Some(reason) = s.rewind_blocked() {
+        return list
+            .child(label(reason, 13., 500., t.warning).w_full().wrap())
+            .child(t.button("rewind-close", "Close").on_press(close));
+    }
+    if let Some(mode) = preview.restore {
+        let edits = s.restoring_over_edits();
+        let title = match mode {
+            crate::rewind::Restore::Files => "Rewind and restore files",
+            crate::rewind::Restore::Repositories => "Rewind and restore repositories",
+        };
+        let warning = if edits {
+            "Save or discard your editor changes before restoring files."
+        } else {
+            "Restoring files replaces later changes in this worktree, including your own edits."
+        };
+        list = list
+            .child(label(warning, 13., 480., t.warning).w_full().wrap())
+            .child(
+                t.button("restore-files", title)
+                    .w_full()
+                    .border(1., t.line)
+                    .disabled(edits)
+                    .on_press(|s: &mut State| s.confirm_rewind(true)),
+            );
+    }
+    list.child(
+        row()
+            .w_full()
+            .gap(8.)
+            .child(spacer())
+            .child(t.button("cancel-rewind", "Cancel").on_press(close))
+            .child(
+                t.primary("keep-files", "Rewind and keep files")
+                    .on_press(|s: &mut State| s.confirm_rewind(false)),
+            ),
+    )
+}
+
 pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     let (title, placeholder) = match s.panel {
         Panel::Models => ("Choose a model", Some("Search providers and models")),
@@ -542,6 +614,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Settings => ("Settings", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
         Panel::Attachment => ("Attachment", None),
+        Panel::Rewind => ("Edit from here?", None),
         Panel::SaveAttachment => ("Save attachment", Some("Absolute path for a new file")),
         Panel::Attach => ("Attach a file", Some("Absolute path to a file")),
         Panel::Rename => ("Rename thread", Some("Thread title")),
@@ -606,6 +679,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Workspace => workspace(s, t, list),
         Panel::Actions => actions(s, t, list),
         Panel::Palette => palette(s, t, list),
+        Panel::Rewind => rewind(s, t, list),
         Panel::Quit => {
             let saving = s.files.tabs.iter().any(|f| f.saving());
             let mut list = list.child(label(

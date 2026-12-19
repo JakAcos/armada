@@ -74,6 +74,7 @@ fn replace(input: &mut TextEdit, replacement: &str) {
 impl State {
     fn allow_clear(&self) -> bool {
         self.fresh_context
+            && self.editing().is_none()
             && self.target.thread.is_some()
             && self
                 .details
@@ -99,7 +100,7 @@ impl State {
             (
                 "/fork",
                 "Fork from the last completed reply",
-                at_start && self.details.latest_fork().is_some(),
+                at_start && self.editing().is_none() && self.details.latest_fork().is_some(),
             ),
             (
                 "/clear",

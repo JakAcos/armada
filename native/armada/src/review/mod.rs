@@ -181,6 +181,7 @@ impl State {
     pub fn show_review(&mut self, page: Page, tx: &mut Tx) {
         self.panel = Panel::Closed;
         self.release_files();
+        self.release_checkpoints();
         self.tools.active = Some(Tool::Review);
         self.switch_review();
         self.review.page = page;

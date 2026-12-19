@@ -104,6 +104,19 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                 );
             bubble = super::media::links(bubble, item, t);
             block = block.pt(8.).pb(2.).child(bubble);
+            if let Some(message) = item
+                .message_id
+                .as_ref()
+                .filter(|message| s.can_rewind(message))
+            {
+                let message = message.clone();
+                block = block.child(
+                    row().w_full().child(spacer()).child(
+                        t.chip(format!("rewind-{id}"), "Edit from here", &ic::CLOCK)
+                            .on_press(move |s: &mut State| s.preview_rewind(message.clone())),
+                    ),
+                );
+            }
         }
         "assistant_message" | "proposed_plan" => {
             if item.kind == "proposed_plan" {
@@ -138,6 +151,18 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                     move |s: &mut State| {
                         s.command(json!({"action":"fork","threadId":source,"runId":run_id}));
                     },
+                ));
+            }
+            if let Some(turn) = item
+                .run_id
+                .as_deref()
+                .and_then(|run| s.checkpoints.for_run(run))
+                && turn.count > 0
+            {
+                tools = tools.child(super::checkpoints::link(
+                    turn,
+                    t,
+                    format!("turn-patch-{id}"),
                 ));
             }
             block = super::media::links(block.pt(5.).child(rendered), item, t).child(tools);
@@ -209,6 +234,14 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
             };
             let expanded = s.details.expanded.contains(&item.id);
             let toggle = id.clone();
+            let checkpoint = if kind == "checkpoint" {
+                item.run_id
+                    .as_deref()
+                    .and_then(|run| s.checkpoints.for_run(run))
+                    .map(|turn| turn.turn)
+            } else {
+                None
+            };
             let tint = if item.status == "failed" || item.exit_code.is_some_and(|c| c != 0) {
                 t.error
             } else if item.status == "running" {
@@ -252,7 +285,9 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                     .truncate(),
                 )
                 .on_press(move |s: &mut State| {
-                    if !s.details.expanded.remove(&toggle) {
+                    if let Some(number) = checkpoint {
+                        s.show_checkpoints(crate::checkpoints::Page::Turn(number));
+                    } else if !s.details.expanded.remove(&toggle) {
                         s.details.expanded.insert(toggle.clone());
                     }
                 });
@@ -292,7 +327,7 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
 }
 
 pub(super) fn view(s: &State, t: Theme, pad: f32) -> El {
-    if s.details.items.is_empty() && !s.details.has_more {
+    if s.details.items.is_empty() && !s.details.has_more && s.details.queue.is_empty() {
         return empty(s, t);
     }
     let mut list = col().w_full().px(pad).py(18.).gap(9.);
@@ -334,29 +369,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32) -> El {
             );
         }
     }
-    for (i, queued) in s.details.queue.iter().enumerate() {
-        let id = queued.id.clone();
-        list = list.child(
-            row()
-                .key(format!("queued-{id}"))
-                .w_full()
-                .center_y()
-                .child(label(
-                    format!("Queued message {}", i + 1),
-                    13.,
-                    500.,
-                    t.muted,
-                ))
-                .child(spacer())
-                .child(t.button(format!("cancel-{id}"), "Cancel").on_press(
-                    move |s: &mut State| {
-                        s.command(
-                            json!({"action":"cancelQueued","threadId":s.target.thread,"runId":id}),
-                        );
-                    },
-                )),
-        );
-    }
+    let list = super::queue::rows(s, t, list);
     col()
         .key("conversation")
         .grow(1.)
