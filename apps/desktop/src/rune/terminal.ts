@@ -19,9 +19,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AtomRegistry } from "effect/reactivity";
 import type { Clients } from "./clients.ts";
+import * as Links from "./terminalLinks.ts";
 
 const encodeTarget = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const Request = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("link"), input: Links.Input }),
   Schema.Struct({ type: Schema.Literal("attach"), input: TerminalAttachInput }),
   Schema.Struct({ type: Schema.Literal("resize"), input: TerminalResizeInput }),
   Schema.Struct({ type: Schema.Literals(["clear", "close"]), input: TerminalClearInput }),
@@ -54,7 +56,7 @@ export function projectOutput() {
   };
 }
 
-export function make({ runtime, registry, environmentId, watch }: Clients) {
+export function make({ runtime, registry, environmentId, watch, server }: Clients) {
   const atoms = createTerminalEnvironmentAtoms(runtime);
   const metadata = AtomRegistry.toStreamResult(
     registry,
@@ -116,6 +118,11 @@ export function make({ runtime, registry, environmentId, watch }: Clients) {
     request: typeof Request.Type,
   ) {
     switch (request.type) {
+      case "link": {
+        const config = registry.get(server.configValueAtom(environmentId));
+        const target = Links.resolve(environmentId, id, request.input, config ?? {});
+        return yield* watch(id, Stream.fromEffect(target));
+      }
       case "attach":
         return yield* watch(id, frames(id, request.input));
       case "resize":
