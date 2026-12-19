@@ -119,6 +119,7 @@ const REMOTE_LAUNCH_TIMEOUT_MS =
   REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 
 export interface RemoteT3RunnerOptions {
+  readonly disableTelemetry?: boolean;
   readonly nodeScriptPath?: string | null;
   readonly nodeEngineRange?: string | null;
   readonly archiveVersion?: string | null;
@@ -657,6 +658,7 @@ const REMOTE_LAUNCH_SCRIPT = `set -eu
 # sh -s executes complete commands as they arrive. Parse the entire launch before
 # taking the lock, then exit without waiting for SSH to deliver EOF.
 {
+@@T3_TELEMETRY_ENV@@
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
@@ -1248,6 +1250,7 @@ exit 0
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
+@@T3_TELEMETRY_ENV@@
 STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
 DEFAULT_SERVER_HOME="$HOME/.t3"
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
@@ -1363,8 +1366,13 @@ export function buildRemoteNodeEnvScript(input?: RemoteT3RunnerOptions): string 
   );
 }
 
+// The stored runner is compared byte for byte to decide whether to reuse a server.
+const telemetryEnv = (input?: RemoteT3RunnerOptions) =>
+  input?.disableTelemetry ? "export T3CODE_TELEMETRY_ENABLED=false" : "";
+
 export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
   return applyScriptPlaceholders(REMOTE_LAUNCH_SCRIPT, {
+    T3_TELEMETRY_ENV: telemetryEnv(input),
     T3_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     T3_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
     T3_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
@@ -1390,6 +1398,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
 
 function buildRemotePairingScript(stateKey: string, input?: RemoteT3RunnerOptions): string {
   return applyScriptPlaceholders(REMOTE_PAIRING_SCRIPT, {
+    T3_TELEMETRY_ENV: telemetryEnv(input),
     T3_STATE_KEY: stateKey,
     T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
