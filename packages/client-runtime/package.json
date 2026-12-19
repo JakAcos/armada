@@ -81,6 +81,10 @@
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"
     },
+    "./preview/annotations": {
+      "types": "./src/preview/annotations.ts",
+      "default": "./src/preview/annotations.ts"
+    },
     "./composer-context-records": {
       "types": "./src/composerContextRecords.ts",
       "default": "./src/composerContextRecords.ts"
