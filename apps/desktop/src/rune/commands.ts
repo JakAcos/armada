@@ -1,3 +1,4 @@
+import * as Providers from "./providers.ts";
 import * as Browser from "./browserInput.ts";
 import * as Network from "./network.ts";
 import * as Devices from "./devices.ts";
@@ -87,6 +88,7 @@ const Command = Schema.Union([
   Connections.Command,
   Network.Command,
   Browser.Command,
+  Providers.Command,
   Devices.Command,
   Terminal.Command,
   Media.Command,

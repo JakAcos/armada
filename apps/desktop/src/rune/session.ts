@@ -6,6 +6,7 @@ import { AuthStandardClientScopes } from "@t3tools/contracts";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { AtomRegistry } from "effect/reactivity";
 import { DesktopServerExposure } from "../backend/DesktopServerExposure.ts";
+import * as Providers from "./providers.ts";
 import * as Browser from "./browser.ts";
 import * as Network from "./network.ts";
 import * as Devices from "./devices.ts";
@@ -89,6 +90,12 @@ function providers(config: ServerConfig) {
     driver: provider.driver,
     supportsRollback: provider.supportsConversationRollback !== false,
     enabled: provider.enabled,
+    overrides: Object.fromEntries(
+      Object.entries(config.settings.projectSettingsOverrides).flatMap(([id, settings]) => {
+        const enabled = settings.providerInstances?.[provider.instanceId]?.enabled;
+        return enabled === undefined ? [] : [[id, enabled]];
+      }),
+    ),
     installed: provider.installed,
     status: provider.status,
     message: provider.message,
@@ -159,6 +166,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       }),
     ),
   );
+  const providerSettings = Providers.make(clients, primary);
   const browser = Browser.make(clients);
   const terminal = Terminal.make(clients);
   const review = Review.make(clients);
@@ -240,6 +248,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
         id,
         Stream.fromEffect(Network.handle(clients, primary, id, command.request)),
       );
+      return;
+    }
+    if (command.action === "providerSettings") {
+      yield* clients.watch(id, providerSettings(id, command.request));
       return;
     }
     if (command.action === "devices") {
