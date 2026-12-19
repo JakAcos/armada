@@ -5,6 +5,7 @@ import * as Operations from "@t3tools/client-runtime/operations";
 import { runEnvironmentCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
+  GitRefName,
   MessageId,
   ModelSelection,
   ProjectId,
@@ -74,6 +75,7 @@ const Command = Schema.Union([
     archived: Schema.optionalKey(Schema.Boolean),
   }),
   ThreadCommand,
+  Schema.Struct({ action: Schema.Literal("branch"), threadId: ThreadId, branch: GitRefName }),
   Schema.Struct({ action: Schema.Literal("history"), threadId: ThreadId }),
   Schema.Struct({
     action: Schema.Literal("rename"),
@@ -148,6 +150,12 @@ const execute = Effect.fn("Armada.command")(function* (
     }
     case "project":
       yield* Operations.updateProject(command);
+      break;
+    case "branch":
+      yield* Operations.updateThreadMetadata({
+        threadId: command.threadId,
+        branch: command.branch,
+      });
       break;
     case "rename":
       yield* Operations.updateThreadMetadata({ threadId: command.threadId, title: command.title });

@@ -101,10 +101,25 @@ impl Details {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Files,
+    Review,
+}
+
+#[derive(Default)]
+pub struct Tools {
+    pub active: Option<Tool>,
+    pub maximized: bool,
+    pub width: Option<f32>,
+    pub compact: bool,
+}
+
 pub struct State {
     pub transport: Option<Transport>,
+    pub review: crate::review::Review,
     pub files: crate::files::Files,
-    pub tools: crate::files::Tools,
+    pub tools: Tools,
     pub terminal: crate::terminal::Terminal,
     pub connection: String,
     pub live: bool,
@@ -135,6 +150,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             transport: None,
+            review: Default::default(),
             files: Default::default(),
             tools: Default::default(),
             terminal: Default::default(),
@@ -166,6 +182,29 @@ impl Default for State {
 }
 
 impl State {
+    pub fn workspace_cwd(&self) -> Option<&str> {
+        self.thread()
+            .and_then(|t| t.worktree_path.as_deref())
+            .or_else(|| self.project().map(|p| p.workspace_root.as_str()))
+    }
+
+    pub fn toggle_sidebar(&mut self, tx: &mut Tx) {
+        if self.tools.active.is_some() && (self.tools.compact || self.tools.maximized) {
+            self.hide_tools(tx);
+            self.sidebar = true;
+        } else {
+            self.sidebar = !self.sidebar;
+        }
+    }
+
+    pub fn hide_tools(&mut self, tx: &mut Tx) {
+        self.release_files();
+        self.release_review();
+        self.tools.active = None;
+        self.tools.maximized = false;
+        tx.focus("composer", false);
+    }
+
     pub fn project(&self) -> Option<&Project> {
         self.workspace
             .projects
@@ -272,6 +311,7 @@ impl State {
             });
             self.switch_terminal(tx);
             self.switch_files();
+            self.switch_review();
             self.details = Details {
                 loading: self.target.thread.is_some(),
                 ..Details::default()
@@ -386,6 +426,7 @@ impl State {
         let pending = self.pending.take_if(|p| p.id == id);
         if let Some(message) = error {
             self.files.failed(Some(id), &message);
+            self.review.failed(Some(id), &message);
             self.error = Some(message);
             return;
         }
@@ -435,6 +476,7 @@ impl State {
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
+            Event::Review(reply) => self.review_reply(reply),
             Event::Files(reply) => self.file_reply(reply, tx),
             Event::Terminal(frame) => self.terminal_output(frame, tx),
             Event::Connection { status, error } => {
@@ -464,6 +506,7 @@ impl State {
                         tx.focus("composer", false);
                     }
                     self.switch_files();
+                    self.switch_review();
                 }
             }
             Event::Providers {
@@ -517,6 +560,7 @@ impl State {
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
                 self.files.failed(None, &message);
+                self.review.failed(None, &message);
                 self.error = Some(message);
                 self.connection = "offline".into();
                 self.live = false;

@@ -281,6 +281,30 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
         }
     }
     if s.project().is_some() {
+        for (key, title, page) in [
+            (
+                "palette-diff",
+                "Review changes",
+                crate::review::Page::Changes,
+            ),
+            (
+                "palette-history",
+                "Commit history",
+                crate::review::Page::History,
+            ),
+            (
+                "palette-branches",
+                "Switch or create branch",
+                crate::review::Page::Branches,
+            ),
+        ] {
+            if title.to_lowercase().contains(&query) {
+                list = list.child(
+                    line(t, key, title, false)
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.show_review(page, tx)),
+                );
+            }
+        }
         for (key, title, mode) in [
             ("palette-files", "Browse files", Mode::Browse),
             ("palette-find", "Find file", Mode::Find),

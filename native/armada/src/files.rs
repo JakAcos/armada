@@ -1,4 +1,4 @@
-use crate::state::{Panel, State};
+use crate::state::{Panel, State, Tool};
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
 use serde_json::json;
@@ -231,13 +231,7 @@ impl Files {
 }
 
 impl State {
-    pub fn workspace_cwd(&self) -> Option<&str> {
-        self.thread()
-            .and_then(|t| t.worktree_path.as_deref())
-            .or_else(|| self.project().map(|p| p.workspace_root.as_str()))
-    }
-
-    fn release_files(&mut self) {
+    pub fn release_files(&mut self) {
         let read = self.files.read.take();
         let query = self.files.loading.take();
         self.release(read.map(|r| r.id));
@@ -266,6 +260,7 @@ impl State {
     pub fn show_files(&mut self, mode: Mode, tx: &mut Tx) {
         self.panel = Panel::Closed;
         self.release_files();
+        self.release_review();
         self.tools.active = Some(Tool::Files);
         let cwd = self.workspace_cwd().unwrap_or_default().to_owned();
         if self.files.cwd != cwd {
@@ -294,28 +289,12 @@ impl State {
         }
     }
 
-    pub fn toggle_sidebar(&mut self, tx: &mut Tx) {
-        if self.tools.active.is_some() && (self.tools.compact || self.tools.maximized) {
-            self.hide_tools(tx);
-            self.sidebar = true;
-        } else {
-            self.sidebar = !self.sidebar;
-        }
-    }
-
     pub fn toggle_files(&mut self, tx: &mut Tx) {
         if self.tools.active == Some(Tool::Files) {
             self.hide_tools(tx);
         } else {
             self.show_files(self.files.mode, tx);
         }
-    }
-
-    pub fn hide_tools(&mut self, tx: &mut Tx) {
-        self.release_files();
-        self.tools.active = None;
-        self.tools.maximized = false;
-        tx.focus("composer", false);
     }
 
     pub fn browse_directory(&mut self, directory: String, tx: &mut Tx) {
@@ -404,6 +383,7 @@ impl State {
 
     pub fn open_file(&mut self, path: String, line: Option<usize>, tx: &mut Tx) {
         self.switch_files();
+        self.release_review();
         self.tools.active = Some(Tool::Files);
         if let Some(index) = self.files.find(&path) {
             if let Some(n) = line {
@@ -606,19 +586,6 @@ impl State {
             }
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Tool {
-    Files,
-}
-
-#[derive(Default)]
-pub struct Tools {
-    pub active: Option<Tool>,
-    pub maximized: bool,
-    pub width: Option<f32>,
-    pub compact: bool,
 }
 
 #[cfg(test)]
