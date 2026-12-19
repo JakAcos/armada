@@ -355,6 +355,7 @@ impl State {
         self.catalog_target = None;
         self.suggestion = Default::default();
         self.providers.clear();
+        self.provider_settings = Default::default();
         self.fresh_context = false;
         self.default_model = None;
         self.default_access = "approval-required".into();

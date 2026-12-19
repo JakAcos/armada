@@ -1,7 +1,7 @@
 use super::*;
 use crate::terminal::{
     Pane,
-    screen::{Grid, color},
+    screen::{Grid, Screen, color},
 };
 use alacritty_terminal::{
     index::{Column, Line, Point},
@@ -25,7 +25,7 @@ static TRASH: Icon = Icon {
     view: 24.,
     body: r#"<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
-const LINE: f32 = 18.;
+pub(super) const LINE: f32 = 18.;
 
 fn rgb(value: Rgb) -> Color {
     Color::srgb_u8(value.r, value.g, value.b)
@@ -57,7 +57,7 @@ impl Style {
     }
 }
 
-fn screen(pane: &Pane, index: usize) -> El {
+pub(super) fn metrics() -> (TextStyle, f32) {
     let font = TextStyle::new(13., 430.).mono().lh(LINE);
     let advance = rune::text::ascii_metrics(font)
         .map(|(advance, _, _)| advance[(b'0' - b' ') as usize])
@@ -68,7 +68,11 @@ fn screen(pane: &Pane, index: usize) -> El {
                 .max(10.)
                 / 10.
         });
-    let mut body = col()
+    (font, advance)
+}
+fn screen(pane: &Pane, index: usize) -> El {
+    let (font, advance) = metrics();
+    let body = col()
         .key(pane.key())
         .role("textbox")
         .label("Shell input and output")
@@ -93,7 +97,23 @@ fn screen(pane: &Pane, index: usize) -> El {
         .on_paste(|s: &mut State, text, _| s.paste_terminal(text))
         .on_drag(move |s: &mut State, drag, tx| s.terminal_drag(index, drag, tx, advance, LINE))
         .on_wheel(move |s: &mut State, event, _| s.terminal_wheel(index, event, advance, LINE));
-    let screen = &pane.screen;
+    cells(
+        body,
+        &pane.screen,
+        font,
+        advance,
+        pane.status == "running",
+        pane.focused,
+    )
+}
+pub(super) fn cells(
+    mut body: El,
+    screen: &Screen,
+    font: TextStyle,
+    advance: f32,
+    running: bool,
+    focused: bool,
+) -> El {
     let content = screen.term.renderable_content();
     let grid = screen.term.grid();
     for y in 0..screen.size.rows {
@@ -121,9 +141,9 @@ fn screen(pane: &Pane, index: usize) -> El {
                 fg = Color::WHITE;
             } else if point == content.cursor.point
                 && content.cursor.shape != CursorShape::Hidden
-                && pane.status == "running"
+                && running
             {
-                bg = Color::srgb(if pane.focused { 0xaec9ff } else { 0x646e83 });
+                bg = Color::srgb(if focused { 0xaec9ff } else { 0x646e83 });
                 fg = Color::srgb(0x151820);
             }
             let style = Style {

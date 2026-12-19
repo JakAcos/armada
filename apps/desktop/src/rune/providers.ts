@@ -207,7 +207,21 @@ export function make({ environmentId, registry, server }: Clients, primary: Envi
           registry,
           server.providerAuthState({ environmentId, input: request.input }),
         ).pipe(
-          Stream.map((auth) => reply({ auth })),
+          Stream.map((auth) => {
+            const step = auth.interaction;
+            if (step?.type !== "browser") return reply({ auth });
+            const url = URL.parse(step.url);
+            if (
+              !url ||
+              url.username ||
+              url.password ||
+              (url.protocol !== "http:" && url.protocol !== "https:")
+            )
+              return reply({ error: "This provider supplied an invalid sign-in link." });
+            return reply({
+              auth: { ...auth, interaction: { ...step, url: url.href, origin: url.origin } },
+            });
+          }),
           Stream.catch(failed),
         );
       default:
