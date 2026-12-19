@@ -2604,7 +2604,7 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
-const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet")(function* (
+export const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet")(function* (
   sourcePng: string,
   targetIcns: string,
   tmpRoot: string,
