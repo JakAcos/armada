@@ -34,6 +34,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
+import { runBackendProcess } from "./DesktopBackendProcess.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -419,7 +420,7 @@ describe("DesktopBackendManager", () => {
         ),
       );
 
-      const runFiber = yield* DesktopBackendManager.runBackendProcess({
+      const runFiber = yield* runBackendProcess({
         ...baseConfig,
         desktopTelemetryStream: Stream.empty,
         onExitObserved: () => Deferred.succeed(exitObserved, void 0).pipe(Effect.asVoid),
@@ -527,7 +528,7 @@ describe("DesktopBackendManager", () => {
         httpClientLayer,
       );
       yield* Effect.gen(function* () {
-        const backend = yield* DesktopBackendManager.runBackendProcess({
+        const backend = yield* runBackendProcess({
           ...pollingConfig,
           executablePath: "wsl.exe",
           httpBaseUrl: new URL("http://172.27.0.99:3773"),
