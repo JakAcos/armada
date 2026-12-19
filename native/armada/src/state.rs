@@ -28,6 +28,7 @@ pub enum Panel {
     RenameProject,
     Workspace,
     Actions,
+    Organize,
     Palette,
     Quit,
 }
@@ -419,6 +420,7 @@ impl State {
         Some(self.next_id)
     }
     pub fn close_panel(&mut self) {
+        self.library.organizer = Default::default();
         self.cancel_rewind();
         if self.panel == Panel::Providers {
             self.hide_providers();
@@ -476,7 +478,8 @@ impl State {
     pub fn switch(&mut self, target: Target, tx: &mut Tx) {
         self.close_panel();
         self.error = None;
-        if self.target != target {
+        let changed = self.target != target;
+        if changed {
             let old = std::mem::take(&mut self.draft);
             if !self.target.project.is_empty() {
                 self.drafts.insert(self.target.clone(), old);
@@ -510,12 +513,21 @@ impl State {
             self.answer.clear();
             self.dispatch = "auto".into();
             self.command(json!({"action":"select","threadId":self.target.thread}));
-            if self.target.thread.is_some() && !self.thread().is_some_and(|t| t.archived) {
-                self.thread_action("visit");
-            }
+        }
+        if changed || self.thread().is_some_and(|thread| thread.unread) {
+            self.visit_thread();
         }
         tx.focus("composer", false);
         tx.scroll_to_bottom("conversation");
+    }
+    fn visit_thread(&mut self) {
+        if self.workspace.operate
+            && self.live
+            && let Some(thread) = self.thread()
+            && !thread.archived
+        {
+            self.command(json!({"action":"visit","threadId":thread.id}));
+        }
     }
     pub fn select_thread(&mut self, id: String, tx: &mut Tx) {
         self.alerts.dismiss(&id);
@@ -789,8 +801,12 @@ impl State {
                 }
                 if let Some(data) = data {
                     let was_archived = self.thread().map(|t| t.archived);
+                    let gained_access = !self.workspace.operate && data.operate;
                     self.workspace = data;
                     if self.live {
+                        if gained_access {
+                            self.visit_thread();
+                        }
                         match (was_archived, self.thread().map(|t| t.archived)) {
                             (Some(true), Some(false)) => {
                                 self.archived = false;
@@ -846,7 +862,10 @@ impl State {
                     return;
                 }
                 if status == "deleted" {
+                    let deleted = self.target.clone();
                     self.new_thread(self.target.project.clone(), tx);
+                    self.drafts.remove(&deleted);
+                    self.profile_changed();
                     return;
                 }
                 if error.is_some() {
@@ -881,11 +900,15 @@ impl State {
             Event::Result {
                 id,
                 paired,
+                snooze,
                 ssh_hosts,
                 thread_id,
                 project_id,
                 error,
             } => {
+                if self.organization_result(id, snooze, error.as_deref()) {
+                    return;
+                }
                 if self.connections.request == Some(id) {
                     if let Some(hosts) = ssh_hosts {
                         self.connections.discovered = hosts;
@@ -904,7 +927,7 @@ impl State {
                 self.devices = Default::default();
                 if matches!(
                     self.panel,
-                    Panel::Devices | Panel::Network | Panel::Providers
+                    Panel::Devices | Panel::Network | Panel::Providers | Panel::Organize
                 ) {
                     self.panel = Panel::Closed;
                 }
@@ -937,7 +960,7 @@ mod tests {
         let mut state = State::default();
         state.target.project = "project".into();
         state.live = true;
-        state.workspace = serde_json::from_value(json!({"projects":[{
+        state.workspace = serde_json::from_value(json!({"operate":true,"projects":[{
             "id":"project","title":"Armada","workspaceRoot":"/work","pinned":false,"archived":false
         },{
             "id":"second","title":"Other","workspaceRoot":"/another","pinned":false,"archived":false
@@ -1019,6 +1042,13 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.can_send());
         assert_eq!(rt.state.draft.attachments.len(), 1);
+        rt.update(|s, _| s.workspace.operate = false);
+        rt.frame(0.);
+        assert!(!rt.state.can_send());
+        assert!(rt.find("composer").is_none());
+        rt.update(|s, _| s.workspace.operate = true);
+        rt.frame(0.);
+        assert!(rt.state.can_send());
         let id = rt.state.draft.attachments[0].id;
         let remove = rt.find(&format!("detach-{id}")).expect("remove file");
         rt.pointer_down(remove.0, remove.1);
@@ -1113,6 +1143,42 @@ mod tests {
     }
 
     #[test]
+    fn folding_a_group_keeps_its_snoozed_members_in_their_own_section() {
+        let mut rt = runtime();
+        rt.update(|s, _| {
+            s.sidebar = true;
+            s.workspace.groups = true;
+            for (id, snooze) in [("active", None), ("later", Some(999_999))] {
+                s.workspace.threads.push(
+                    serde_json::from_value(json!({
+                        "id": id, "projectId":"project", "title":id, "snoozedUntil":snooze,
+                        "group":{"id":"team","name":"Release"}, "runtimeMode":"approval-required",
+                        "interactionMode":"default","status":"completed","updatedAt":50,
+                        "modelSelection":{"instanceId":"test","model":"test"},
+                        "archived":false,"pinned":false,"settled":false,"attention":false
+                    }))
+                    .unwrap(),
+                );
+            }
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        assert!(rt.find("thread-active").is_some() && rt.find("thread-later").is_some());
+        let (x, y) = rt.find("thread-group-project-team").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        rt.settle_all();
+        assert!(rt.find("thread-active").is_none());
+        assert!(rt.find("thread-later").is_some());
+        rt.update(|s, _| s.workspace.groups = false);
+        rt.frame(0.);
+        rt.settle_all();
+        assert!(rt.find("thread-active").is_some());
+        assert!(rt.find("thread-group-project-team").is_none());
+    }
+
+    #[test]
     fn evicting_a_search_row_does_not_archive_the_conversation() {
         let mut rt = runtime();
         rt.update(|s,tx|{
@@ -1133,6 +1199,17 @@ mod tests {
             s.receive(workspace(json!([row])),tx);
             assert_eq!(s.draft.input.text,"keep this draft");
             assert_eq!(s.thread().unwrap().title,"Old match");
+            s.workspace.operate=true;
+            s.organize();
+            s.library.organizer.pending=Some(234);
+            s.new_thread("project".into(),tx);
+            s.select_thread("old".into(),tx);
+            s.organize();
+            s.library.organizer.tag.insert("another");
+            assert!(!s.organization_result(234,None,Some("out of date")));
+            assert!(s.library.organizer.error.is_none());
+            assert_eq!(s.library.organizer.tag.text,"another");
+            s.close_panel();
 
             let mut archived = workspace(json!([]));
             if let Event::Shell{data:Some(data),..}=&mut archived{data.removed=Some("old".into());}

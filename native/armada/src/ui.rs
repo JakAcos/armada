@@ -10,6 +10,7 @@ mod find;
 mod media;
 mod messages;
 mod network;
+mod organize;
 mod panels;
 mod providers;
 mod queue;

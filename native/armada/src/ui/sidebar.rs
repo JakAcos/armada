@@ -45,6 +45,7 @@ fn filters(s: &State, t: Theme) -> El {
         let mut menu = col().w_full().px(12.).gap(2.);
         for pick in [
             Filter::All,
+            Filter::Active,
             Filter::Unread,
             Filter::Working,
             Filter::Snoozed,
@@ -129,8 +130,25 @@ fn thread_row(s: &State, t: Theme, thread: &Thread) -> El {
                     .wrap()
                     .max_lines(3),
             );
-    } else if let Some(group) = &thread.group {
-        copy = copy.child(label(&group.name, 11.5, 490., t.muted).truncate());
+    } else if !thread.tags.is_empty() || thread.woke {
+        let mut meta = thread
+            .tags
+            .iter()
+            .map(|tag| format!("#{tag}"))
+            .collect::<Vec<_>>();
+        if thread.woke {
+            meta.insert(0, "Woke".into());
+        }
+        copy = copy.child(
+            label(
+                meta.join("   "),
+                11.5,
+                490.,
+                if thread.woke { t.accent } else { t.muted },
+            )
+            .w_full()
+            .truncate(),
+        );
     }
     row()
         .key(format!("thread-{id}"))
@@ -273,6 +291,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
         found = true;
         threads.sort_by_key(|thread| {
             (
+                thread.section(),
                 !s.library.matches.contains_key(&thread.id),
                 !thread.pinned,
                 std::cmp::Reverse(thread.updated_at),
@@ -341,8 +360,88 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                 ),
         );
         if !collapsed {
+            let mut members: HashMap<(&str, &str), Vec<&Thread>> = HashMap::new();
+            if s.workspace.groups {
+                for thread in &threads {
+                    if let Some(g) = &thread.group {
+                        members
+                            .entry((thread.section(), &g.id))
+                            .or_default()
+                            .push(thread);
+                    }
+                }
+            }
+            let mut current = "";
             for thread in threads {
-                group = group.child(thread_row(s, t, thread));
+                let section = thread.section();
+                if current != section && !s.archived {
+                    current = section;
+                    group = group.child(
+                        label(section, 11.5, 590., t.muted)
+                            .key(format!("section-{}-{section}", p.id))
+                            .pl(10.)
+                            .pt(9.)
+                            .pb(3.),
+                    );
+                }
+                let Some(g) = thread.group.as_ref().filter(|_| s.workspace.groups) else {
+                    group = group.child(thread_row(s, t, thread));
+                    continue;
+                };
+                let Some(items) = members.remove(&(section, g.id.as_str())) else {
+                    continue;
+                };
+                let key = (p.id.clone(), g.id.clone(), section);
+                let folded = query.is_empty() && s.library.folded.contains(&key);
+                group = group.child(
+                    row()
+                        .w_full()
+                        .py(6.)
+                        .gap(6.)
+                        .pl(10.)
+                        .pr(8.)
+                        .center_y()
+                        .key(format!("thread-group{section}-{}-{}", p.id, g.id))
+                        .role("button")
+                        .label(format!("Toggle {}", g.name))
+                        .focusable(true)
+                        .radius(7.)
+                        .hover_fill(t.hover)
+                        .child(
+                            icon(
+                                if folded {
+                                    &ic::CHEVRON_RIGHT
+                                } else {
+                                    &ic::CHEVRON_DOWN
+                                },
+                                13.,
+                            )
+                            .color(t.muted),
+                        )
+                        .child(
+                            label(&g.name, 12.5, 600., t.ink)
+                                .grow(1.)
+                                .shrink()
+                                .truncate(),
+                        )
+                        .child(label(items.len().to_string(), 11.5, 460., t.muted))
+                        .on_press(move |s: &mut State| {
+                            if !s.library.folded.remove(&key) {
+                                s.library.folded.insert(key.clone());
+                            }
+                        }),
+                );
+                if !folded {
+                    let mut subset = col()
+                        .key(format!("members{section}-{}-{}", p.id, g.id))
+                        .w_full()
+                        .pl(10.)
+                        .gap(1.);
+                    for member in items {
+                        subset = subset.child(thread_row(s, t, member));
+                    }
+                    group = group.child(subset);
+                }
             }
         }
         list = list.child(group);

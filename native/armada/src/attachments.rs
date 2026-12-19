@@ -147,6 +147,7 @@ fn stage_png(image: &ClipboardImage, id: Uuid) -> std::io::Result<TempDir> {
 impl State {
     pub fn can_attach(&self) -> bool {
         self.project().is_some()
+            && (!self.live || self.workspace.operate)
             && !self.rewinding()
             && !self.thread().is_some_and(|thread| thread.archived)
             && !self.editing().is_some_and(crate::queue::Edit::saving)

@@ -77,6 +77,10 @@ pub struct Thread {
     pub pinned: bool,
     pub settled: bool,
     pub snoozed_until: Option<i64>,
+    #[serde(default)]
+    pub can_snooze: bool,
+    #[serde(default)]
+    pub woke: bool,
     pub attention: bool,
     #[serde(default)]
     pub hidden: bool,
@@ -90,14 +94,20 @@ pub struct Thread {
     pub error: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct Group {
+    pub id: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Value>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Workspace {
+    pub operate: bool,
+    pub configure: bool,
+    pub groups: bool,
     pub removed: Option<String>,
     pub older: usize,
     pub paging: String,
@@ -288,6 +298,7 @@ pub enum Event {
     Result {
         id: u64,
         paired: Option<String>,
+        snooze: Option<crate::library::Options>,
         ssh_hosts: Option<Vec<crate::connections::Host>>,
         thread_id: Option<String>,
         project_id: Option<String>,

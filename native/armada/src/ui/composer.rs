@@ -55,6 +55,14 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
     if s.target.thread.is_some() && s.thread().is_none() {
         return el();
     }
+    if s.live && !s.workspace.operate {
+        return row().center().w_full().padding(18.).child(label(
+            "Read-only access to conversations",
+            13.,
+            480.,
+            t.muted,
+        ));
+    }
     if s.thread().is_some_and(|thread| thread.archived) {
         return row().center().w_full().padding(22.).child(
             t.primary("unarchive", "Restore thread")

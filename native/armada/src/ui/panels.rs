@@ -1,7 +1,12 @@
 use super::*;
 use crate::protocol::Model;
 
-fn line(t: Theme, key: impl rune::IntoMemoKey, title: impl Into<String>, checked: bool) -> El {
+pub(super) fn line(
+    t: Theme,
+    key: impl rune::IntoMemoKey,
+    title: impl Into<String>,
+    checked: bool,
+) -> El {
     let title = title.into();
     row()
         .key(key)
@@ -328,6 +333,38 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_related(id.clone(), tx)),
         );
     }
+    if !s.workspace.operate {
+        return list.child(
+            label(
+                "This connection has read-only access to conversations.",
+                12.5,
+                450.,
+                t.muted,
+            )
+            .w_full()
+            .wrap()
+            .padding(9.),
+        );
+    }
+    if !thread.archived {
+        list =
+            list.child(line(t, "thread-tags", "Tags and groups", false).on_press(State::organize));
+        if thread.can_snooze || thread.snoozed_until.is_some() {
+            list = list.child(
+                line(
+                    t,
+                    "thread-snooze",
+                    if thread.snoozed_until.is_some() {
+                        "Change snooze or wake now"
+                    } else {
+                        "Snooze"
+                    },
+                    false,
+                )
+                .on_press(State::snooze_menu),
+            );
+        }
+    }
     list = list.child(line(t, "rename", "Rename thread", false).on_press(
         |s: &mut State, tx: &mut Tx| {
             s.panel = Panel::Rename;
@@ -336,10 +373,15 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
         },
     ));
     if !s.busy() {
-        list = list.child(
-            line(t, "restart-session", "Restart agent session", false)
-                .on_press(|s: &mut State| s.thread_action("restartSession")),
-        );
+        list = list
+            .child(
+                line(t, "regenerate-title", "Regenerate title", false)
+                    .on_press(|s: &mut State| s.thread_action("regenerateTitle")),
+            )
+            .child(
+                line(t, "restart-session", "Restart agent session", false)
+                    .on_press(|s: &mut State| s.thread_action("restartSession")),
+            );
     }
     for (action, title) in [
         if thread.pinned {
@@ -365,11 +407,32 @@ fn actions(s: &State, t: Theme, mut list: El) -> El {
             line(t, action, title, false).on_press(move |s: &mut State| s.thread_action(action)),
         );
     }
+    if !s.busy() && !s.sending() {
+        list = list.child(
+            line(t, "delete-thread", "Delete conversation…", false).on_press(State::confirm_delete),
+        );
+    }
     list
 }
 
 fn palette(s: &State, t: Theme, mut list: El) -> El {
     let query = s.field.text.to_lowercase();
+    if s.workspace.operate
+        && let Some(thread) = s.thread()
+        && !thread.archived
+    {
+        if "tags and groups organize".contains(&query) {
+            list = list.child(
+                line(t, "palette-organize", "Tags and groups", false).on_press(State::organize),
+            );
+        }
+        if "snooze wake".contains(&query) && (thread.can_snooze || thread.snoozed_until.is_some()) {
+            list = list.child(
+                line(t, "palette-snooze", "Snooze or wake thread", false)
+                    .on_press(State::snooze_menu),
+            );
+        }
+    }
     if "search threads and messages".contains(&query) {
         list = list.child(
             line(t, "search-threads", "Search threads and messages", false)
@@ -396,7 +459,11 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
             ),
         );
     }
-    if s.thread().is_some() && !s.busy() && "restart agent session".contains(&query) {
+    if s.workspace.operate
+        && s.thread().is_some()
+        && !s.busy()
+        && "restart agent session".contains(&query)
+    {
         list = list.child(
             line(t, "palette-restart-session", "Restart agent session", false)
                 .on_press(|s: &mut State| s.thread_action("restartSession")),
@@ -690,6 +757,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::RenameProject => ("Project settings", Some("Project name")),
         Panel::Workspace => ("Workspace", None),
         Panel::Actions => ("Thread actions", None),
+        Panel::Organize => (s.library.organizer.page.title(), None),
         Panel::Quit => ("Unsaved changes", None),
         Panel::Palette => ("Commands and threads", Some("Search commands and threads")),
         Panel::Closed => return el(),
@@ -724,7 +792,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         );
     if matches!(
         panel,
-        Panel::SshLogin | Panel::Connections | Panel::Devices | Panel::Network
+        Panel::SshLogin | Panel::Connections | Panel::Devices | Panel::Network | Panel::Organize
     ) {
         content = content.modal_tx(true, close).on_escape(close);
     } else if panel == Panel::Providers {
@@ -764,6 +832,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),
         Panel::Actions => actions(s, t, list),
+        Panel::Organize => super::organize::view(s, t, list),
         Panel::Palette => palette(s, t, list),
         Panel::Rewind => rewind(s, t, list),
         Panel::Quit => {
@@ -857,6 +926,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         col()
             .key(if panel == Panel::Providers {
                 s.provider_settings.scroll_key()
+            } else if panel == Panel::Organize {
+                s.library.organizer.page.title()
             } else if panel == Panel::Devices {
                 super::devices::scroll_key(&s.devices.page)
             } else if panel == Panel::Network && s.network.change.is_some() {
