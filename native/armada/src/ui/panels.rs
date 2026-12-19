@@ -1,5 +1,4 @@
 use super::*;
-use crate::protocol::Model;
 
 pub(super) fn line(
     t: Theme,
@@ -34,7 +33,7 @@ pub(super) fn line(
         })
 }
 
-fn close(s: &mut State, tx: &mut Tx) {
+pub(super) fn close(s: &mut State, tx: &mut Tx) {
     if s.cli.saving()
         || s.export.pending.is_some()
         || s.peers.pending.is_some()
@@ -59,9 +58,11 @@ fn close(s: &mut State, tx: &mut Tx) {
     tx.focus("composer", false);
 }
 pub(super) fn submit(s: &mut State, tx: &mut Tx) {
-    if s.panel == Panel::Palette {
-        super::palette::submit(s, tx);
-        return;
+    match s.panel {
+        Panel::Palette => return palette::submit(s, tx),
+        Panel::Models => return models::submit(s, tx),
+        Panel::Commands => return catalog::submit(s, tx),
+        _ => {}
     }
     let title = s.field.text.trim();
     if title.is_empty() {
@@ -85,125 +86,9 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
         }
         Panel::Project => s.submit_project(tx),
         Panel::Attach => s.attach_paths(&[title.into()], tx),
-        Panel::Commands => {
-            let Some(item) = s.commands(title).next() else {
-                return;
-            };
-            s.insert_command(&item.insert, tx);
-            return;
-        }
         _ => return,
     }
     close(s, tx);
-}
-
-pub(super) fn models(s: &State, t: Theme, mut list: El) -> El {
-    let task = s.panel == Panel::Tasks;
-    let (selected, query, project, catalog) = if task {
-        (
-            s.tasks.form.model_selection.clone(),
-            s.tasks.query.text.to_lowercase(),
-            &s.tasks.form.project_id,
-            &s.tasks.catalog,
-        )
-    } else {
-        (
-            s.model(),
-            s.field.text.to_lowercase(),
-            &s.target.project,
-            &s.catalog,
-        )
-    };
-    for provider in &s.providers {
-        if !provider.enabled_for(project) {
-            continue;
-        }
-        let models = catalog
-            .models(provider)
-            .iter()
-            .filter(|m| {
-                format!("{} {} {}", provider.name, m.slug, m.name)
-                    .to_lowercase()
-                    .contains(&query)
-            })
-            .collect::<Vec<_>>();
-        if !query.is_empty() && models.is_empty() && !provider.name.to_lowercase().contains(&query)
-        {
-            continue;
-        }
-        list = list.child(
-            row()
-                .w_full()
-                .gap(8.)
-                .center_y()
-                .h(30.)
-                .px(9.)
-                .child(dot(if provider.status == "ready" {
-                    t.ok
-                } else {
-                    t.warning
-                }))
-                .child(label(&provider.name, 12.5, 620., t.muted)),
-        );
-        if !task && (!provider.installed || provider.status != "ready") {
-            let id = provider.id.clone();
-            list = list.child(
-                t.button(format!("setup-{id}"), format!("Set up {}", provider.name))
-                    .on_press(move |s: &mut State| {
-                        s.show_providers();
-                        if s.panel == Panel::Providers {
-                            s.provider_settings.selected = Some(id.clone());
-                            s.provider_page(crate::providers::Page::Detail);
-                        }
-                    }),
-            );
-        }
-        if models.is_empty() {
-            list = list.child(
-                label(
-                    provider.message.as_deref().unwrap_or("No models available"),
-                    12.,
-                    440.,
-                    t.muted,
-                )
-                .w_full()
-                .wrap()
-                .px(9.),
-            );
-        }
-        for model in models {
-            let pick = Model {
-                instance_id: provider.id.clone(),
-                model: model.slug.clone(),
-                options: Vec::new(),
-            };
-            let active = selected
-                .as_ref()
-                .is_some_and(|m| m.instance_id == pick.instance_id && m.model == pick.model);
-            list = list.child(
-                line(
-                    t,
-                    format!("model-{}-{}", pick.instance_id, pick.model),
-                    &model.name,
-                    active,
-                )
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    if task {
-                        if !active {
-                            s.task_model(pick.clone())
-                        }
-                        s.task_back(tx);
-                    } else {
-                        if !active {
-                            s.pick_model(pick.clone())
-                        }
-                        close(s, tx);
-                    }
-                }),
-            );
-        }
-    }
-    list
 }
 
 fn access(s: &State, t: Theme, mut list: El) -> El {
@@ -785,8 +670,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 .border(1., t.line)
                 .fill(t.bg)
                 .on_edit(|s: &mut State| &mut s.field)
-                .on_key_preview(super::palette::navigate)
-                .on_input_change(super::palette::changed)
+                .on_key_preview(picker::navigate)
+                .on_input_change(picker::changed)
                 .on_submit(submit),
         );
     }
@@ -794,7 +679,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     let list = match panel {
         Panel::Private => super::private_input::view(s, t, list),
         Panel::SshLogin => super::connections::login(s, t, list),
-        Panel::Models => models(s, t, list),
+        Panel::Models => models::view(s, t, list),
         Panel::Traits => super::catalog::traits(s, t, list),
         Panel::Commands => super::catalog::commands(s, t, list),
         Panel::Access => access(s, t, list),

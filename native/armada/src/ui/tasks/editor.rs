@@ -527,7 +527,16 @@ pub(super) fn view(s: &State, t: Theme, data: &Snapshot, mut list: El) -> El {
             }
             list
         }
-        Page::Model => panels::models(s, t, list.child(search(s, t))),
+        Page::Model => models::view(
+            s,
+            t,
+            list.child(
+                search(s, t)
+                    .on_input_change(picker::changed)
+                    .on_key_preview(picker::navigate)
+                    .on_submit(models::submit),
+            ),
+        ),
         Page::Traits => catalog::traits(s, t, list),
         Page::Review => review(s, t, list),
         _ => list,

@@ -141,6 +141,7 @@ pub struct Tasks {
     pub form: Box<Form>,
     pub catalog: Catalog,
     pub query: TextEdit,
+    pub model_key: Option<String>,
     pub review: Option<Review>,
     pub deliveries: Vec<Delivery>,
     pub delivery: Option<Delivery>,
@@ -169,6 +170,7 @@ impl Tasks {
     }
     pub fn go(&mut self, page: Page) {
         self.query = TextEdit::default();
+        self.model_key = None;
         self.error = None;
         self.message = None;
         self.page = page;

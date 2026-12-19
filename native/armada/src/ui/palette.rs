@@ -1,6 +1,5 @@
 use super::*;
 use crate::{review::Page as Review, shell::Zoom};
-use rune::{Key, KeyEvent};
 use std::borrow::Cow;
 
 #[derive(Clone)]
@@ -423,51 +422,20 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
     rows
 }
 
-fn active(s: &State, rows: &[Choice<'_>]) -> Option<usize> {
-    if let Some(key) = &s.palette_key {
-        rows.iter().position(|row| row.key == key.as_str())
-    } else {
-        (!rows.is_empty()).then_some(0)
-    }
+pub(super) fn keys(s: &State) -> Vec<String> {
+    choices(s)
+        .into_iter()
+        .map(|item| item.key.into_owned())
+        .collect()
 }
-
-pub(super) fn changed(s: &mut State, tx: &mut Tx) {
-    if s.panel == Panel::Palette {
-        s.palette_key = None;
-        tx.scroll_to_y("panel-scroll", 0.);
-    }
-}
-
-pub(super) fn navigate(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.panel != Panel::Palette
-        || !matches!(key.key, Key::Up | Key::Down)
-        || key.mods.primary()
-        || key.mods.alt
-    {
-        return false;
-    }
-    let rows = choices(s);
-    if rows.is_empty() {
-        return true;
-    }
-    let next = match (active(s, &rows), key.key == Key::Down) {
-        (Some(i), true) => (i + 1) % rows.len(),
-        (Some(i), false) => (i + rows.len() - 1) % rows.len(),
-        (None, true) => 0,
-        (None, false) => rows.len() - 1,
-    };
-    let selected = rows[next].key.to_string();
-    tx.scroll_into_view_in("panel-scroll", &selected);
-    s.palette_key = Some(selected);
-    true
-}
-
 pub(super) fn submit(s: &mut State, tx: &mut Tx) {
-    let rows = choices(s);
-    if let Some(i) = active(s, &rows)
-        && let Some(item) = rows.into_iter().nth(i)
-    {
-        item.action.run(s, tx);
+    let action = choices(s)
+        .into_iter()
+        .enumerate()
+        .find(|(index, item)| picker::highlighted(s, *index, &item.key))
+        .map(|(_, item)| item.action);
+    if let Some(action) = action {
+        action.run(s, tx)
     }
 }
 
@@ -477,10 +445,9 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
         return list
             .child(label("No matching commands or threads", 13., 460., t.muted).padding(10.));
     }
-    let active = active(s, &choices);
     let mut separated = false;
     for (index, item) in choices.into_iter().enumerate() {
-        let selected = Some(index) == active;
+        let selected = picker::highlighted(s, index, &item.key);
         let is_thread = matches!(item.action, Action::Thread(_));
         if is_thread && s.field.text.trim().is_empty() && !separated {
             list = list.child(t.separator().key("palette-threads"));
