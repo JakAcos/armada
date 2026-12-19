@@ -11,6 +11,7 @@ mod profile;
 mod protocol;
 mod queue;
 mod review;
+mod rewind;
 mod state;
 mod terminal;
 mod transport;
@@ -161,7 +162,10 @@ fn main() {
         });
     })
     .on_quit_request(|s, _| {
-        if s.files.tabs.iter().any(|f| f.dirty() || f.saving()) {
+        if s.pending_rewind.is_some() {
+            s.error = Some("Wait for the conversation to finish rewinding before quitting.".into());
+            rune::QuitResponse::Defer
+        } else if s.files.tabs.iter().any(|f| f.dirty() || f.saving()) {
             s.panel = Panel::Quit;
             rune::QuitResponse::Defer
         } else {

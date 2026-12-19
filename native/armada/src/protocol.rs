@@ -27,6 +27,8 @@ pub struct Provider {
     pub message: Option<String>,
     pub models: Vec<ModelInfo>,
     pub runtime_modes: Option<Vec<String>>,
+    #[serde(default)]
+    pub supports_rollback: bool,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +85,7 @@ pub struct Item {
     pub id: String,
     pub run_id: Option<String>,
     pub source_thread_id: Option<String>,
+    pub message_id: Option<String>,
     #[serde(default)]
     pub forkable: bool,
     #[serde(default)]
@@ -167,6 +170,7 @@ pub struct Patch {
     pub approvals: Vec<Approval>,
     pub user_inputs: Vec<Questionnaire>,
     pub turns: Option<Vec<crate::checkpoints::Turn>>,
+    pub rewindable: Option<std::collections::HashSet<String>>,
     pub queued: Option<Vec<crate::queue::QueuedRun>>,
     #[serde(default)]
     pub pending_fork_runs: Vec<String>,
@@ -191,6 +195,7 @@ pub enum Event {
     Files(crate::files::Reply),
     Review(crate::review::Reply),
     CheckpointDiff(crate::checkpoints::Reply),
+    Rewind(Box<crate::rewind::Reply>),
     Catalog(crate::catalog::Catalog),
     Completion(crate::completion::Reply),
     Terminals {

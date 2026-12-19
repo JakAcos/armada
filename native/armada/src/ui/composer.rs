@@ -205,7 +205,16 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
         )
         .child(spacer());
     if s.sending() {
-        footer = footer.child(label("Sending…", 11.5, 480., t.muted));
+        footer = footer.child(label(
+            if s.rewinding() {
+                "Rewinding…"
+            } else {
+                "Sending…"
+            },
+            11.5,
+            480.,
+            t.muted,
+        ));
     } else if available > 660. {
         footer = footer.child(label("Shift + Enter for a new line", 11.5, 400., t.muted));
     }

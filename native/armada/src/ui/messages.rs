@@ -104,6 +104,19 @@ fn message(s: &State, item: &Item, t: Theme) -> El {
                 );
             bubble = super::media::links(bubble, item, t);
             block = block.pt(8.).pb(2.).child(bubble);
+            if let Some(message) = item
+                .message_id
+                .as_ref()
+                .filter(|message| s.can_rewind(message))
+            {
+                let message = message.clone();
+                block = block.child(
+                    row().w_full().child(spacer()).child(
+                        t.chip(format!("rewind-{id}"), "Edit from here", &ic::CLOCK)
+                            .on_press(move |s: &mut State| s.preview_rewind(message.clone())),
+                    ),
+                );
+            }
         }
         "assistant_message" | "proposed_plan" => {
             if item.kind == "proposed_plan" {

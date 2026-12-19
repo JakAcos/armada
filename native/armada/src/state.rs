@@ -16,6 +16,7 @@ pub enum Panel {
     Attach,
     Attachment,
     SaveAttachment,
+    Rewind,
     Settings,
     Project,
     Rename,
@@ -76,6 +77,7 @@ pub struct Details {
     pub approvals: Vec<Approval>,
     pub questions: Vec<Questionnaire>,
     pub queue: Vec<crate::queue::QueuedRun>,
+    pub rewindable: HashSet<String>,
     pending_fork_runs: Vec<String>,
     pub loading: bool,
     pub has_more: bool,
@@ -131,6 +133,11 @@ impl Details {
         } else if patch.reset {
             self.queue.clear();
         }
+        if let Some(eligible) = patch.rewindable {
+            self.rewindable = eligible;
+        } else if patch.reset {
+            self.rewindable.clear();
+        }
         self.pending_fork_runs = patch.pending_fork_runs;
         true
     }
@@ -177,6 +184,8 @@ pub struct State {
     pub draft: Draft,
     pub queue_edits: HashMap<Target, crate::queue::Edit>,
     pub queue_busy: Option<u64>,
+    pub rewind: Option<crate::rewind::Request>,
+    pub pending_rewind: Option<crate::rewind::Pending>,
     pub search: TextEdit,
     pub field: TextEdit,
     pub feedback: TextEdit,
@@ -223,6 +232,8 @@ impl Default for State {
             draft: Draft::default(),
             queue_edits: HashMap::new(),
             queue_busy: None,
+            rewind: None,
+            pending_rewind: None,
             search: TextEdit::new(""),
             field: TextEdit::new(""),
             feedback: TextEdit::new(""),
@@ -318,10 +329,12 @@ impl State {
         self.thread().is_some_and(|t| t.active_run_id.is_some())
     }
     pub fn sending(&self) -> bool {
-        self.pending.is_some() || self.editing().is_some_and(crate::queue::Edit::saving)
+        self.rewinding()
+            || self.pending.is_some()
+            || self.editing().is_some_and(crate::queue::Edit::saving)
     }
     pub fn toggle(&mut self, panel: Panel) {
-        if self.preview.is_some() {
+        if self.preview.is_some() || self.rewind.is_some() {
             self.close_panel();
         }
         self.panel = if self.panel == panel {
@@ -534,6 +547,7 @@ impl State {
         if let Some(message) = error {
             self.files.failed(Some(id), &message);
             self.review.failed(Some(id), &message);
+            self.rewind_failure(Some(id));
             if self.checkpoints.read == Some(id) {
                 self.checkpoints.read = None;
                 self.checkpoints.error = Some(message.clone());
@@ -606,6 +620,7 @@ impl State {
             Event::Terminals { terminals } => self.terminal.tabs = terminals,
             Event::Review(reply) => self.review_reply(reply),
             Event::CheckpointDiff(reply) => self.checkpoint_reply(reply),
+            Event::Rewind(reply) => self.rewind_reply(*reply, tx),
             Event::Catalog(catalog) => self.receive_catalog(catalog),
             Event::Completion(reply) => self.complete(reply, tx),
             Event::Files(reply) => self.file_reply(reply, tx),
@@ -701,6 +716,7 @@ impl State {
             Event::Error { message } => self.error = Some(message),
             Event::Fatal { message } => {
                 self.queue_failed();
+                self.rewind_failure(None);
                 self.files.failed(None, &message);
                 self.review.failed(None, &message);
                 if self.checkpoints.read.take().is_some() {
