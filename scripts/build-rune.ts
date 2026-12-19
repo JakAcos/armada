@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/cli";
@@ -21,6 +22,22 @@ class RunePackageError extends Schema.TaggedError<RunePackageError>()("RunePacka
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
+
+const APP_ID = "com.jakacos.armada";
+
+const DESKTOP_ENTRY = [
+  "[Desktop Entry]",
+  "Type=Application",
+  "Name=Armada",
+  "Comment=Run and review coding agents",
+  "Exec=armada %U",
+  `Icon=${APP_ID}`,
+  "Terminal=false",
+  "Categories=Development;",
+  "MimeType=x-scheme-handler/armada;text/html;application/pdf;",
+  `StartupWMClass=${APP_ID}`,
+  "",
+].join("\n");
 
 const decodeSystem = Schema.decodeUnknownEffect(Schema.Literals(["linux", "darwin", "win32"]));
 const decodeArch = Schema.decodeUnknownEffect(Schema.Literals(["x64", "arm64"]));
@@ -145,16 +162,14 @@ const assemble = Effect.fn("rune.assemble")(function* () {
     yield* fs.writeFileString(
       path.join(root, "Contents/Info.plist"),
       Plist.build({
-        CFBundleIdentifier: "com.jakacos.armada",
+        CFBundleIdentifier: APP_ID,
         CFBundleName: "Armada",
         CFBundleExecutable: "armada",
         CFBundleIconFile: "Armada",
         CFBundleShortVersionString: version,
         CFBundleVersion: version,
         CFBundlePackageType: "APPL",
-        CFBundleURLTypes: [
-          { CFBundleURLName: "com.jakacos.armada", CFBundleURLSchemes: ["armada"] },
-        ],
+        CFBundleURLTypes: [{ CFBundleURLName: APP_ID, CFBundleURLSchemes: ["armada"] }],
         CFBundleDocumentTypes: [
           {
             CFBundleTypeName: "Web document",
@@ -178,6 +193,139 @@ const assemble = Effect.fn("rune.assemble")(function* () {
   const args = platform === "win" ? ["-a", "-c", "-f"] : ["-czf"];
   yield* runCommand(ChildProcess.make(tar, [...args, file, "-C", stage, name]), "Armada archive");
   yield* Effect.log("Built " + file);
+  if (platform === "linux") {
+    yield* packageLinux({
+      stage,
+      app: root,
+      icon: path.join(repoRoot, BRAND_ASSET_PATHS.productionLinuxIconPng),
+      output,
+      version,
+      arch,
+    });
+  }
+});
+
+const findTool = Effect.fn("rune.findTool")(function* (name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dirs = ((yield* HostProcess.Environment).PATH ?? "").split(":");
+  for (const dir of dirs.filter(Boolean)) {
+    if (yield* fs.exists(path.join(dir, name))) return path.join(dir, name);
+  }
+  return undefined;
+});
+
+const glibcFloor = Effect.fn("rune.glibcFloor")(function* (files: ReadonlyArray<string>) {
+  const fs = yield* FileSystem.FileSystem;
+  let minor = 0;
+  for (const file of files) {
+    const text = new TextDecoder("latin1").decode(yield* fs.readFile(file));
+    for (const [, v] of text.matchAll(/GLIBC_2\.(\d+)/g)) minor = Math.max(minor, Number(v));
+  }
+  return "2." + minor;
+});
+
+const normalizeModes = Effect.fn("rune.normalizeModes")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const entry of ["", ...(yield* fs.readDirectory(root, { recursive: true }))]) {
+    const file = path.join(root, entry);
+    const info = yield* fs.stat(file);
+    if ((info.mode & 0o022) === 0) continue;
+    // pnpm hard links staged files from its store; copy first so the store keeps its modes.
+    if (info.type === "File" && Option.getOrElse(info.nlink, () => 1n) > 1n) {
+      yield* fs.copyFile(file, file + ".copy");
+      yield* fs.rename(file + ".copy", file);
+    }
+    yield* fs.chmod(file, info.mode & 0o755);
+  }
+});
+
+// The app stays one folder in /usr/lib/armada so the executable still finds `runtime` beside it;
+// /usr/bin/armada is a link, and the kernel resolves it before the app reads its own path.
+const packageLinux = Effect.fn("rune.packageLinux")(function* (input: {
+  stage: string;
+  app: string;
+  icon: string;
+  output: string;
+  version: string;
+  arch: "x64" | "arm64";
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const tree = path.join(input.stage, "deb");
+  const usr = path.join(tree, "usr");
+  const lib = path.join(usr, "lib/armada");
+  const icons = path.join(usr, "share/icons/hicolor/512x512@2/apps");
+  const applications = path.join(usr, "share/applications");
+  for (const dir of [path.join(usr, "bin"), path.join(usr, "lib"), icons, applications]) {
+    yield* fs.makeDirectory(dir, { recursive: true });
+  }
+  yield* fs.rename(input.app, lib);
+  yield* fs.copyFile(input.icon, path.join(icons, APP_ID + ".png"));
+  yield* fs.writeFileString(path.join(applications, APP_ID + ".desktop"), DESKTOP_ENTRY);
+  yield* normalizeModes(tree);
+  yield* fs.symlink("../lib/armada/armada", path.join(usr, "bin/armada"));
+
+  const missing: Array<string> = [];
+  const dpkg = yield* findTool("dpkg-deb");
+  if (dpkg) {
+    const glibc = yield* glibcFloor([path.join(lib, "armada"), path.join(lib, "runtime/node")]);
+    const size = (yield* spawner.string(ChildProcess.make("du", ["-sk", usr]))).split("\t")[0];
+    const debVersion = input.version.replaceAll("-", "~");
+    const debArch = input.arch === "x64" ? "amd64" : "arm64";
+    yield* fs.makeDirectory(path.join(tree, "DEBIAN"));
+    yield* fs.chmod(path.join(tree, "DEBIAN"), 0o755);
+    yield* fs.writeFileString(
+      path.join(tree, "DEBIAN/control"),
+      [
+        "Package: armada",
+        "Version: " + debVersion,
+        "Architecture: " + debArch,
+        "Maintainer: JakAcos <JakAcos@users.noreply.github.com>",
+        "Installed-Size: " + size,
+        `Depends: libc6 (>= ${glibc}), libgcc-s1, libstdc++6, libatomic1`,
+        "Section: devel",
+        "Priority: optional",
+        "Homepage: https://github.com/JakAcos/armada",
+        "Description: Native desktop client for coding agents",
+        " Armada runs a local T3 Code server and connects to remote ones.",
+        "",
+      ].join("\n"),
+    );
+    const deb = path.join(input.output, `armada_${debVersion}_${debArch}.deb`);
+    yield* runCommand(
+      ChildProcess.make(dpkg, ["--root-owner-group", "-Zxz", "--build", tree, deb]),
+      "dpkg-deb",
+    );
+    yield* Effect.log("Built " + deb);
+  } else missing.push("dpkg-deb (for the .deb)");
+
+  const appimagetool = yield* findTool("appimagetool");
+  if (appimagetool) {
+    const appDir = path.join(input.stage, "Armada.AppDir");
+    yield* fs.makeDirectory(appDir);
+    yield* fs.writeFileString(path.join(appDir, APP_ID + ".desktop"), DESKTOP_ENTRY);
+    yield* fs.copyFile(input.icon, path.join(appDir, APP_ID + ".png"));
+    yield* normalizeModes(appDir);
+    yield* fs.rename(usr, path.join(appDir, "usr"));
+    yield* fs.symlink("usr/bin/armada", path.join(appDir, "AppRun"));
+    yield* fs.symlink(APP_ID + ".png", path.join(appDir, ".DirIcon"));
+    const machine = input.arch === "x64" ? "x86_64" : "aarch64";
+    const image = path.join(input.output, `armada-${input.version}-linux-${input.arch}.AppImage`);
+    yield* runCommand(
+      ChildProcess.make(appimagetool, [appDir, image], { env: { ARCH: machine }, extendEnv: true }),
+      "appimagetool",
+    );
+    yield* Effect.log("Built " + image);
+  } else missing.push("appimagetool (for the AppImage)");
+
+  if (missing.length > 0) {
+    return yield* new RunePackageError({
+      message: `Put ${missing.join(" and ")} on PATH. The other Linux packages are in ${input.output}.`,
+    });
+  }
 });
 
 const command = Command.make("build-rune", {}, () => assemble().pipe(Effect.scoped));
