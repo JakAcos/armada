@@ -93,7 +93,8 @@ export function inspect(
     const pairingUrl =
       readPairingAppLink(value) ??
       ((url.protocol === "https:" || url.protocol === "http:") &&
-      (readHostedPairingRequest(url) || (url.pathname === "/" && getPairingTokenFromUrl(url)))
+      (readHostedPairingRequest(url) ||
+        ((url.pathname === "/" || url.pathname === "/pair") && getPairingTokenFromUrl(url)))
         ? value
         : null);
     if (pairingUrl !== null) {
