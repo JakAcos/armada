@@ -28,6 +28,13 @@ it("identifies the real pairing destination and rejects other protocols and priv
   const link = read(buildPairingAppLink(pairingUrl));
   assert.deepEqual(link, { kind: "pair", origin: "http://127.0.0.1:3123", pairingUrl });
   assert.deepEqual(read(pairingUrl), link);
+  const direct = "http://127.0.0.1:3123/pair#token=example";
+  assert.deepEqual(read(direct), {
+    kind: "pair",
+    origin: "http://127.0.0.1:3123",
+    pairingUrl: direct,
+  });
+  assert.equal(read("https://example.org/report#token=example")?.kind, "web");
   for (const value of [
     buildPairingAppLink("http://127.0.0.1:3123/"),
     "armada://connect?token=example",

@@ -12,6 +12,7 @@ mod find;
 mod links;
 mod media;
 mod messages;
+mod moves;
 mod network;
 mod organize;
 mod panels;
@@ -544,9 +545,16 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
         );
     }
     if !maximized {
-        body = body
-            .child(requests::view(s, t, pad, height).key("requests"))
-            .child(composer::view(s, t, pad, available).key("compose"));
+        if s.thread()
+            .is_some_and(|thread| thread.adopt || thread.movement.is_some())
+        {
+            body = body.child(moves::banner(s, t, pad).key("movement"));
+        }
+        if !s.move_closed() {
+            body = body
+                .child(requests::view(s, t, pad, height).key("requests"))
+                .child(composer::view(s, t, pad, available).key("compose"));
+        }
     }
     if let Some(pane) = s.terminal.pane() {
         body = body.child(terminal::view(s, pane, t, height));

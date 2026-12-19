@@ -13,6 +13,7 @@ import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
 import * as Browser from "./browser.ts";
 import * as Network from "./network.ts";
+import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
@@ -152,6 +153,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     ),
   );
   const library = yield* Library.make(clients);
+  const moves = Moves.make(clients);
   const peers = Peers.make(clients);
   const providerSettings = Providers.make(clients, primary);
   const browser = Browser.make(clients, primary);
@@ -251,6 +253,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }
     if (command.action === "providerSettings") {
       yield* clients.watch(id, providerSettings(id, command.request));
+      return;
+    }
+    if (command.action === "move") {
+      yield* clients.watch(id, moves(id, command.request));
       return;
     }
     if (command.action === "peers") {

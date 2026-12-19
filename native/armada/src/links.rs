@@ -11,8 +11,18 @@ use std::path::PathBuf;
 #[derive(Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Source {
-    Url { url: String },
-    File { path: String },
+    Url {
+        url: String,
+    },
+    File {
+        path: String,
+    },
+    #[serde(skip)]
+    Moved {
+        from: Target,
+        environment: String,
+        thread: String,
+    },
 }
 
 #[derive(Deserialize, Clone)]
@@ -189,7 +199,34 @@ impl State {
         }
     }
 
-    pub fn next_link(&mut self) -> bool {
+    pub fn follow_move(&mut self) {
+        let Some(m) = self.thread().and_then(|t| t.movement.as_ref()) else {
+            return;
+        };
+        if m.state == "departed"
+            && let Some(id) = m.thread_id.as_ref()
+        {
+            let target = Source::Moved {
+                from: self.target.clone(),
+                environment: m.environment_id.clone(),
+                thread: id.clone(),
+            };
+            if !self.inbox.queued.is_empty()
+                || self.connections.request.is_some()
+                || self.windows.detached()
+            {
+                return;
+            }
+            self.connection_command(json!({"type":"switch","environmentId":m.environment_id}));
+            if self.connections.switching() {
+                self.inbox.push(target);
+            } else {
+                self.error = self.connections.error.take();
+            }
+        }
+    }
+
+    pub fn next_link(&mut self, tx: &mut Tx) -> bool {
         if self.inbox.queued.is_empty()
             || self.inbox.reading.is_some()
             || self.panel != Panel::Closed
@@ -200,6 +237,30 @@ impl State {
             || self.action_in_progress()
         {
             return false;
+        }
+        if self.inbox.current.is_none()
+            && let Some(Source::Moved {
+                environment,
+                thread,
+                ..
+            }) = self.inbox.queued.front()
+        {
+            self.inbox.current = Some(Link::Thread {
+                environment_id: environment.clone(),
+                thread_id: thread.clone(),
+                prompt: None,
+            });
+            if self
+                .connections
+                .find(environment)
+                .is_some_and(|host| self.selected_environment(host))
+                && let Some(target) = self.lookup_thread(thread).filter(|t| !t.archived)
+            {
+                let (project, id) = (target.project_id.clone(), target.id.clone());
+                self.panel = Panel::Incoming;
+                self.apply_link(project, Some(id), tx);
+                return true;
+            }
         }
         if self.inbox.current.is_some() || self.inbox.error.is_some() {
             self.panel = Panel::Incoming;
@@ -350,6 +411,21 @@ impl State {
             project,
             thread,
         };
+        let moved = match self.inbox.queued.front() {
+            Some(Source::Moved {
+                from,
+                environment,
+                thread,
+            }) if target.thread.as_ref() == Some(thread)
+                && self
+                    .connections
+                    .find(environment)
+                    .is_some_and(|host| self.selected_environment(host)) =>
+            {
+                Some(from.clone())
+            }
+            _ => None,
+        };
         if let Some(child) = self.windows.child(&target) {
             self.close_panel();
             child.open();
@@ -372,6 +448,9 @@ impl State {
             self.switch(target.clone(), tx);
         }
         if self.target == target {
+            if let Some(from) = moved {
+                self.carry_draft(&from);
+            }
             self.apply_to_target(link, tx);
         }
     }

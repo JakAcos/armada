@@ -383,6 +383,7 @@ impl State {
     fn allow_close(&mut self, local: bool) -> bool {
         if self.private_input.saving()
             || self.peers.pending.is_some()
+            || self.moves.pending.is_some()
             || self.export.pending.is_some()
             || self.cli.saving()
             || self.pending_rewind.is_some()

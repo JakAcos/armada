@@ -27,6 +27,7 @@ pub enum Panel {
     SshLogin,
     Devices,
     Peers,
+    Move,
     Providers,
     Network,
     Private,
@@ -195,6 +196,7 @@ pub struct State {
     pub connection: String,
     pub connections: crate::connections::Connections,
     pub browser: crate::browser::Browser,
+    pub moves: crate::moves::Moves,
     pub peers: crate::peers::Peers,
     pub devices: crate::devices::Devices,
     pub network: crate::network::Network,
@@ -260,6 +262,7 @@ impl Default for State {
             browser: Default::default(),
             devices: Default::default(),
             peers: Default::default(),
+            moves: Default::default(),
             network: Default::default(),
             cli: Default::default(),
             editors: Default::default(),
@@ -404,6 +407,7 @@ impl State {
             || self.review.busy()
             || self.private_input.pending.is_some()
             || self.peers.pending.is_some()
+            || self.moves.pending.is_some()
             || self.provider_settings.pending.is_some()
             || self.network.saving.is_some()
             || self.cli.saving()
@@ -423,6 +427,7 @@ impl State {
                 Panel::Connections
                     | Panel::Devices
                     | Panel::Peers
+                    | Panel::Move
                     | Panel::Network
                     | Panel::Cli
                     | Panel::Editors
@@ -490,6 +495,10 @@ impl State {
         }
         if self.panel == Panel::Network {
             self.close_network();
+        }
+        if self.panel == Panel::Move {
+            let form = std::mem::take(&mut self.moves);
+            self.release(form.watch);
         }
         if self.panel == Panel::Peers {
             let peers = std::mem::take(&mut self.peers);
@@ -752,6 +761,7 @@ impl State {
             });
             self.provider_settings.failed(id, &message);
             self.peers.failed(id, &message);
+            self.move_failed(id, &message);
             self.devices.failed(id, &message);
             self.files.failed(Some(id), &message);
             self.review.failed(Some(id), &message);
@@ -841,6 +851,7 @@ impl State {
             }
             Event::Relations(reply) => self.relations_reply(reply, tx),
             Event::RelatedPreview(reply) => self.related_preview(*reply, tx),
+            Event::Move(reply) => self.move_reply(*reply, tx),
             Event::Peers(reply) => self.peer_reply(*reply, tx),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
@@ -903,6 +914,7 @@ impl State {
                     self.workspace = data;
                     self.validate_private(tx);
                     self.validate_peers();
+                    self.validate_move();
                     self.check_popout(tx);
                     if self.live {
                         if gained_access {
@@ -1001,6 +1013,7 @@ impl State {
                 }
                 self.validate_private(tx);
                 self.validate_peers();
+                self.validate_move();
                 self.reveal_hit(tx);
             }
             Event::Result {
@@ -1057,11 +1070,13 @@ impl State {
                 self.provider_settings = Default::default();
                 self.private_input = Default::default();
                 self.peers = Default::default();
+                self.moves = Default::default();
                 self.devices = Default::default();
                 if matches!(
                     self.panel,
                     Panel::Devices
                         | Panel::Peers
+                        | Panel::Move
                         | Panel::Network
                         | Panel::Cli
                         | Panel::Editors
@@ -1264,6 +1279,32 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.draft.attachments.is_empty());
         assert!(!rt.state.can_send());
+    }
+
+    #[test]
+    fn starting_the_transfer_locks_the_old_composer_with_its_draft_intact() {
+        let mut rt = runtime();
+        rt.update(|s,_|{
+            s.workspace.threads.push(serde_json::from_value(json!({
+                "id":"here","title":"Planning","projectId":"project",
+                "modelSelection":{"instanceId":"test","model":"test"},
+                "runtimeMode":"approval-required","interactionMode":"default","status":"completed",
+                "updatedAt":50,"archived":false,"pinned":false,"settled":false,"attention":false,
+                "move":{"id":"transfer","environmentId":"there","label":"Build","state":"pending","closed":false}
+            })).unwrap());
+            s.target.thread=Some("here".into());
+            s.draft.input.insert("unsent notes");
+        });
+        rt.frame(0.);
+        assert!(rt.state.can_send() && rt.find("composer").is_some());
+        rt.update(|s, _| {
+            let movement = s.workspace.threads[0].movement.as_mut().unwrap();
+            movement.state = "departing".into();
+            movement.closed = true;
+        });
+        rt.frame(0.);
+        assert!(!rt.state.can_send() && rt.find("composer").is_none());
+        assert_eq!(rt.state.draft.input.text, "unsent notes");
     }
 
     #[test]

@@ -148,6 +148,7 @@ impl State {
     pub fn can_attach(&self) -> bool {
         self.project().is_some()
             && !self.popped()
+            && !self.move_closed()
             && (!self.live || self.workspace.operate)
             && !self.rewinding()
             && !self.thread().is_some_and(|thread| thread.archived)

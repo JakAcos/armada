@@ -24,6 +24,7 @@ import {
   proposedPlanTitle,
 } from "@t3tools/shared/proposedPlanText";
 import { checkpointProjection } from "./checkpoints.ts";
+import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
 import * as PrivateInput from "./privateInput.ts";
 import { queueProjection } from "./queue.ts";
@@ -143,6 +144,8 @@ function content(
       };
     case "secret_request":
       return PrivateInput.card(item, visibility);
+    case "handoff_request":
+      return Moves.card(item, visibility);
     case "link_request":
       return Peers.card(item, visibility);
     default:
