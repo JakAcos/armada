@@ -24,7 +24,7 @@ pub enum Panel {
     Quit,
 }
 
-#[derive(Clone, Default, Hash, PartialEq, Eq)]
+#[derive(Clone, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     pub project: String,
     pub thread: Option<String>,
@@ -150,7 +150,8 @@ pub struct State {
     pub dispatch: String,
     pub default_model: Option<Model>,
     pub default_access: String,
-    drafts: HashMap<Target, Draft>,
+    pub(crate) drafts: HashMap<Target, Draft>,
+    pub profile: crate::profile::Profile,
     pending: Option<PendingSend>,
     opening_client: Option<u64>,
     next_id: u64,
@@ -186,6 +187,7 @@ impl Default for State {
             dispatch: "auto".into(),
             default_model: None,
             default_access: "approval-required".into(),
+            profile: Default::default(),
             drafts: HashMap::new(),
             pending: None,
             opening_client: None,
@@ -325,6 +327,7 @@ impl State {
         if *target == self.target {
             Some(&mut self.draft)
         } else {
+            self.profile_changed();
             self.drafts.get_mut(target)
         }
     }
@@ -345,6 +348,11 @@ impl State {
                 }
                 draft
             });
+            if let Some(transport) = &self.transport {
+                for file in &mut self.draft.attachments {
+                    file.load_thumbnail(&transport.images);
+                }
+            }
             self.switch_terminal(tx);
             self.switch_files();
             self.switch_review();
@@ -546,6 +554,9 @@ impl State {
                 }
                 if let Some(data) = data {
                     self.workspace = data;
+                    if self.live {
+                        self.restore_target(tx);
+                    }
                     if self.target.project.is_empty()
                         && let Some(p) = self.workspace.projects.iter().find(|p| !p.archived)
                     {

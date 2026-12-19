@@ -1,0 +1,288 @@
+mod disk;
+
+use crate::attachments::SavedFile;
+use crate::protocol::Model;
+use crate::state::{Draft, State, Target};
+use rune::{TextEdit, Tx, WakeKey, WindowPlacement};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+struct Placement {
+    position: (i32, i32),
+    size: (u32, u32),
+    scale: f64,
+    maximized: bool,
+    full_screen: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedDraft {
+    target: Target,
+    prompt: String,
+    attachments: Vec<SavedFile>,
+    model: Option<Model>,
+    access: String,
+    interaction: String,
+    worktree: bool,
+    base: String,
+    branch: String,
+}
+
+impl SavedDraft {
+    fn capture((target, draft): (&Target, &Draft)) -> Option<Self> {
+        if target.project.is_empty()
+            || (draft.input.text.is_empty()
+                && draft.attachments.is_empty()
+                && draft.model.is_none()
+                && draft.access.is_empty()
+                && !draft.worktree
+                && (target.thread.is_some() || draft.interaction == "default"))
+        {
+            return None;
+        }
+        Some(Self {
+            target: target.clone(),
+            prompt: draft.input.text.clone(),
+            attachments: draft
+                .attachments
+                .iter()
+                .filter_map(SavedFile::capture)
+                .collect(),
+            model: draft.model.clone(),
+            access: draft.access.clone(),
+            interaction: draft.interaction.clone(),
+            worktree: draft.worktree,
+            base: draft.base.text.clone(),
+            branch: draft.branch.text.clone(),
+        })
+    }
+
+    fn restore(self, directory: &Path) -> (Target, Draft) {
+        (
+            self.target,
+            Draft {
+                input: TextEdit::new(self.prompt),
+                attachments: self
+                    .attachments
+                    .into_iter()
+                    .filter_map(|file| file.restore(directory))
+                    .collect(),
+                model: self.model,
+                access: self.access,
+                interaction: self.interaction,
+                worktree: self.worktree,
+                base: TextEdit::new(self.base),
+                branch: TextEdit::new(self.branch),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    #[serde(skip)]
+    sending: bool,
+    target: Target,
+    drafts: Vec<SavedDraft>,
+    theme: Option<bool>,
+    sidebar: bool,
+    collapsed: HashSet<String>,
+    tool_width: Option<f32>,
+    terminal_height: Option<f32>,
+    placement: Option<Placement>,
+}
+
+impl Snapshot {
+    fn capture(s: &State) -> Self {
+        Self {
+            sending: s.sending(),
+            target: s.profile.resume.as_ref().unwrap_or(&s.target).clone(),
+            drafts: s
+                .drafts
+                .iter()
+                .chain(std::iter::once((&s.target, &s.draft)))
+                .filter_map(SavedDraft::capture)
+                .collect(),
+            theme: s.theme,
+            sidebar: s.sidebar,
+            collapsed: s.collapsed.clone(),
+            tool_width: s.tools.width,
+            terminal_height: s.terminal.height,
+            placement: s.profile.placement,
+        }
+    }
+    fn apply(self, s: &mut State, directory: &Path) {
+        s.profile.resume = Some(self.target);
+        s.profile.placement = self.placement;
+        s.theme = self.theme;
+        s.sidebar = self.sidebar;
+        s.collapsed = self.collapsed;
+        s.tools.width = self.tool_width;
+        s.terminal.height = self.terminal_height;
+        s.drafts = self
+            .drafts
+            .into_iter()
+            .map(|draft| draft.restore(directory))
+            .collect();
+    }
+}
+
+#[derive(Default)]
+pub struct Profile {
+    writer: Option<disk::Writer>,
+    placement: Option<Placement>,
+    resume: Option<Target>,
+    last: Option<u64>,
+    due: Option<f64>,
+}
+
+const SAVE: WakeKey = WakeKey::new(1);
+
+impl State {
+    pub fn load_profile() -> Self {
+        let mut s = Self::default();
+        match disk::directory().and_then(|directory| disk::load(&mut s, directory)) {
+            Ok(writer) => s.profile.writer = Some(writer),
+            Err(_) => {
+                s.error = Some(
+                    "Could not open the desktop profile. Your existing drafts are unchanged."
+                        .into(),
+                )
+            }
+        }
+        s
+    }
+    pub fn placement(&self) -> Option<WindowPlacement> {
+        let p = self.profile.placement?;
+        let (w, h) = p.size;
+        if w == 0 || h == 0 || w > 32768 || h > 32768 || !(0.25..=8.).contains(&p.scale) {
+            return None;
+        }
+        Some(WindowPlacement {
+            position: p.position,
+            content_size: p.size,
+            scale: p.scale,
+            maximized: p.maximized,
+            full_screen: p.full_screen,
+            ..Default::default()
+        })
+    }
+    pub fn moved(&mut self, window: WindowPlacement, tx: &mut Tx) -> bool {
+        if window.minimized || window.content_size.0 == 0 || window.content_size.1 == 0 {
+            return false;
+        }
+        let previous = self.profile.placement;
+        let (position, size) = window
+            .restore
+            .or_else(|| {
+                if window.maximized || window.full_screen {
+                    previous.map(|p| (p.position, p.size))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or((window.position, window.content_size));
+        self.profile.placement = Some(Placement {
+            position,
+            size,
+            scale: window.scale,
+            maximized: window.maximized,
+            full_screen: window.full_screen,
+        });
+        self.profile_changed();
+        tx.request_poll();
+        false
+    }
+
+    pub fn restore_target(&mut self, tx: &mut Tx) {
+        let Some(target) = self.profile.resume.take() else {
+            return;
+        };
+        if !self
+            .workspace
+            .projects
+            .iter()
+            .any(|p| p.id == target.project && !p.archived)
+        {
+            return;
+        }
+        if let Some(thread) = target.thread
+            && self
+                .workspace
+                .threads
+                .iter()
+                .any(|t| t.id == thread && t.project_id == target.project && !t.archived)
+        {
+            self.select_thread(thread, tx);
+        } else {
+            self.new_thread(target.project, tx);
+        }
+    }
+
+    pub fn profile_changed(&mut self) {
+        self.profile.last = None;
+    }
+
+    fn revision(&self) -> u64 {
+        let mut stamp = DefaultHasher::new();
+        self.target.hash(&mut stamp);
+        self.sending().hash(&mut stamp);
+        self.theme.hash(&mut stamp);
+        self.sidebar.hash(&mut stamp);
+        self.collapsed.len().hash(&mut stamp);
+        self.tools.width.map(f32::to_bits).hash(&mut stamp);
+        self.terminal.height.map(f32::to_bits).hash(&mut stamp);
+        let draft = &self.draft;
+        draft.input.content_revision().hash(&mut stamp);
+        draft.branch.content_revision().hash(&mut stamp);
+        draft.base.content_revision().hash(&mut stamp);
+        draft.model.hash(&mut stamp);
+        draft.interaction.hash(&mut stamp);
+        draft.access.hash(&mut stamp);
+        draft.worktree.hash(&mut stamp);
+        for file in &draft.attachments {
+            file.id.hash(&mut stamp);
+            file.path.is_some().hash(&mut stamp);
+        }
+        stamp.finish()
+    }
+
+    pub fn save_if_changed(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(writer) = &self.profile.writer else {
+            return false;
+        };
+        let stamp = self.revision();
+        if self.profile.last != Some(stamp) {
+            self.profile.last = Some(stamp);
+            self.profile.due = Some(now + 0.45);
+            tx.wake_at_key(SAVE, now + 0.45);
+        } else if self.profile.due.is_some_and(|due| now >= due) {
+            self.profile.due = None;
+            if !writer.queue(
+                Snapshot::capture(self),
+                self.transport.as_ref().map(|t| t.app.clone()),
+            ) {
+                self.profile.last = None;
+                tx.wake_at_key(SAVE, now + 0.45);
+            }
+        }
+        false
+    }
+
+    pub fn finish_profile(&mut self) -> impl FnOnce() + Send + 'static {
+        let final_save = self
+            .profile
+            .writer
+            .take()
+            .map(|writer| (writer, Snapshot::capture(self)));
+        move || {
+            if let Some((writer, snapshot)) = final_save {
+                writer.finish(snapshot);
+            }
+        }
+    }
+}
