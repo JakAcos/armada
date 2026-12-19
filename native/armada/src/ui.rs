@@ -380,7 +380,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
         );
     }
-    if s.panel != Panel::Closed {
+    if s.panel != Panel::Closed || s.connections.login.is_some() {
         root = root.child(panels::view(s, t, width, height).key("overlay"));
     }
     root
@@ -405,7 +405,7 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
     if !maximized {
         body = body.child(messages::view(s, t, pad));
     }
-    if let Some(error) = &s.error {
+    if let Some(error) = s.error.as_ref().or(s.connections.failure.as_ref()) {
         body = body.child(
             row()
                 .key("error")
@@ -421,10 +421,13 @@ fn workspace(s: &State, t: Theme, available: f32, height: f32) -> El {
                         .wrap()
                         .max_lines(4),
                 )
-                .child(
-                    t.tool("close-error", "Dismiss error", &ic::CLOSE)
-                        .on_press(|s: &mut State| s.error = None),
-                ),
+                .child(t.tool("close-error", "Dismiss error", &ic::CLOSE).on_press(
+                    |s: &mut State| {
+                        if s.error.take().is_none() {
+                            s.connections.failure = None;
+                        }
+                    },
+                )),
         );
     }
     if !maximized {

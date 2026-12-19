@@ -34,6 +34,29 @@ pub struct Status {
     pub detail: Option<String>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    #[default]
+    Link,
+    Code,
+    Ssh,
+}
+
+#[derive(Deserialize)]
+pub struct Host {
+    pub alias: String,
+    pub hostname: String,
+    pub source: String,
+}
+
+#[derive(Deserialize)]
+pub struct Login {
+    pub id: u64,
+    pub destination: String,
+    pub username: Option<String>,
+    pub attempt: u32,
+}
+
 #[derive(Default)]
 pub enum Page {
     #[default]
@@ -59,7 +82,11 @@ pub struct Connections {
     pub page: Page,
     pub host: TextEdit,
     pub secret: TextEdit,
-    pub code: bool,
+    pub method: Method,
+    pub discovered: Vec<Host>,
+    pub login: Option<Login>,
+    pub password: TextEdit,
+    pub failure: Option<String>,
     pub error: Option<String>,
     pub temporary: bool,
     pub request: Option<u64>,
@@ -76,8 +103,12 @@ impl Default for Connections {
             page: Page::List,
             host: TextEdit::new(""),
             secret: TextEdit::new("").secure(),
-            code: false,
+            method: Method::Link,
+            discovered: Vec::new(),
+            login: None,
+            password: TextEdit::new("").secure(),
             request: None,
+            failure: None,
             error: None,
             temporary: false,
             switching: false,
@@ -160,23 +191,56 @@ impl State {
         self.panel = Panel::Connections;
     }
 
-    pub fn pair_form(&mut self, code: bool, tx: &mut Tx) {
+    pub fn pair_form(&mut self, method: Method, tx: &mut Tx) {
         self.connections.clear_form();
-        self.connections.code = code;
+        self.connections.method = method;
         self.connections.page = Page::Pair;
-        tx.focus(if code { "pair-host" } else { "pair-secret" }, false);
+        if method == Method::Ssh {
+            self.connections.discovered.clear();
+            self.connection_command(json!({"type":"discoverSsh"}));
+        }
+        tx.focus(
+            if method == Method::Link {
+                "pair-secret"
+            } else {
+                "pair-host"
+            },
+            false,
+        );
+    }
+
+    pub fn answer_ssh(&mut self, accept: bool) {
+        let Some(login) = self.connections.login.as_ref() else {
+            return;
+        };
+        let value = accept.then_some(&self.connections.password.text);
+        if value.is_some_and(|v| v.is_empty()) {
+            return;
+        }
+        let request = json!({"type":"answerSsh","id":login.id,"value":value});
+        if self
+            .command(json!({"action":"connections","request":request}))
+            .is_some()
+        {
+            self.connections.login = None;
+            self.connections.password = TextEdit::new("").secure();
+        }
     }
 
     pub fn pair(&mut self) {
         let c = &self.connections;
         let secret = c.secret.text.trim();
-        if secret.is_empty() || (c.code && c.host.text.trim().is_empty()) {
+        if c.request.is_some() {
             return;
         }
-        let request = if c.code {
-            json!({"type":"pair","host":c.host.text.trim(),"pairingCode":secret})
-        } else {
-            json!({"type":"pair","pairingUrl":secret})
+        let host = c.host.text.trim();
+        let request = match c.method {
+            Method::Link if !secret.is_empty() => json!({"type":"pair","pairingUrl":secret}),
+            Method::Code if !secret.is_empty() && !host.is_empty() => {
+                json!({"type":"pair","host":host,"pairingCode":secret})
+            }
+            Method::Ssh if !host.is_empty() => json!({"type":"ssh","host":host}),
+            _ => return,
         };
         self.connections.secret = TextEdit::new("").secure();
         self.connection_command(request);
@@ -306,6 +370,7 @@ impl State {
         self.dispatch = "auto".into();
         self.archived = false;
         self.live = false;
+        self.connections.failure = None;
         self.connection = "connecting".into();
         self.error = None;
         self.field.clear();

@@ -26,6 +26,16 @@ use std::time::Duration;
 use transport::Transport;
 
 fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.connections.login.is_some() {
+        if key.key == Key::Escape || key.is_command('q') {
+            s.answer_ssh(false);
+            if key.is_command('q') {
+                tx.request_quit();
+            }
+            return true;
+        }
+        return false;
+    }
     if key.mods.shift && key.is_command('l') {
         s.show_connections();
     } else if s.panel == Panel::Attachment && key.is_command('s') {
@@ -143,6 +153,11 @@ fn main() {
     let placement = state.placement();
     let mut app = App::new(spec())
         .with_state(state)
+        .on_power(|s, event, _| {
+            if matches!(event, rune::PowerEvent::DidWake { .. }) && s.transport.is_some() {
+                s.command(serde_json::json!({"action":"connections","request":{"type":"resume"}}));
+            }
+        })
         .on_placement(State::moved)
         .on_focus(State::focus_changed);
     if let Some(placement) = placement {

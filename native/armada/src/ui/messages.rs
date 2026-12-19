@@ -5,19 +5,43 @@ use rune_kit::{Markdown, MarkdownStyle};
 fn empty(s: &State, t: Theme) -> El {
     let mut page = col().grow(1.).shrink().w_full().center().gap(14.);
     if !s.live {
-        return page
+        let status = match s.connection.as_str() {
+            "offline" => "Server offline",
+            "blocked" => "Connection blocked",
+            "backoff" => "Reconnecting to your workspace",
+            _ => "Connecting to your workspace",
+        };
+        page = page
             .key("connecting")
             .child(icon(&LOGO, 36.).color(t.accent))
-            .child(label(
-                if s.connection == "offline" {
-                    "Server offline"
-                } else {
-                    "Connecting to your workspace"
-                },
-                16.,
-                540.,
-                t.ink,
-            ));
+            .child(label(status, 16., 540., t.ink));
+        if !s.local() || matches!(s.connection.as_str(), "blocked" | "backoff" | "offline") {
+            let mut actions = row().center().gap(7.);
+            if let Some(host) = s
+                .connections
+                .hosts
+                .iter()
+                .find(|host| s.selected_environment(host))
+                && matches!(s.connection.as_str(), "blocked" | "backoff" | "offline")
+            {
+                let id = host.id.clone();
+                actions = actions.child(
+                    t.primary("retry-workspace", "Retry connection")
+                        .disabled(s.connections.request.is_some())
+                        .on_press(move |s: &mut State| {
+                            s.connection_command(json!({"type":"retry","environmentId":id}))
+                        }),
+                );
+            }
+            page = page.child(
+                actions.child(
+                    t.button("switch-workspace", "Switch environment")
+                        .border(1., t.line)
+                        .on_press(State::show_connections),
+                ),
+            );
+        }
+        return page;
     }
     let Some(project) = s.project() else {
         return page
