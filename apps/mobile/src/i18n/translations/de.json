@@ -7480,6 +7480,26 @@
   "52e0f2acd8eefc92": "Angehängtes Bild",
   "a9406cb603a18154": "Angehängte Bilder",
   "d18a37db2d462005": ["Datei: ", ["name"]],
+  "9cbd84a5ede57a8d": "SSH-Host oder Alias ist erforderlich.",
+  "f3e39020b6a86231": "Der SSH-Port muss zwischen 1 und 65535 liegen.",
+  "7961921fa0027283": "Die SSH-Umgebung hat keine Kopplungsdaten ausgestellt.",
+  "5f186df546f1f73c": [
+    "Dieser Host erreicht ",
+    ["label"],
+    ", einen anderen Rechner. Füge ihn stattdessen als eigene Umgebung hinzu."
+  ],
+  "5931f5f876e1383d": [
+    ["label"],
+    " verwendet T3 Code ",
+    ["serverVersion"],
+    ", dieser Desktop aber ",
+    ["appVersion"],
+    ", und der Server konnte die Kopplung nicht annehmen. Starte den T3-Server auf ",
+    ["label"],
+    " neu, damit er ",
+    ["appVersion"],
+    " verwendet, und versuche es dann erneut."
+  ],
   "9de35f14a75f98a8": "Du hast die Steuerung",
   "643c9b87c32198a6": "Der Agent hat die Steuerung",
   "d7e20b83b8345d80": "Ein anderer Betrachter hat die Steuerung",

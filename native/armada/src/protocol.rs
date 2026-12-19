@@ -187,6 +187,10 @@ pub enum Event {
         document: String,
     },
     StorageUnavailable,
+    SshPrompt(crate::connections::Login),
+    SshPromptClosed {
+        id: u64,
+    },
     Environments {
         environments: Vec<crate::connections::Environment>,
     },
@@ -242,6 +246,7 @@ pub enum Event {
     Result {
         id: u64,
         paired: Option<String>,
+        ssh_hosts: Option<Vec<crate::connections::Host>>,
         thread_id: Option<String>,
         project_id: Option<String>,
         error: Option<String>,

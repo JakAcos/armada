@@ -5,7 +5,6 @@ import {
   Connectivity,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
-  Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
@@ -22,9 +21,11 @@ import { RelayWebClientId } from "@t3tools/contracts/relay";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 
+import * as Ssh from "./ssh.ts";
 import type * as Storage from "./storage.ts";
 
 const relay = ManagedRelay.layer({
@@ -32,19 +33,17 @@ const relay = ManagedRelay.layer({
   clientId: RelayWebClientId,
 });
 
-const sshUnavailable = () =>
-  Effect.fail(
-    new ConnectionBlockedError({
-      reason: "unsupported",
-      detail: "SSH is unavailable in this build.",
-    }),
-  );
-
 export const connect = Effect.fn("Armada.connect")(function* (
-  httpBaseUrl: string,
-  credential: string,
+  backend: {
+    readonly httpBaseUrl: string;
+    readonly credential: string;
+    readonly t3Home: string;
+    readonly bundled: boolean;
+  },
+  output: Queue.Enqueue<object>,
   storage: ReturnType<typeof Storage.layer>,
 ) {
+  const { httpBaseUrl, credential } = backend;
   const metadata: AuthClientPresentationMetadata = {
     label: "Armada",
     surface: "desktop",
@@ -83,13 +82,8 @@ export const connect = Effect.fn("Armada.connect")(function* (
         }),
       ),
     }),
-    Layer.succeed(ClientCapabilities.SshEnvironmentGateway, {
-      provision: sshUnavailable,
-      prepare: sshUnavailable,
-      disconnect: sshUnavailable,
-    }),
+    Ssh.layer(backend, output, metadata),
     Connectivity.layer({ status: Effect.succeed("unknown"), changes: Stream.empty }),
-    Wakeups.layer({ changes: Stream.empty }),
   );
   const layer = ClientState.layer().pipe(
     Layer.provideMerge(

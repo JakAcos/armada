@@ -19,6 +19,7 @@ pub enum Panel {
     Rewind,
     Settings,
     Connections,
+    SshLogin,
     Project,
     Rename,
     RenameProject,
@@ -633,6 +634,16 @@ impl State {
     pub fn receive(&mut self, event: Event, tx: &mut Tx) {
         match event {
             Event::SaveConnections { .. } => unreachable!("handled by the private transport"),
+            Event::SshPrompt(login) => {
+                self.connections.login = Some(login);
+                self.connections.password = TextEdit::new("").secure();
+                tx.focus("ssh-password", false);
+            }
+            Event::SshPromptClosed { id } => {
+                if self.connections.login.take_if(|p| p.id == id).is_some() {
+                    self.connections.password = TextEdit::new("").secure();
+                }
+            }
             Event::StorageUnavailable => self.connections.temporary = true,
             Event::Environments { environments } => self.connections.update(environments),
             Event::EnvironmentStatus(status) => {
@@ -677,10 +688,8 @@ impl State {
                 if status != "connected" {
                     self.live = false;
                 }
+                self.connections.failure = error;
                 self.connection = status;
-                if error.is_some() {
-                    self.error = error;
-                }
             }
             Event::Shell {
                 status,
@@ -759,11 +768,15 @@ impl State {
             Event::Result {
                 id,
                 paired,
+                ssh_hosts,
                 thread_id,
                 project_id,
                 error,
             } => {
                 if self.connections.request == Some(id) {
+                    if let Some(hosts) = ssh_hosts {
+                        self.connections.discovered = hosts;
+                    }
                     self.connection_result(paired, error);
                 } else {
                     self.finish(id, thread_id, project_id, error, tx)
@@ -773,6 +786,8 @@ impl State {
             Event::Fatal { message } => {
                 self.queue_failed();
                 self.connections.stop_request();
+                self.connections.login = None;
+                self.connections.password = TextEdit::new("").secure();
                 self.rewind_failure(None);
                 self.files.failed(None, &message);
                 self.review.failed(None, &message);
@@ -888,6 +903,60 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.draft.attachments.is_empty());
         assert!(!rt.state.can_send());
+    }
+
+    #[test]
+    fn a_blocked_login_keeps_the_workspace_switcher_reachable() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.target.environment = Some("remote".into());
+            s.receive(
+                Event::Connection {
+                    status: "blocked".into(),
+                    error: Some("Authentication cancelled".into()),
+                },
+                tx,
+            );
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let (x, y) = rt.find("switch-workspace").expect("switch environment");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        assert!(rt.state.panel == Panel::Connections);
+        rt.update(|s, tx| {
+            s.receive(
+                Event::Connection {
+                    status: "connected".into(),
+                    error: None,
+                },
+                tx,
+            );
+            assert!(s.error.is_none());
+            assert!(s.connections.failure.is_none());
+        });
+    }
+
+    #[test]
+    fn escape_closes_the_focused_connection_dialog_and_clears_its_secret() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.show_connections();
+            s.pair_form(crate::connections::Method::Link, tx);
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        rt.key(rune::KeyEvent::from(rune::Key::Text("one-time".into())));
+        rt.frame(0.);
+        assert_eq!(rt.state.connections.secret.text, "one-time");
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.frame(0.);
+        assert!(rt.state.panel == Panel::Closed);
+        assert!(rt.state.connections.secret.text.is_empty());
+        assert!(rt.state.draft.input.text.is_empty());
     }
 
     #[test]

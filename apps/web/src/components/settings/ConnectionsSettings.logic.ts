@@ -23,7 +23,6 @@ import {
   AuthTerminalReadScope,
   type DesktopBridge,
   type DesktopServerExposureState,
-  type DesktopSshEnvironmentTarget,
   type DesktopUpdateState,
   type DesktopWslState,
   type EnvironmentId,
@@ -181,77 +180,6 @@ export async function applyWslEnableSelection(input: {
 
 export function formatAccessTimestamp(value: string, timestampFormat: TimestampFormat): string {
   return formatDateTimeTimestamp(value, timestampFormat) || value;
-}
-
-function decodeSshUriUsername(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-export function parseManualDesktopSshTarget(
-  input: {
-    readonly host: string;
-    readonly username: string;
-    readonly port: string;
-  },
-  resolve: MessageResolver = mSource,
-): DesktopSshEnvironmentTarget {
-  const rawHost = input.host.trim();
-  if (rawHost.length === 0) {
-    throw new Error(resolve(msg("SSH host or alias is required.")));
-  }
-
-  // `ssh` also accepts its URI form, ssh://[user@]host[:port][/], with a percent-encoded user.
-  const sshUri = /^ssh:\/\/(.*?)\/?$/iu.exec(rawHost);
-  let hostname = sshUri ? sshUri[1]! : rawHost;
-  let username = input.username.trim() || null;
-  let port: number | null = null;
-
-  const atIndex = hostname.lastIndexOf("@");
-  if (atIndex > 0) {
-    const inlineUsername = hostname.slice(0, atIndex).trim();
-    hostname = hostname.slice(atIndex + 1).trim();
-    if (!username && inlineUsername.length > 0) {
-      username = sshUri ? decodeSshUriUsername(inlineUsername) : inlineUsername;
-    }
-  }
-
-  const bracketedHostMatch = /^\[([^\]]+)\](?::(\d+))?$/u.exec(hostname);
-  if (bracketedHostMatch) {
-    hostname = bracketedHostMatch[1]!.trim();
-    if (bracketedHostMatch[2]) {
-      port = Number.parseInt(bracketedHostMatch[2], 10);
-    }
-  } else {
-    const colonSegments = hostname.split(":");
-    if (colonSegments.length === 2 && /^\d+$/u.test(colonSegments[1] ?? "")) {
-      hostname = colonSegments[0]!.trim();
-      port = Number.parseInt(colonSegments[1]!, 10);
-    }
-  }
-
-  const rawPort = input.port.trim();
-  if (rawPort.length > 0) {
-    port = /^\d+$/u.test(rawPort) ? Number.parseInt(rawPort, 10) : Number.NaN;
-  }
-
-  if (hostname.length === 0) {
-    throw new Error(resolve(msg("SSH host or alias is required.")));
-  }
-
-  if (port !== null && (!Number.isInteger(port) || port <= 0 || port > 65_535)) {
-    throw new Error(resolve(msg("SSH port must be between 1 and 65535.")));
-  }
-
-  return {
-    alias: hostname,
-    hostname,
-    username,
-    port,
-  };
 }
 
 export function parsePairingUrlFields(

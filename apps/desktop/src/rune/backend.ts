@@ -94,6 +94,8 @@ export const prepareBackend = Effect.fn("Armada.prepareBackend")(function* () {
     !env.VITE_DEV_SERVER_URL && (yield* (yield* FileSystem.FileSystem).exists(client));
   return {
     run,
+    t3Home,
+    bundled,
     ready: Deferred.await(ready),
     httpBaseUrl: httpBaseUrl.origin,
     webOrigin: webClient ? httpBaseUrl.origin : undefined,

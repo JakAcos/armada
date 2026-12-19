@@ -200,7 +200,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
               yield* Deferred.succeed(next, { environmentId: result.selected, id });
               return yield* Effect.never;
             }
-            yield* send({ type: "result", id, paired: result.paired });
+            yield* send({ type: "result", id, paired: result.paired, sshHosts: result.sshHosts });
           }),
           onFailure: (error) =>
             send({
@@ -210,7 +210,12 @@ const workspace = Effect.fn("Armada.workspace")(function* (
             }),
         }),
       );
-      if (command.request.type === "pair") yield* action.pipe(Effect.forkScoped);
+      if (
+        command.request.type === "pair" ||
+        command.request.type === "ssh" ||
+        command.request.type === "discoverSsh"
+      )
+        yield* action.pipe(Effect.forkScoped);
       else yield* action;
       return;
     }

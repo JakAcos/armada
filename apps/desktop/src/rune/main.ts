@@ -44,8 +44,8 @@ const main = Effect.gen(function* () {
     yield* backend.ready;
     const initial = native ? yield* readBootstrap(yield* Queue.take(input)) : undefined;
     const { target, layer } = yield* connect(
-      backend.httpBaseUrl,
-      backend.credential,
+      backend,
+      output,
       Storage.layer(initial?.document ?? undefined, output),
     );
     return yield* session(target, input, output, backend.webOrigin, initial?.environmentId).pipe(

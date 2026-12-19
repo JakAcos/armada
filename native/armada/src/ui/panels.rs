@@ -30,6 +30,10 @@ fn line(t: Theme, key: impl rune::IntoMemoKey, title: impl Into<String>, checked
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
+    if s.connections.login.is_some() {
+        s.answer_ssh(false);
+        return;
+    }
     s.close_panel();
     tx.focus("composer", false);
 }
@@ -625,7 +629,13 @@ fn rewind(s: &State, t: Theme, mut list: El) -> El {
 }
 
 pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
-    let (title, placeholder) = match s.panel {
+    let panel = if s.connections.login.is_some() {
+        Panel::SshLogin
+    } else {
+        s.panel
+    };
+    let (title, placeholder) = match panel {
+        Panel::SshLogin => ("SSH authentication", None),
         Panel::Models => ("Choose a model", Some("Search providers and models")),
         Panel::Traits => ("Model options", None),
         Panel::Commands => ("Commands and skills", Some("Search commands and skills")),
@@ -650,7 +660,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         .role("dialog")
         .a11y_modal()
         .label(title)
-        .w(if s.panel == Panel::Attachment {
+        .w(if panel == Panel::Attachment {
             760f32
         } else {
             480f32
@@ -671,6 +681,9 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 .child(spacer())
                 .child(t.tool("close-panel", "Close", &ic::CLOSE).on_press(close)),
         );
+    if matches!(panel, Panel::SshLogin | Panel::Connections) {
+        content = content.modal_tx(true, close).on_escape(close);
+    }
     if let Some(placeholder) = placeholder {
         content = content.child(
             text_input(&s.field, TextStyle::new(14., 450.))
@@ -690,7 +703,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         );
     }
     let list = col().w_full().gap(3.);
-    let list = match s.panel {
+    let list = match panel {
+        Panel::SshLogin => super::connections::login(s, t, list),
         Panel::Models => models(s, t, list),
         Panel::Traits => super::catalog::traits(s, t, list),
         Panel::Commands => super::catalog::commands(s, t, list),

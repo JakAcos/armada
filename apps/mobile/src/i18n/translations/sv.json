@@ -7436,6 +7436,26 @@
   "52e0f2acd8eefc92": "Bifogad bild",
   "a9406cb603a18154": "Bifogade bilder",
   "d18a37db2d462005": ["Fil: ", ["name"]],
+  "9cbd84a5ede57a8d": "SSH-värd eller alias krävs.",
+  "f3e39020b6a86231": "SSH-porten måste vara mellan 1 och 65535.",
+  "7961921fa0027283": "SSH-miljön utfärdade ingen parkopplingsuppgift.",
+  "5f186df546f1f73c": [
+    "Den värden når ",
+    ["label"],
+    ", en annan dator. Lägg till den som en egen miljö i stället."
+  ],
+  "5931f5f876e1383d": [
+    ["label"],
+    " kör T3 Code ",
+    ["serverVersion"],
+    ", men den här skrivbordsappen är ",
+    ["appVersion"],
+    ", och servern kunde inte ta emot parkopplingen. Starta om T3-servern på ",
+    ["label"],
+    " så att den kör ",
+    ["appVersion"],
+    " och försök sedan igen."
+  ],
   "9de35f14a75f98a8": "Du har kontrollen",
   "643c9b87c32198a6": "Agenten har kontrollen",
   "d7e20b83b8345d80": "En annan tittare har kontrollen",
