@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { makeClients } from "./clients.ts";
+import * as Review from "./review.ts";
 import * as Files from "./files.ts";
 import * as Terminal from "./terminal.ts";
 import * as Commands from "./commands.ts";
@@ -84,6 +85,7 @@ export const session = Effect.fn("Armada.session")(function* (
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const clients = yield* makeClients(environmentId, output);
   const terminal = Terminal.make(clients);
+  const review = Review.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
@@ -129,6 +131,10 @@ export const session = Effect.fn("Armada.session")(function* (
     }
     if (command.action === "release") {
       yield* clients.release(command.watchId);
+      return;
+    }
+    if (command.action === "review") {
+      yield* clients.watch(id, review(id, command.request));
       return;
     }
     if (command.action === "files") {
