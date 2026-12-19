@@ -200,6 +200,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       removed: get(removal),
       groups: get(groups),
       configure: get(writeSettings),
+      authorizing: auth === null,
       operate: auth !== null && sessionGrantsScope(auth, AuthOrchestrationOperateScope),
     };
     return (now: string) => ({

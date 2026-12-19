@@ -105,6 +105,7 @@ pub struct Group {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Workspace {
+    pub authorizing: bool,
     pub operate: bool,
     pub configure: bool,
     pub groups: bool,

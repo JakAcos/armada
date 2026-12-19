@@ -274,6 +274,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
                     || thread
                         .group
                         .as_ref()
+                        .filter(|_| s.workspace.groups)
                         .is_some_and(|group| group.name.to_lowercase().contains(&query))
                     || thread
                         .branch
