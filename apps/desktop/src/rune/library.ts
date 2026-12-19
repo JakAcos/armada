@@ -1,3 +1,5 @@
+import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
@@ -143,6 +145,7 @@ function rows(
 
 export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const { environmentId, runtime, registry } = clients;
+  const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
   const detail = createEnvironmentThreadDetailAtoms(
     createEnvironmentThreadStateAtoms(runtime).stateAtom,
   );
@@ -343,6 +346,29 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
           current ?? { projects: [], threads: [] },
           providers ?? [],
         );
+        if (
+          link?.kind === "thread" &&
+          link.environmentId !== environmentId &&
+          registry.get(peerSupport) &&
+          !(yield* SubscriptionRef.get(environments.entries)).get(link.environmentId)?.enabled
+        ) {
+          const peers = clients.peers;
+          peers.refreshNamesLacking(registry, environmentId, [link.environmentId]);
+          const names = peers.names({ environmentId, input: {} });
+          const read = AtomRegistry.getResult(registry, names, { suspendOnWaiting: true }).pipe(
+            Effect.map(
+              (result) =>
+                result.links.find((row) => row.environmentId === link.environmentId)?.label,
+            ),
+            Effect.orElseSucceed(() => undefined),
+            Effect.map((linkedMachine) => ({
+              type: "incoming",
+              id,
+              link: { ...link, linkedMachine },
+            })),
+          );
+          return yield* clients.watch(id, Stream.fromEffect(read));
+        }
         return yield* clients.watch(id, Stream.make({ type: "incoming", id, link }));
       }
       case "older": {

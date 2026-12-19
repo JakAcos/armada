@@ -15,6 +15,7 @@ import * as Browser from "./browser.ts";
 import * as Network from "./network.ts";
 import * as Moves from "./moves.ts";
 import * as Peers from "./peers.ts";
+import * as Linked from "./linked.ts";
 import * as Devices from "./devices.ts";
 import * as Connections from "./connections.ts";
 import * as Rewind from "./rewind.ts";
@@ -257,6 +258,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }
     if (command.action === "move") {
       yield* clients.watch(id, moves(id, command.request));
+      return;
+    }
+    if (command.action === "linked") {
+      yield* clients.watch(id, Linked.handle(clients, id, command.request, popout));
       return;
     }
     if (command.action === "peers") {
