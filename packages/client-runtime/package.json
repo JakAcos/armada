@@ -81,6 +81,10 @@
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"
     },
+    "./composer-context-records": {
+      "types": "./src/composerContextRecords.ts",
+      "default": "./src/composerContextRecords.ts"
+    },
     "./workflow-inbox": {
       "types": "./src/workflowInbox.ts",
       "default": "./src/workflowInbox.ts"
