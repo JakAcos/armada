@@ -258,12 +258,9 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
                 t,
                 format!("Choose a project on {}", s.environment_name()),
             ));
-            for project in s
-                .workspace
-                .projects
-                .iter()
-                .filter(|p| !p.archived && (repository.is_none() || projects.contains(&p.id)))
-            {
+            for project in s.workspace.projects.iter().filter(|p| {
+                !p.archived && !p.scratch && (repository.is_none() || projects.contains(&p.id))
+            }) {
                 let id = project.id.clone();
                 list = list.child(
                     panels::line(

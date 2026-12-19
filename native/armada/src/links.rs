@@ -262,6 +262,32 @@ impl State {
         }
     }
 
+    // The server needs a model to create an empty thread, even when no agent will run.
+    fn preview_model(&self, project: &str) -> Option<Model> {
+        let preferred = self
+            .workspace
+            .projects
+            .iter()
+            .find(|p| p.id == project)
+            .and_then(|p| p.default_model_selection.as_ref())
+            .or(self.default_model.as_ref());
+        let mut candidates = self.providers.iter().filter(|p| p.enabled_for(project));
+        if let Some(model) = preferred
+            && candidates.clone().any(|p| p.id == model.instance_id)
+        {
+            return Some(model.clone());
+        }
+        let provider = candidates
+            .clone()
+            .find(|p| p.status == "ready" && p.preview_model.is_some())
+            .or_else(|| candidates.find(|p| p.preview_model.is_some()))?;
+        Some(Model {
+            instance_id: provider.id.clone(),
+            model: provider.preview_model.clone()?,
+            options: Vec::new(),
+        })
+    }
+
     pub fn link_scratch(&mut self) {
         if !self.inbox.busy() {
             self.link_request(json!({"action":"ensureScratch"}), Step::Scratch);
@@ -293,9 +319,9 @@ impl State {
                     self.inbox.current,
                     Some(Link::Web { .. } | Link::File { .. })
                 ) {
-                    let Some(model) = self.default_model.clone().or_else(|| self.model()) else {
+                    let Some(model) = self.preview_model(project) else {
                         self.inbox.error =
-                            Some("Choose a default model to create a preview thread.".into());
+                            Some("Enable a provider to create a preview thread.".into());
                         return true;
                     };
                     self.link_request(
@@ -419,6 +445,22 @@ mod tests {
         assert!(s.inbox.error.is_none());
         s.inbox.dismiss();
         assert_eq!(s.inbox.count(), 1);
+    }
+
+    #[test]
+    fn a_local_preview_can_start_before_provider_setup_without_changing_send_defaults() {
+        let mut s = State::default();
+        s.providers = serde_json::from_value(json!([
+            {"id":"first","name":"First","enabled":true,"installed":false,"status":"error",
+             "overrides":{"scratch":false},"models":[],"previewModel":"one"},
+            {"id":"second","name":"Second","enabled":true,"installed":false,"status":"error",
+             "models":[],"previewModel":"two"}
+        ]))
+        .unwrap();
+        assert_eq!(s.preview_model("scratch").unwrap().instance_id, "second");
+        assert!(s.model().is_none());
+        s.providers[1].enabled = false;
+        assert!(s.preview_model("scratch").is_none());
     }
 
     #[test]

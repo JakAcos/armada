@@ -1,3 +1,4 @@
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
 import {
   canSnooze,
@@ -73,6 +74,7 @@ function rows(
   snapshot: Rows,
   hidden: ReadonlySet<string>,
   now?: string,
+  scratchRoot?: string,
 ) {
   return {
     projects: snapshot.projects.map(
@@ -80,6 +82,7 @@ function rows(
         id,
         title,
         workspaceRoot,
+        scratch: isScratchProject({ workspaceRoot }, scratchRoot),
         defaultModelSelection,
         pinned: pinnedAt != null,
         archived: archivedAt != null,
@@ -174,6 +177,10 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
   const statusAtom = Atom.map(state, (s) => s.status);
   const errorAtom = Atom.map(state, (s) => Option.getOrNull(s.error)?.message);
   const hiddenTags = clients.server.hiddenThreadTagsAtom(environmentId);
+  const scratchRoot = Atom.map(
+    clients.server.configValueAtom(environmentId),
+    (config) => config?.scratchWorkspaceRoot,
+  );
   const archive = queries.archivedShellSnapshot({ environmentId, input: {} });
   const cut = older.olderSettledAtom(environmentId);
   const before = Atom.map(cut, (value) => value?.before ?? null);
@@ -216,6 +223,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
       { environmentId, threads: current.threads, hiddenTags: get(hiddenTags) },
     ]);
     const olderSettled = get(cut);
+    const scratch = get(scratchRoot);
     const count = !olderSettled
       ? 0
       : unloadedOlderSettledCount({
@@ -236,7 +244,7 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
     };
     return (now: string) => ({
       ...header,
-      data: { ...rows(environmentId, current, hidden, now), ...flags },
+      data: { ...rows(environmentId, current, hidden, now, scratch), ...flags },
     });
   });
   const events = AtomRegistry.toStream(registry, view).pipe(
