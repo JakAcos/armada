@@ -6,6 +6,7 @@ mod catalog;
 mod checkpoints;
 mod completion;
 mod connections;
+mod devices;
 mod files;
 mod media;
 mod profile;
@@ -36,7 +37,9 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if key.mods.shift && key.is_command('l') {
+    if key.mods.alt && key.is_command('l') {
+        s.show_devices();
+    } else if key.mods.shift && key.is_command('l') {
         s.show_connections();
     } else if s.panel == Panel::Attachment && key.is_command('s') {
         s.choose_destination(tx);
@@ -140,7 +143,7 @@ fn spec() -> AppSpec<State> {
     spec.poll = Some(|s, now, tx| {
         s.sync_paths();
         s.save_if_changed(now, tx);
-        s.alerts.expire(now)
+        s.devices.expire(now) | s.alerts.expire(now)
     });
     spec
 }

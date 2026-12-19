@@ -79,6 +79,7 @@ dependencies = [
  "aes-gcm",
  "alacritty_terminal",
  "base64",
+ "qrcodegen",
  "rune",
  "rune-kit-core",
  "rune-notify",
@@ -469,6 +470,12 @@ source = "git+https://github.com/anomalyco/rune?rev=ee8292efbc2fae95cba793cdda7d
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quote"

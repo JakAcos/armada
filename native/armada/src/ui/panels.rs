@@ -198,8 +198,9 @@ fn access(s: &State, t: Theme, mut list: El) -> El {
 }
 
 fn settings(s: &State, t: Theme, mut list: El) -> El {
-    list =
-        list.child(line(t, "connections", "Connections", false).on_press(State::show_connections));
+    list = list
+        .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
+        .child(line(t, "settings-devices", "Device access", false).on_press(State::show_devices));
     if s.local() {
         list = list.child(
             line(t, "open-client", "Open in browser", false)
@@ -395,6 +396,11 @@ fn palette(s: &State, t: Theme, mut list: El) -> El {
     if "connections pair remote environment".contains(&query) {
         list = list.child(
             line(t, "palette-connections", "Connections", false).on_press(State::show_connections),
+        );
+    }
+    if "device access pair permissions authorized clients revoke".contains(&query) {
+        list = list.child(
+            line(t, "palette-devices", "Device access", false).on_press(State::show_devices),
         );
     }
     if s.local() && "open in browser".contains(&query) {
@@ -641,6 +647,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => ("Commands and skills", Some("Search commands and skills")),
         Panel::Access => ("Permissions", None),
         Panel::Settings => ("Settings", None),
+        Panel::Devices => ("Device access", None),
         Panel::Connections => ("Connections", None),
         Panel::Project => ("Open project", Some("Absolute path to a folder")),
         Panel::Attachment => ("Attachment", None),
@@ -681,7 +688,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 .child(spacer())
                 .child(t.tool("close-panel", "Close", &ic::CLOSE).on_press(close)),
         );
-    if matches!(panel, Panel::SshLogin | Panel::Connections) {
+    if matches!(panel, Panel::SshLogin | Panel::Connections | Panel::Devices) {
         content = content.modal_tx(true, close).on_escape(close);
     }
     if let Some(placeholder) = placeholder {
@@ -710,6 +717,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Commands => super::catalog::commands(s, t, list),
         Panel::Access => access(s, t, list),
         Panel::Settings => settings(s, t, list),
+        Panel::Devices => super::devices::view(s, t, list),
         Panel::Connections => super::connections::view(s, t, list),
         Panel::Workspace => workspace(s, t, list),
         Panel::Actions => actions(s, t, list),
@@ -804,7 +812,11 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     };
     content = content.child(
         col()
-            .key("panel-scroll")
+            .key(if panel == Panel::Devices {
+                super::devices::scroll_key(&s.devices.page)
+            } else {
+                "panel-scroll"
+            })
             .w_full()
             .shrink()
             .max_h((height * 0.78 - 131.).max(120.))
