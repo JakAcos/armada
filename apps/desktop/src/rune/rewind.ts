@@ -21,6 +21,8 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import {
+  remapComposerContextAttachments,
+  reidentifyComposerContext,
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -31,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rewindTargets } from "./checkpoints.ts";
 import type { Clients } from "./clients.ts";
+import * as Composer from "./composerContext.ts";
 import * as Media from "./media.ts";
 
 const Confirmation = Schema.Struct({
@@ -38,6 +41,7 @@ const Confirmation = Schema.Struct({
   lastRunId: RunId,
   restore: Schema.NullOr(Schema.Literals(["files", "repositories"])),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  localIds: Schema.Array(TrimmedNonEmptyString),
   destinations: Schema.Array(TrimmedNonEmptyString).check(
     Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
   ),
@@ -111,7 +115,7 @@ const prepare = Effect.fn("Armada.rewind.prepare")(function* (
       ({ label }) => label,
     ),
   };
-  return { changes, data, checkpoint, preview, attachments };
+  return { changes, data, checkpoint, preview, attachments, message };
 });
 
 type Preview = Effect.Success<ReturnType<typeof prepare>>["preview"];
@@ -122,6 +126,8 @@ export function accepts(preview: Preview, confirm: typeof Confirmation.Type) {
     confirm.lastRunId === preview.lastRunId &&
     confirm.worktreePath === preview.worktreePath &&
     (confirm.restore === null || confirm.restore === preview.restore) &&
+    confirm.localIds.length === preview.files.length &&
+    new Set(confirm.localIds).size === preview.files.length &&
     confirm.destinations.length === preview.files.length
   );
 }
@@ -161,6 +167,20 @@ const execute = Effect.fn("Armada.rewind.execute")(function* (
   const complete = rewindCompletion(data, preview.turnCount);
   if (!complete) return yield* changed();
   const random = yield* SecureRandom.SecureRandom;
+  const { message } = current;
+  const original = message.context?.records ?? [];
+  const ids = yield* Effect.forEach(original, () => random.uuidV4());
+  const recovered = reidentifyComposerContext(
+    current.attachments.length ? stripAttachmentOnlyBootstrapPrompt(message.text) : message.text,
+    original,
+    () => ids.pop()!,
+  );
+  const context = remapComposerContextAttachments(
+    recovered.context,
+    current.attachments,
+    confirm.localIds.map((id) => ({ id })),
+  );
+  const prompt = Composer.display(recovered.text, context);
   const commandId = CommandId.make(yield* random.uuidV4());
   yield* runEnvironmentCommand(
     clients.environmentId,
@@ -192,7 +212,8 @@ const execute = Effect.fn("Armada.rewind.execute")(function* (
   if (rollbackFailure?.requestId === commandId)
     return yield* new RewindError({ message: rollbackFailure.message });
   return {
-    recovered: preview.text,
+    recovered: prompt.text,
+    context: prompt.context,
     unrestored: rollbackUnrestored?.requestId === commandId ? rollbackUnrestored.repositories : [],
   };
 });

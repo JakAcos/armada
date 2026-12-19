@@ -8,6 +8,7 @@ import { AtomRegistry } from "effect/reactivity";
 import { DesktopServerExposure } from "../backend/DesktopServerExposure.ts";
 import * as Cli from "./cli.ts";
 import * as Editors from "./editors.ts";
+import * as References from "./references.ts";
 import * as PrivateInput from "./privateInput.ts";
 import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
@@ -240,6 +241,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
         id,
         Stream.fromEffect(Cli.handle(id, command.request, !popout && environmentId === primary)),
       );
+      return;
+    }
+    if (command.action === "reference") {
+      yield* clients.watch(id, Stream.fromEffect(References.resolve(clients, id, command.request)));
       return;
     }
     if (command.action === "privateInput") {

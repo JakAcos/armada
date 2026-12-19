@@ -8,6 +8,7 @@ import {
 import { createEnsureScratchCommand } from "@t3tools/client-runtime/state/projects";
 import * as Cli from "./cli.ts";
 import * as Editors from "./editors.ts";
+import * as References from "./references.ts";
 import * as PrivateInput from "./privateInput.ts";
 import * as Library from "./library.ts";
 import * as Providers from "./providers.ts";
@@ -24,6 +25,8 @@ import * as Rewind from "./rewind.ts";
 import * as Checkpoints from "./checkpoints.ts";
 import * as Queued from "./queue.ts";
 import * as Catalog from "./catalog.ts";
+import * as Composer from "./composerContext.ts";
+import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import * as Completions from "./completions.ts";
 import * as Attachments from "./attachments.ts";
 import type { Clients } from "./clients.ts";
@@ -94,7 +97,8 @@ const Send = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   draftId: Schema.optionalKey(ThreadId),
   projectId: ProjectId,
-  text: Schema.Trim.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  text: Schema.String.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  context: Schema.optionalKey(Composer.Draft),
   attachments: Schema.optionalKey(
     Schema.Array(Attachments.Source).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
   ),
@@ -113,7 +117,9 @@ const Send = Schema.Struct({
     }),
   ),
 }).check(
-  Schema.makeFilter(({ text, attachments }) => text.length > 0 || (attachments?.length ?? 0) > 0),
+  Schema.makeFilter(
+    ({ text, attachments }) => text.trim().length > 0 || (attachments?.length ?? 0) > 0,
+  ),
 );
 const Command = Schema.Union([
   Connections.Command,
@@ -124,6 +130,7 @@ const Command = Schema.Union([
   Providers.Command,
   Library.Command,
   PrivateInput.Command,
+  References.Command,
   Moves.Command,
   Peers.Command,
   Tasks.Command,
@@ -284,6 +291,7 @@ const execute = Effect.fn("Armada.command")(function* (
         | "providerSettings"
         | "library"
         | "privateInput"
+        | "reference"
         | "release"
         | "files"
         | "review"
@@ -305,6 +313,7 @@ const execute = Effect.fn("Armada.command")(function* (
   >,
   attachments: ReadonlyArray<ChatAttachment>,
   clients: Clients,
+  message: Composer.Message | undefined,
 ) {
   const random = yield* SecureRandom.SecureRandom;
   switch (command.action) {
@@ -449,10 +458,15 @@ const execute = Effect.fn("Armada.command")(function* (
       return { threadId };
     }
     case "send": {
-      const { modelSelection, interactionMode, runtimeMode, projectId, text } = command;
+      const { modelSelection, interactionMode, runtimeMode, projectId } = command;
+      const context = remapComposerContextAttachments(
+        message?.context,
+        (command.attachments ?? []).map(({ localId }) => ({ id: localId })),
+        attachments,
+      );
       const threadId = command.threadId ?? command.draftId ?? ThreadId.make(yield* random.uuidV4());
       const messageId = MessageId.make(yield* random.uuidV4());
-      const title = Operations.deriveThreadTitleSeed({ text, attachments });
+      const title = Operations.deriveThreadTitleSeed({ text: command.text, attachments });
       const launch =
         command.threadId === null
           ? {
@@ -476,7 +490,13 @@ const execute = Effect.fn("Armada.command")(function* (
         modelSelection,
         interactionMode,
         runtimeMode,
-        message: { messageId, role: "user", text, attachments },
+        message: {
+          messageId,
+          role: "user",
+          text: message?.text ?? command.text.trim(),
+          attachments,
+          ...(context ? { context } : {}),
+        },
         dispatchMode:
           command.freshContext && (command.dispatch === "steer" || command.dispatch === "restart")
             ? "queue"
@@ -555,6 +575,9 @@ export const run = Effect.fn("Armada.run")(function* (
     return {};
   }
   const random = yield* SecureRandom.SecureRandom;
+  const message =
+    command.action === "send" ? Composer.compose(command.text, command.context) : undefined;
+  if (Composer.isInvalid(message)) return yield* message;
   const attachments =
     command.action === "send" && command.attachments?.length
       ? yield* Attachments.upload(clients, command.attachments)
@@ -574,6 +597,7 @@ export const run = Effect.fn("Armada.run")(function* (
         : command,
       attachments,
       clients,
+      message,
     ).pipe(Effect.provideService(SecureRandom.SecureRandom, random)),
   );
 }, Effect.scoped);

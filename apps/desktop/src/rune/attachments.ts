@@ -66,6 +66,7 @@ export const prepareDrop = Effect.fn("Armada.attachments.prepareDrop")(function*
 });
 
 export const Source = Schema.Struct({
+  localId: Schema.optionalKey(TrimmedNonEmptyString),
   path: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
   capture: Schema.optionalKey(
