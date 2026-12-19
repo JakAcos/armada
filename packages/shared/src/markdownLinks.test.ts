@@ -199,6 +199,15 @@ describe("extractInlineCodeSpans", () => {
 });
 
 describe("extractMarkdownLinkHrefs", () => {
+  it("selects embedded pictures without loading their targets or code samples as images", () => {
+    const text =
+      "[![map](<docs/map draft.png>)](map.ts) `![example](skip.png)` ![b](assets/b.png) [c](ordinary.png)";
+    expect(extractMarkdownLinkHrefs(text, { imagesOnly: true })).toEqual([
+      "docs/map draft.png",
+      "assets/b.png",
+    ]);
+  });
+
   it.each([
     ["[a\n***\nb](src/a.ts) [a.ts](lib/a.ts)", ["lib/a.ts"]],
     ["[a [b](x) [c \\[d](y) [e\\]](z)", ["x", "y", "z"]],
