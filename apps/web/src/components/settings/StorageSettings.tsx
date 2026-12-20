@@ -5,6 +5,15 @@ import type {
 } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import {
+  clampRetentionDays,
+  FIRST_RETENTION_DAYS,
+  hasStorageCleanupRules,
+  MAX_RETENTION_DAYS,
+  storageCleanupEntryFolder,
+  storageCleanupEntrySize,
+  worktreeCleanupMode,
+} from "@t3tools/shared/storageCleanup";
 import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -41,7 +50,6 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsGroup } from "./SettingsGroup";
-import type { ScopedSettingsTarget } from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -155,7 +163,7 @@ function RetentionControl({
   const refocusInput = useRef(false);
 
   const commit = (next: number) => {
-    const days = Math.min(3650, Math.max(minimum, Math.round(next)));
+    const days = clampRetentionDays(next, minimum);
     setDraft(days);
     setHeld(false);
     if (days === pending?.days) return;
@@ -213,7 +221,7 @@ function RetentionControl({
           key={resetKey}
           value={draft}
           min={minimum}
-          max={3650}
+          max={MAX_RETENTION_DAYS}
           step={1}
           size="sm"
           className="w-auto"
@@ -293,7 +301,7 @@ function RetentionControl({
         onMouseDown={(event) => event.preventDefault()}
         onCheckedChange={(enabled) => {
           if (enabled) {
-            setDraft(8);
+            setDraft(FIRST_RETENTION_DAYS);
             setEnabling("draft");
           } else switchOff();
         }}
@@ -336,12 +344,11 @@ function CleanupResults({
       {report.entries.map((entry, index) => {
         const name =
           entry.kind === "worktree"
-            ? ((entry.threadId === null
-                ? entry.path
-                : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? gt`Worktrees`)
+            ? (storageCleanupEntryFolder(entry) ?? gt`Worktrees`)
             : entry.kind === "logs"
               ? gt`Rotated logs`
               : gt`Browser artifacts`;
+        const size = storageCleanupEntrySize(entry);
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -384,20 +391,19 @@ function CleanupResults({
               </span>
             }
             control={
-              (entry.outcome === "removed" ||
-                (entry.outcome === "kept" && entry.bytes !== null)) && (
+              size && (
                 <span className="text-xs text-muted-foreground">
                   {[
-                    entry.kind !== "worktree" && entry.files !== null
+                    size.files !== null
                       ? gt`${plural(
-                          { count: entry.files },
+                          { count: size.files },
                           {
-                            one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
-                            other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
+                            one: part`${{ formatted: size.files.toLocaleString(locale) }} file`,
+                            other: part`${{ formatted: size.files.toLocaleString(locale) }} files`,
                           },
                         )}`
                       : null,
-                    entry.bytes !== null ? formatBytes(entry.bytes) : null,
+                    size.bytes !== null ? formatBytes(size.bytes) : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -465,22 +471,7 @@ function CleanupSection() {
   });
   const hasRules = supported.some((environment) => {
     const settings = environment.serverConfig?.settings;
-    if (!settings) return false;
-    const enabled = (rules: WorktreeCleanupRules) =>
-      rules.worktreeAfterDays !== null ||
-      rules.worktreeSettledAfterDays !== null ||
-      rules.worktreeOnMerge ||
-      rules.worktreeOnDelete ||
-      rules.worktreeUnchanged;
-    return (
-      settings.storageCleanup.browserArtifactsAfterDays !== null ||
-      settings.storageCleanup.logsAfterDays !== null ||
-      enabled(resolveWorktreeCleanup(settings, null)) ||
-      Object.values(settings.projectSettingsOverrides).some(
-        (override) =>
-          override.worktreeCleanup?.mode === "custom" && enabled(override.worktreeCleanup.rules),
-      )
-    );
+    return settings ? hasStorageCleanupRules(settings) : false;
   });
   if (supported.length === 0) return null;
   const summaries = supported.map((environment) => {
@@ -639,12 +630,8 @@ export function WorktreeCleanupSection() {
     ...scopedSettings.storageCleanup,
     ...resolveWorktreeCleanup(scopedSettings, null),
   };
-  const projectMode = (entry: ScopedSettingsTarget | null) =>
-    entry?.sources.worktreeCleanup === "project"
-      ? (entry.settings.worktreeCleanup?.mode ?? "inherit")
-      : "inherit";
-  const mode = projectMode(target);
-  const mixedModes = targets.some((entry) => projectMode(entry) !== mode);
+  const mode = worktreeCleanupMode(target);
+  const mixedModes = targets.some((entry) => worktreeCleanupMode(entry) !== mode);
   const updateSettings = useUpdateScopedSettings();
   const clearSettings = useClearScopedSettings();
   const ruleStatus = (key: keyof StorageCleanupSettings) =>

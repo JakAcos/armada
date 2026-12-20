@@ -20,10 +20,13 @@ import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgro
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
-  resolveWorktreeCleanup,
   type ProjectSettingSource,
 } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import {
+  customWorktreeCleanup,
+  environmentWorktreeCleanupPatch,
+} from "@t3tools/shared/storageCleanup";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -361,13 +364,11 @@ export function planScopedSettingsPatch(
                 if (key === "worktreeCleanup" && serverPatch.worktreeCleanup != null) {
                   next[key] =
                     serverPatch.worktreeCleanup.mode === "custom"
-                      ? {
-                          mode: "custom",
-                          rules: {
-                            ...resolveWorktreeCleanup(settings, projectId),
-                            ...serverPatch.worktreeCleanup.rules,
-                          },
-                        }
+                      ? customWorktreeCleanup(
+                          settings,
+                          projectId,
+                          serverPatch.worktreeCleanup.rules,
+                        )
                       : { mode: "off" };
                   continue;
                 }
@@ -408,29 +409,12 @@ export function planScopedSettingsPatch(
                   label: environment.label,
                   serverVersion: environment.serverConfig?.environment?.serverVersion,
                   previous,
-                  patch: forDestination(
-                    previous,
-                    previous.worktreeCleanup != null &&
-                      serverPatch.storageCleanup &&
-                      Object.keys(serverPatch.storageCleanup).some((key) =>
-                        key.startsWith("worktree"),
-                      )
-                      ? {
-                          ...serverPatch,
-                          worktreeCleanup: {
-                            mode: "custom",
-                            rules: {
-                              ...resolveWorktreeCleanup(previous, null),
-                              ...Object.fromEntries(
-                                Object.entries(serverPatch.storageCleanup).filter(([key]) =>
-                                  key.startsWith("worktree"),
-                                ),
-                              ),
-                            },
-                          },
-                        }
-                      : serverPatch,
-                  ),
+                  patch: forDestination(previous, {
+                    ...serverPatch,
+                    ...(serverPatch.storageCleanup
+                      ? environmentWorktreeCleanupPatch(previous, serverPatch.storageCleanup)
+                      : {}),
+                  }),
                 },
               ];
             })

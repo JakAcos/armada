@@ -27,6 +27,7 @@ pub enum Panel {
     ProjectScripts,
     Keybindings,
     McpServers,
+    Storage,
     Usage,
     Themes,
     OpenLink,
@@ -274,6 +275,7 @@ pub struct State {
     pub project_scripts: crate::project_scripts::ProjectScripts,
     pub keybindings: crate::keybindings::Keybindings,
     pub mcp_servers: crate::mcp_servers::McpServers,
+    pub storage: crate::storage_settings::StorageSettings,
     pub usage: crate::usage::Usage,
     pub themes: crate::themes::Themes,
     pub live: bool,
@@ -341,6 +343,7 @@ impl Default for State {
             project_scripts: Default::default(),
             keybindings: Default::default(),
             mcp_servers: Default::default(),
+            storage: Default::default(),
             usage: Default::default(),
             themes: Default::default(),
             carry_over: Default::default(),
@@ -552,6 +555,7 @@ impl State {
                     | Panel::ProjectScripts
                     | Panel::Keybindings
                     | Panel::McpServers
+                    | Panel::Storage
                     | Panel::Usage
                     | Panel::SavePlan
                     | Panel::Providers
@@ -627,6 +631,9 @@ impl State {
         }
         if self.panel == Panel::McpServers {
             self.release_mcp_servers();
+        }
+        if self.panel == Panel::Storage {
+            self.release_storage();
         }
         if self.panel == Panel::Usage {
             self.hide_usage();
@@ -1080,6 +1087,7 @@ impl State {
             Event::Keybindings(observed) => self.keybindings_observed(observed),
             Event::Keybinding(reply) => self.keybinding_reply(reply),
             Event::McpServers(reply) => self.mcp_servers_reply(reply),
+            Event::StorageSettings(reply) => self.storage_reply(*reply),
             Event::Themes(observed) => self.themes_observed(observed),
             Event::Usage(reply) => self.usage_reply(*reply),
             Event::Devices(reply) => self.device_reply(*reply, tx),
@@ -1325,6 +1333,9 @@ impl State {
                     self.mcp_servers.error = error;
                     return;
                 }
+                if self.storage_failed(id, error.as_deref()) {
+                    return;
+                }
                 if self.relation_result(id, error.as_deref(), tx)
                     || self.organization_result(id, snooze, error.as_deref())
                 {
@@ -1373,6 +1384,7 @@ impl State {
         self.server_updates.server_gone();
         self.project_scripts = Default::default();
         self.mcp_servers = Default::default();
+        self.storage = Default::default();
         self.usage.reset();
         let keys = &mut self.keybindings;
         (keys.writable, keys.saving, keys.edit) = (false, None, None);
@@ -1404,6 +1416,7 @@ impl State {
                 | Panel::Editors
                 | Panel::ProjectScripts
                 | Panel::McpServers
+                | Panel::Storage
                 | Panel::SavePlan
                 | Panel::Incoming
                 | Panel::OpenLink
@@ -1827,6 +1840,95 @@ mod tests {
             );
             assert!(s.project_scripts.editor.is_none());
             assert!(s.panel == Panel::ProjectScripts);
+        });
+    }
+
+    #[test]
+    fn storage_rules_save_in_their_scope_and_cleanup_runs_only_after_confirming() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let event = |value: serde_json::Value| serde_json::from_value::<Event>(value).unwrap();
+        let rule = |key: &str, control: serde_json::Value| json!({"key":key,"title":key,"description":"","locked":null,"control":control});
+        let view = |id: &serde_json::Value, writable: bool| {
+            let rules = json!({"notice":null,"advanced":[],
+                "rules":[rule("worktreeOnDelete", json!({"kind":"switch","on":false})),
+                    rule("worktreeAfterDays", json!({"kind":"days","days":null}))]});
+            let mut environment = rules.clone();
+            environment["retention"] =
+                json!([rule("logsAfterDays", json!({"kind":"days","days":14}))]);
+            let mut project = rules;
+            project["mode"] = json!("custom");
+            project["modeNote"] = json!("Use these rules for this project.");
+            project["modeLocked"] = json!(null);
+            event(
+                json!({"type":"storageSettings","id":id,"view":{"writable":writable,
+                "reason":null,"environment":environment,"project":project,"database":null,
+                "cleanup":{"allowed":true,"hasRules":true,"note":null,"finishedAt":null,
+                "detail":"Cleanup hasn't run yet.","report":null}}}),
+            )
+        };
+        rt.update(|s, tx| {
+            s.target.project.clear();
+            s.show_storage();
+            assert_eq!(receive().unwrap()["command"]["request"], json!({"type":"observe"}));
+            s.close_panel();
+            receive().unwrap();
+
+            s.target.project = "project".into();
+            s.show_storage();
+            let observe = receive().unwrap();
+            assert_eq!(
+                observe["command"],
+                json!({"action":"storageSettings","request":{"type":"observe","projectId":"project"}})
+            );
+            let watch = observe["id"].clone();
+            s.receive(view(&watch, true), tx);
+
+            s.toggle_storage_rule("worktreeAfterDays", tx);
+            assert!(receive().is_none() && s.storage.drafts.contains_key("worktreeAfterDays"));
+            s.save_storage_days("worktreeAfterDays");
+            let save = receive().unwrap();
+            assert_eq!(
+                save["command"]["request"],
+                json!({"type":"set","change":{"key":"worktreeAfterDays","value":8}})
+            );
+            s.receive(event(json!({"type":"storageSettings","id":save["id"],"saved":true})), tx);
+            assert!(s.storage.drafts.is_empty());
+            s.toggle_storage_rule("logsAfterDays", tx);
+            assert_eq!(
+                receive().unwrap()["command"]["request"]["change"],
+                json!({"key":"logsAfterDays","value":null})
+            );
+            s.storage.pending = None;
+
+            s.storage_scope(true);
+            s.toggle_storage_rule("worktreeOnDelete", tx);
+            assert_eq!(
+                receive().unwrap()["command"]["request"],
+                json!({"type":"set","projectId":"project",
+                    "change":{"key":"worktreeOnDelete","value":true}})
+            );
+            s.storage.pending = None;
+            s.storage_mode("inherit");
+            assert_eq!(
+                receive().unwrap()["command"]["request"],
+                json!({"type":"mode","projectId":"project","mode":"inherit"})
+            );
+            s.storage.pending = None;
+
+            s.run_storage_cleanup();
+            assert!(receive().is_none() && s.storage.confirming);
+            s.run_storage_cleanup();
+            assert_eq!(receive().unwrap()["command"]["request"], json!({"type":"run"}));
+
+            s.receive(view(&watch, false), tx);
+            s.storage_scope(false);
+            s.toggle_storage_rule("worktreeOnDelete", tx);
+            s.toggle_storage_rule("worktreeAfterDays", tx);
+            assert!(receive().is_none() && s.storage.drafts.is_empty());
+            s.close_panel();
+            assert_eq!(receive().unwrap()["command"], json!({"action":"release","watchId":watch}));
         });
     }
 
