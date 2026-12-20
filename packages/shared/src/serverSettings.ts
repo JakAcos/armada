@@ -1,4 +1,8 @@
-import type { ModelPreferences } from "@t3tools/contracts/settings";
+import {
+  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  type ModelPreferences,
+} from "@t3tools/contracts/settings";
 import {
   codexMcpToolApprovalKey,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -46,6 +50,16 @@ const ServerObservabilitySettingsJson = fromLenientJson(
 const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
+
+/** A typed auto-settle age, or null unless it is a whole number of days in range. */
+export function parseSidebarAutoSettleAfterDays(draft: string): number | null {
+  const days = draft.trim() === "" ? Number.NaN : Number(draft);
+  return Number.isInteger(days) &&
+    days >= MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS &&
+    days <= MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS
+    ? days
+    : null;
+}
 
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,

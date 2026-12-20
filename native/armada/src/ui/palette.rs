@@ -292,7 +292,7 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
     add(
         "palette-preferences",
         "Server settings",
-        "preferences access updates worktrees devices sleep compaction",
+        "preferences access updates worktrees devices sleep compaction permissions branch merge instructions",
         Run(State::show_preferences),
     );
     add(

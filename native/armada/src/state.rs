@@ -2152,7 +2152,8 @@ mod tests {
         let update = |id: u64, writable: bool| {
             serde_json::from_value(json!({
                 "type":"preferences","id":id, "rows":[{"key":"enablePreviewTunnel","group":"Access",
-                "title":"Preview", "writable":writable, "enabled":false, "confirm":"Allow?"}]
+                "title":"Preview", "writable":writable, "confirm":"Allow?",
+                "control":{"kind":"switch","on":false}}]
             }))
             .unwrap()
         };
@@ -2176,6 +2177,90 @@ mod tests {
             assert_eq!(receive().unwrap()["command"]["watchId"], watch);
             s.receive(update(watch, true), tx);
             assert!(s.preferences.rows.is_none());
+        });
+    }
+
+    #[test]
+    fn server_setting_values_send_only_on_save_or_choice_with_the_value_drawn() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        rt.update(State::show_preferences);
+        let watch = receive().unwrap()["id"].as_u64().unwrap();
+        let rows = |id: u64, days: serde_json::Value, title: &str| {
+            serde_json::from_value(json!({"type":"preferences","id":id,"rows":[
+                {"key":"defaultThreadEnvMode","group":"Threads","title":"Default workspace",
+                "writable":true,"control":{"kind":"choice","value":"","options":[
+                    {"value":"","label":"Default","disabled":false},
+                    {"value":"worktree","label":"New worktree","disabled":false},
+                    {"value":"local","label":"Current checkout","disabled":true}]}},
+                {"key":"sidebarAutoSettleAfterDays","group":"Threads","title":"Auto-settle",
+                "writable":true,"control":{"kind":"number","value":days,"unit":"days",
+                    "optional":true,"start":7}},
+                {"key":"threadTitleInstructions","group":"Threads","title":"Titles",
+                "writable":true,"control":{"kind":"text","value":title,"placeholder":"",
+                    "multiline":true}}]}))
+            .unwrap()
+        };
+        let sent = |id: u64| {
+            serde_json::from_value(json!({"type":"preferences","id":id,"ok":true})).unwrap()
+        };
+        rt.update(|s, tx| {
+            s.receive(rows(watch, json!(null), ""), tx);
+            s.choose_preference("defaultThreadEnvMode", "local");
+            s.choose_preference("defaultThreadEnvMode", "");
+            assert!(receive().is_none());
+            s.choose_preference("defaultThreadEnvMode", "worktree");
+            let choice = receive().unwrap();
+            assert_eq!(
+                choice["command"],
+                json!({"action":"preferences","request":{"type":"set",
+                    "key":"defaultThreadEnvMode","value":"worktree","previous":""}})
+            );
+            s.receive(sent(choice["id"].as_u64().unwrap()), tx);
+
+            s.switch_preference_number("sidebarAutoSettleAfterDays", tx);
+            assert!(receive().is_none());
+            s.preferences
+                .drafts
+                .get_mut("sidebarAutoSettleAfterDays")
+                .unwrap()
+                .edit = rune::TextEdit::new(" 30 ");
+            s.save_preference("sidebarAutoSettleAfterDays");
+            let save = receive().unwrap();
+            assert_eq!(
+                save["command"]["request"],
+                json!({"type":"set","key":"sidebarAutoSettleAfterDays","value":"30","previous":""})
+            );
+            s.receive(sent(save["id"].as_u64().unwrap()), tx);
+            assert!(s.preferences.drafts.is_empty());
+            s.receive(rows(watch, json!(30), ""), tx);
+            s.switch_preference_number("sidebarAutoSettleAfterDays", tx);
+            let off = receive().unwrap();
+            assert_eq!(
+                off["command"]["request"],
+                json!({"type":"set","key":"sidebarAutoSettleAfterDays","value":"","previous":"30"})
+            );
+            s.receive(sent(off["id"].as_u64().unwrap()), tx);
+
+            s.edit_preference("threadTitleInstructions", tx);
+            s.preferences
+                .drafts
+                .get_mut("threadTitleInstructions")
+                .unwrap()
+                .edit = rune::TextEdit::new("Short.\nPlain.");
+            s.receive(rows(watch, json!(30), "Changed elsewhere"), tx);
+            assert!(receive().is_none());
+            s.save_preference("threadTitleInstructions");
+            assert_eq!(
+                receive().unwrap()["command"]["request"],
+                json!({"type":"set","key":"threadTitleInstructions",
+                    "value":"Short.\nPlain.","previous":""})
+            );
+            s.preferences.pending = None;
+            s.cancel_preference("threadTitleInstructions");
+            s.save_preference("threadTitleInstructions");
+            assert!(receive().is_none());
         });
     }
 

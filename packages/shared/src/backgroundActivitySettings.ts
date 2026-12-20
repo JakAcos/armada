@@ -258,3 +258,18 @@ export function normalizeServerBackgroundActivitySettings(
     },
   });
 }
+
+/** The preset a profile picker shows, or "advanced" when custom intervals or pauses are set. */
+export function resolveBackgroundActivityProfileOption(
+  settings: ServerSettings,
+): BackgroundActivityProfile | "advanced" {
+  const normalized = normalizeServerBackgroundActivitySettings(settings);
+  return normalized.profile === "custom" ? "advanced" : normalized.profile;
+}
+
+/** Choosing a preset drops any custom intervals and pauses. */
+export function backgroundActivityProfileSettings(profile: BackgroundActivityProfile) {
+  return {
+    backgroundActivity: { schemaVersion: 1 as const, profile, overrides: {} },
+  };
+}
