@@ -31,7 +31,7 @@ import {
   type McpServerDraft,
   type McpServerDraftProblem,
   type McpVariableDraft,
-} from "./mcpServerForm.logic";
+} from "@t3tools/shared/mcpServerForm";
 
 type Mode =
   | { readonly kind: "add" }

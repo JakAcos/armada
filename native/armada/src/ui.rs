@@ -18,6 +18,7 @@ mod imports;
 mod keybindings;
 mod linked;
 mod links;
+mod mcp_servers;
 mod media;
 mod messages;
 mod models;

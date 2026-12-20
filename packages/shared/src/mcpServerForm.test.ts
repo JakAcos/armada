@@ -1,7 +1,7 @@
 import type { McpServerConfig } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
+import { configOf, draftOf, draftProblem } from "./mcpServerForm.ts";
 
 const saved: McpServerConfig = {
   enabled: false,

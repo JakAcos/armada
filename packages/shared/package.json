@@ -266,6 +266,18 @@
       "types": "./src/projectScriptTerminal.ts",
       "import": "./src/projectScriptTerminal.ts"
     },
+    "./mcpServerForm": {
+      "types": "./src/mcpServerForm.ts",
+      "import": "./src/mcpServerForm.ts"
+    },
+    "./mcpServerSettings": {
+      "types": "./src/mcpServerSettings.ts",
+      "import": "./src/mcpServerSettings.ts"
+    },
+    "./webUrl": {
+      "types": "./src/webUrl.ts",
+      "import": "./src/webUrl.ts"
+    },
     "./projectSettings": {
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"

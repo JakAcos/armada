@@ -23,6 +23,7 @@ mod imports;
 mod keybindings;
 mod library;
 mod links;
+mod mcp_servers;
 mod media;
 mod moves;
 mod network;

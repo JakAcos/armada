@@ -26,6 +26,7 @@ pub enum Panel {
     Editors,
     ProjectScripts,
     Keybindings,
+    McpServers,
     Usage,
     Themes,
     OpenLink,
@@ -272,6 +273,7 @@ pub struct State {
     pub server_updates: crate::server_update::ServerUpdates,
     pub project_scripts: crate::project_scripts::ProjectScripts,
     pub keybindings: crate::keybindings::Keybindings,
+    pub mcp_servers: crate::mcp_servers::McpServers,
     pub usage: crate::usage::Usage,
     pub themes: crate::themes::Themes,
     pub live: bool,
@@ -338,6 +340,7 @@ impl Default for State {
             server_updates: Default::default(),
             project_scripts: Default::default(),
             keybindings: Default::default(),
+            mcp_servers: Default::default(),
             usage: Default::default(),
             themes: Default::default(),
             carry_over: Default::default(),
@@ -548,6 +551,7 @@ impl State {
                     | Panel::Editors
                     | Panel::ProjectScripts
                     | Panel::Keybindings
+                    | Panel::McpServers
                     | Panel::Usage
                     | Panel::SavePlan
                     | Panel::Providers
@@ -620,6 +624,9 @@ impl State {
         }
         if self.panel == Panel::Keybindings {
             self.cancel_keybinding();
+        }
+        if self.panel == Panel::McpServers {
+            self.release_mcp_servers();
         }
         if self.panel == Panel::Usage {
             self.hide_usage();
@@ -1072,6 +1079,7 @@ impl State {
             Event::ProjectScript(reply) => self.project_script_reply(reply, tx),
             Event::Keybindings(observed) => self.keybindings_observed(observed),
             Event::Keybinding(reply) => self.keybinding_reply(reply),
+            Event::McpServers(reply) => self.mcp_servers_reply(reply),
             Event::Themes(observed) => self.themes_observed(observed),
             Event::Usage(reply) => self.usage_reply(*reply),
             Event::Devices(reply) => self.device_reply(*reply, tx),
@@ -1312,6 +1320,11 @@ impl State {
                     }
                     return;
                 }
+                if self.mcp_servers.pending == Some(id) {
+                    self.mcp_servers.pending = None;
+                    self.mcp_servers.error = error;
+                    return;
+                }
                 if self.relation_result(id, error.as_deref(), tx)
                     || self.organization_result(id, snooze, error.as_deref())
                 {
@@ -1359,6 +1372,7 @@ impl State {
         self.preferences = Default::default();
         self.server_updates.server_gone();
         self.project_scripts = Default::default();
+        self.mcp_servers = Default::default();
         self.usage.reset();
         let keys = &mut self.keybindings;
         (keys.writable, keys.saving, keys.edit) = (false, None, None);
@@ -1389,6 +1403,7 @@ impl State {
                 | Panel::Cli
                 | Panel::Editors
                 | Panel::ProjectScripts
+                | Panel::McpServers
                 | Panel::SavePlan
                 | Panel::Incoming
                 | Panel::OpenLink
@@ -1812,6 +1827,53 @@ mod tests {
             );
             assert!(s.project_scripts.editor.is_none());
             assert!(s.panel == Panel::ProjectScripts);
+        });
+    }
+
+    #[test]
+    fn mcp_server_secrets_stay_masked_and_read_only_connections_cannot_edit() {
+        use crate::mcp_servers::Mode;
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let event = |value: serde_json::Value| serde_json::from_value::<Event>(value).unwrap();
+        let view = |id: &serde_json::Value, writable: bool| {
+            event(
+                json!({"type":"mcpServers","id":id,"view":{"writable":writable,"reason":null,
+                "addLocked":null,"agents":null,"servers":[{"name":"tracker",
+                "summary":"https://tracker.example/mcp","enabled":true,"locked":null,"status":null,
+                "form":{"name":"tracker","kind":"http","command":"","args":"",
+                "url":"https://tracker.example/mcp","variables":[{"name":"Authorization",
+                "value":"","sensitive":true,"savedAs":"Authorization"}]}}]}}),
+            )
+        };
+        rt.update(|s, tx| {
+            s.show_mcp_servers();
+            let watch = receive().unwrap()["id"].clone();
+            s.receive(view(&watch, true), tx);
+            s.edit_mcp_server(Mode::Edit("tracker".into()), tx);
+            s.add_mcp_variable(tx);
+            let editor = s.mcp_servers.editor.as_mut().unwrap();
+            assert!(editor.variables[0].value.is_secure() && editor.variables[0].keeps_saved());
+            editor.variables[1].name = TextEdit::new("X-Key");
+            editor.variables[1].value.insert("fictional");
+            assert!(editor.variables[1].value.is_secure() && !editor.variables[1].value.is_revealed());
+            s.save_mcp_server();
+            let save = receive().unwrap();
+            assert_eq!(
+                save["command"]["request"]["form"]["variables"],
+                json!([{"name":"Authorization","value":"","sensitive":true,"savedAs":"Authorization"},
+                    {"name":"X-Key","value":"fictional","sensitive":true}])
+            );
+            s.receive(event(json!({"type":"mcpServers","id":save["id"],"saved":true})), tx);
+            assert!(s.mcp_servers.editor.is_none());
+
+            s.receive(view(&watch, false), tx);
+            s.edit_mcp_server(Mode::Edit("tracker".into()), tx);
+            s.toggle_mcp_server("tracker");
+            assert!(s.mcp_servers.editor.is_none() && s.mcp_servers.pending.is_none());
+            s.close_panel();
+            assert_eq!(receive().unwrap()["command"], json!({"action":"release","watchId":watch}));
         });
     }
 

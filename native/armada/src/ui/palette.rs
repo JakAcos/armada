@@ -266,6 +266,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         Run(|s, _| s.show_themes()),
     );
     add(
+        "palette-mcp-servers",
+        "MCP servers",
+        "mcp tools servers agents gateway model context protocol",
+        Run(|s, _| s.show_mcp_servers()),
+    );
+    add(
         "palette-keybindings",
         "Keyboard shortcuts",
         "keybindings hotkeys keys bind rebind",
