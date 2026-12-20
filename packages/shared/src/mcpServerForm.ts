@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { isWebUrl } from "../../browser/webUrl";
+import { isWebUrl } from "./webUrl.ts";
 
 /** An environment variable or header being edited. */
 export interface McpVariableDraft {

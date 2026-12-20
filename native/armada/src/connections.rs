@@ -354,6 +354,7 @@ impl State {
         let left = self.selected_environment_id().map(str::to_owned);
         self.server_updates.left(left.as_deref());
         self.project_scripts = Default::default();
+        self.mcp_servers = Default::default();
         let previous = self.target.environment.clone();
         if !self.target.project.is_empty() {
             self.drafts
