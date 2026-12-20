@@ -278,6 +278,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         Run(|s, _| s.show_storage()),
     );
     add(
+        "palette-diagnostics",
+        "Diagnostics",
+        "diagnostics processes signal kill stop cpu memory resource history traces spans failures slow server health",
+        Run(|s, _| s.show_diagnostics()),
+    );
+    add(
         "palette-keybindings",
         "Keyboard shortcuts",
         "keybindings hotkeys keys bind rebind",

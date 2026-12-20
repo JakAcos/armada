@@ -59,7 +59,6 @@ import {
   formatCpuTime,
   formatDurationMicros,
   formatDurationSeconds,
-  formatHistoryWindowLabel,
   formatSamplingStatus,
   processIdentityKey,
   resourceHistoryBarHeight,
@@ -67,6 +66,7 @@ import {
   shouldShowResourceMonitorRetry,
   visibleResourceTelemetryProcesses,
 } from "./ResourceTelemetryDiagnostics.logic";
+import { formatHistoryWindowLabel } from "@t3tools/shared/diagnosticsFormat";
 import { SettingsSection } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

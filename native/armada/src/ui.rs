@@ -9,6 +9,7 @@ mod composer;
 mod connections;
 mod context;
 mod devices;
+mod diagnostics;
 mod diff;
 mod editors;
 mod files;

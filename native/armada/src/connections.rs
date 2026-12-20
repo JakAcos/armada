@@ -356,6 +356,7 @@ impl State {
         self.project_scripts = Default::default();
         self.mcp_servers = Default::default();
         self.storage = Default::default();
+        self.diagnostics = Default::default();
         let previous = self.target.environment.clone();
         if !self.target.project.is_empty() {
             self.drafts

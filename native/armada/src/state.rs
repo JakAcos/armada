@@ -28,6 +28,7 @@ pub enum Panel {
     Keybindings,
     McpServers,
     Storage,
+    Diagnostics,
     Usage,
     Themes,
     OpenLink,
@@ -276,6 +277,7 @@ pub struct State {
     pub keybindings: crate::keybindings::Keybindings,
     pub mcp_servers: crate::mcp_servers::McpServers,
     pub storage: crate::storage_settings::StorageSettings,
+    pub diagnostics: crate::diagnostics::Diagnostics,
     pub usage: crate::usage::Usage,
     pub themes: crate::themes::Themes,
     pub live: bool,
@@ -344,6 +346,7 @@ impl Default for State {
             keybindings: Default::default(),
             mcp_servers: Default::default(),
             storage: Default::default(),
+            diagnostics: Default::default(),
             usage: Default::default(),
             themes: Default::default(),
             carry_over: Default::default(),
@@ -556,6 +559,7 @@ impl State {
                     | Panel::Keybindings
                     | Panel::McpServers
                     | Panel::Storage
+                    | Panel::Diagnostics
                     | Panel::Usage
                     | Panel::SavePlan
                     | Panel::Providers
@@ -634,6 +638,9 @@ impl State {
         }
         if self.panel == Panel::Storage {
             self.release_storage();
+        }
+        if self.panel == Panel::Diagnostics {
+            self.release_diagnostics();
         }
         if self.panel == Panel::Usage {
             self.hide_usage();
@@ -1088,6 +1095,7 @@ impl State {
             Event::Keybinding(reply) => self.keybinding_reply(reply),
             Event::McpServers(reply) => self.mcp_servers_reply(reply),
             Event::StorageSettings(reply) => self.storage_reply(*reply),
+            Event::Diagnostics(reply) => self.diagnostics_reply(*reply),
             Event::Themes(observed) => self.themes_observed(observed),
             Event::Usage(reply) => self.usage_reply(*reply),
             Event::Devices(reply) => self.device_reply(*reply, tx),
@@ -1333,7 +1341,9 @@ impl State {
                     self.mcp_servers.error = error;
                     return;
                 }
-                if self.storage_failed(id, error.as_deref()) {
+                if self.storage_failed(id, error.as_deref())
+                    || self.diagnostics_failed(id, error.as_deref())
+                {
                     return;
                 }
                 if self.relation_result(id, error.as_deref(), tx)
@@ -1385,6 +1395,7 @@ impl State {
         self.project_scripts = Default::default();
         self.mcp_servers = Default::default();
         self.storage = Default::default();
+        self.diagnostics = Default::default();
         self.usage.reset();
         let keys = &mut self.keybindings;
         (keys.writable, keys.saving, keys.edit) = (false, None, None);
@@ -1417,6 +1428,7 @@ impl State {
                 | Panel::ProjectScripts
                 | Panel::McpServers
                 | Panel::Storage
+                | Panel::Diagnostics
                 | Panel::SavePlan
                 | Panel::Incoming
                 | Panel::OpenLink
@@ -1929,6 +1941,92 @@ mod tests {
             assert!(receive().is_none() && s.storage.drafts.is_empty());
             s.close_panel();
             assert_eq!(receive().unwrap()["command"], json!({"action":"release","watchId":watch}));
+        });
+    }
+
+    #[test]
+    fn diagnostics_signals_only_after_a_second_press_and_only_with_permission() {
+        use crate::diagnostics::Signal;
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let event = |value: serde_json::Value| serde_json::from_value::<Event>(value).unwrap();
+        let access = |id: &serde_json::Value, read: bool, reason: serde_json::Value| {
+            event(json!({"type":"diagnostics","id":id,
+                "access":{"canRead":read,"message":null,"signalReason":reason}}))
+        };
+        let processes = |id: &serde_json::Value| {
+            event(
+                json!({"type":"diagnostics","id":id,"processes":{"refreshing":false,
+                "checkedAt":null,"stats":[],"errors":[],"more":0,"empty":"",
+                "rows":[{"pid":42,"startTimeMs":1000,"name":"node","command":"node x",
+                    "kind":"Process","cpu":"0.0%","memory":"1 MB","age":"0:01","depth":0}]}}),
+            )
+        };
+        rt.update(|s, tx| {
+            s.show_diagnostics();
+            let observe = receive().unwrap();
+            assert_eq!(
+                observe["command"],
+                json!({"action":"diagnostics","request":{"type":"observe","windowMs":900000}})
+            );
+            let watch = observe["id"].clone();
+            s.receive(access(&watch, true, json!(null)), tx);
+            s.receive(processes(&watch), tx);
+
+            s.signal_process(42, 1000, Signal::Kill);
+            assert!(receive().is_none());
+            s.diagnostics.confirming = None;
+            s.signal_process(42, 1000, Signal::Int);
+            s.signal_process(42, 1000, Signal::Kill);
+            assert!(receive().is_none());
+            s.signal_process(42, 1000, Signal::Kill);
+            let signal = receive().unwrap();
+            assert_eq!(
+                signal["command"]["request"],
+                json!({"type":"signal","pid":42,"startTimeMs":1000,"signal":"SIGKILL"})
+            );
+            s.signal_process(42, 1000, Signal::Int);
+            s.signal_process(42, 1000, Signal::Int);
+            assert!(receive().is_none());
+            s.receive(
+                event(json!({"type":"diagnostics","id":signal["id"],"error":"gone"})),
+                tx,
+            );
+            assert_eq!(s.diagnostics.message, Some(("gone".into(), true)));
+
+            s.refresh_diagnostics("processes");
+            assert_eq!(
+                receive().unwrap()["command"]["request"],
+                json!({"type":"refresh","section":"processes"})
+            );
+            s.diagnostics_window(300_000);
+            assert_eq!(
+                receive().unwrap()["command"],
+                json!({"action":"release","watchId":watch})
+            );
+            let observe = receive().unwrap();
+            assert_eq!(
+                observe["command"]["request"],
+                json!({"type":"observe","windowMs":300000})
+            );
+            let watch = observe["id"].clone();
+
+            s.receive(access(&watch, true, json!("No signals here.")), tx);
+            s.receive(processes(&watch), tx);
+            s.signal_process(42, 1000, Signal::Int);
+            s.signal_process(42, 1000, Signal::Int);
+            assert!(receive().is_none() && s.diagnostics.confirming.is_none());
+
+            s.receive(access(&watch, false, json!(null)), tx);
+            assert!(s.diagnostics.processes.is_none());
+            s.refresh_diagnostics("traces");
+            assert!(receive().is_none());
+            s.close_panel();
+            assert_eq!(
+                receive().unwrap()["command"],
+                json!({"action":"release","watchId":watch})
+            );
         });
     }
 

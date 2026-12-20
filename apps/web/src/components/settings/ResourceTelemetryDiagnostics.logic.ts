@@ -1,7 +1,13 @@
 import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t3tools/contracts";
 import { mSource, msg, plural, part } from "gt-react";
 
+import {
+  formatCpuPercent as formatCpuPercentIn,
+  formatCpuTime as formatCpuTimeIn,
+} from "@t3tools/shared/diagnosticsFormat";
+
 import type { MessageResolver } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
 import { formatFixed } from "../../lib/formatBytes";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
@@ -66,8 +72,7 @@ export function resourceHistoryCpuScaleMax(
 }
 
 export function formatCpuPercent(value: number): string {
-  // Round like toFixed first: ICU rounds ties such as 0.15 up to 0.2.
-  return formatFixed(Number(value.toFixed(1)), 1);
+  return formatCpuPercentIn(value, getFormattingLocale());
 }
 
 export function formatDurationSeconds(value: number): string {
@@ -84,40 +89,7 @@ export function formatDurationMicros(value: number): string {
 }
 
 export function formatCpuTime(seconds: number, resolve: MessageResolver = mSource): string {
-  const format = (value: number, digits: number) =>
-    formatFixed(value, Number.isInteger(value) ? 0 : digits);
-  // Pick the unit after rounding so 59.97 seconds never renders as "60s".
-  const secondDigits = seconds >= 10 ? 1 : 2;
-  const shortSeconds = Number(seconds.toFixed(secondDigits));
-  if (shortSeconds < 60) {
-    return resolve(
-      msg({ context: "CPU time in seconds" })`${{ value: format(shortSeconds, secondDigits) }}s`,
-    );
-  }
-  const minutes = seconds / 60;
-  const minuteDigits = minutes >= 10 ? 1 : 2;
-  const shortMinutes = Number(minutes.toFixed(minuteDigits));
-  if (shortMinutes < 60) {
-    return resolve(
-      msg({ context: "CPU time in minutes" })`${{ value: format(shortMinutes, minuteDigits) }}m`,
-    );
-  }
-  return resolve(
-    msg({
-      context: "CPU time in hours",
-    })`${{ value: format(Number((seconds / 3_600).toFixed(2)), 2) }}h`,
-  );
-}
-
-export function formatHistoryWindowLabel(
-  windowMs: number,
-  resolve: MessageResolver = mSource,
-): string {
-  const minutes = Math.round(windowMs / 60_000);
-  const hours = Math.round(minutes / 60);
-  return minutes < 60
-    ? resolve(msg({ context: "diagnostics history period in minutes" })`${{ value: minutes }}m`)
-    : resolve(msg({ context: "diagnostics history period in hours" })`${{ value: hours }}h`);
+  return formatCpuTimeIn(seconds, resolve, getFormattingLocale());
 }
 
 export function formatSamplingStatus(
