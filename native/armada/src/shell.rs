@@ -121,6 +121,7 @@ pub fn items(detached: bool, keys: &Keybindings) -> Vec<MenuItem<State>> {
         bound("View", "Toggle Terminal", Command::Terminal, keys),
         bound("View", "Review Changes", Command::Review, keys),
         bound("View", "Browser Preview", Command::Preview, keys),
+        bound("View", "Usage", Command::Usage, keys),
         MenuItem::separator().menu("View"),
         command("View", "Actual Size", '0', false),
         command("View", "Zoom In", '=', false),

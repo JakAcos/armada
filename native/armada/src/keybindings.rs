@@ -29,13 +29,15 @@ pub enum Command {
     Address,
     Popout,
     CopyLink,
+    Usage,
 }
 
 /// The shared commands Armada runs, in the order the shortcuts panel lists them.
-pub const COMMANDS: [(Command, &str, &str); 23] = [
+pub const COMMANDS: [(Command, &str, &str); 24] = [
     (Command::Palette, "commandPalette.toggle", "Command palette"),
     (Command::NewThread, "chat.new", "New thread"),
     (Command::Sidebar, "sidebar.toggle", "Toggle sidebar"),
+    (Command::Usage, "usage.open", "Usage"),
     (Command::Find, "chat.find", "Find in conversation"),
     (
         Command::CopyLink,
@@ -113,7 +115,12 @@ impl Command {
     fn thread_scoped(self) -> bool {
         !matches!(
             self,
-            Self::Palette | Self::Sidebar | Self::NewThread | Self::Popout | Self::CopyLink
+            Self::Palette
+                | Self::Sidebar
+                | Self::NewThread
+                | Self::Popout
+                | Self::CopyLink
+                | Self::Usage
         )
     }
 }
@@ -472,7 +479,10 @@ impl State {
             self.windows
                 .child(&self.target)
                 .filter(|_| self.panel == Panel::Closed)
-        } else if matches!(command, Command::Palette | Command::Sidebar) {
+        } else if matches!(
+            command,
+            Command::Palette | Command::Sidebar | Command::Usage
+        ) {
             self.windows.main()
         } else {
             None
@@ -531,6 +541,7 @@ impl State {
             }
             Command::Popout if self.target.thread.is_some() => self.open_thread_window(tx),
             Command::CopyLink if thread => self.copy_thread_link(),
+            Command::Usage => self.show_usage(),
             _ => return false,
         }
         true

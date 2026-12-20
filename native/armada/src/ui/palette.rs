@@ -61,6 +61,7 @@ fn bound(key: &str) -> Option<Command> {
         "palette-find-file" => Command::Files,
         "palette-search" => Command::Search,
         "palette-terminal" => Command::Terminal,
+        "palette-usage" => Command::Usage,
         _ => return None,
     })
 }
@@ -252,6 +253,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
             }),
         );
     }
+    add(
+        "palette-usage",
+        "Usage",
+        "cost tokens spend limits quota rate billing models",
+        Run(|s, _| s.show_usage()),
+    );
     add(
         "palette-keybindings",
         "Keyboard shortcuts",

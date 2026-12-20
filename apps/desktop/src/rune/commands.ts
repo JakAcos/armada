@@ -38,6 +38,7 @@ import * as Review from "./review.ts";
 import * as ServerUpdate from "./serverUpdate.ts";
 import * as ProjectScripts from "./projectScripts.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as Usage from "./usage.ts";
 import * as Media from "./media.ts";
 import * as Files from "./files.ts";
 import * as FileLinks from "./fileLinks.ts";
@@ -157,6 +158,7 @@ const Command = Schema.Union([
   ServerUpdate.Command,
   ProjectScripts.Command,
   Keybindings.Command,
+  Usage.Command,
   Catalog.Command,
   Queued.Command,
   Checkpoints.Command,

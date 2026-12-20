@@ -48,6 +48,7 @@ mod tasks;
 mod terminal;
 mod transport;
 mod ui;
+mod usage;
 mod windows;
 mod workflows;
 
@@ -116,6 +117,11 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return key.mods.primary() && !['a', 'c', 'v', 'x', 'z'].iter().any(|c| key.is_command(*c));
     }
+    if s.panel == Panel::Usage && s.bound_command(key, tx) == Some(keybindings::Command::Usage) {
+        s.close_panel();
+        tx.focus("composer", false);
+        return true;
+    }
     if matches!(
         s.panel,
         Panel::Incoming
@@ -131,6 +137,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             | Panel::Projects
             | Panel::Capture
             | Panel::Keybindings
+            | Panel::Usage
     ) {
         if s.imports.busy() {
             if key.key == Key::Escape {
