@@ -1,6 +1,7 @@
 use super::*;
+use crate::preferences::{Control, Row};
 
-fn matching(s: &State) -> impl Iterator<Item = &crate::preferences::Row> {
+fn matching(s: &State) -> impl Iterator<Item = &Row> {
     let query = s.field.text.trim().to_lowercase();
     s.preferences.rows.iter().flatten().filter(move |entry| {
         query.is_empty()
@@ -21,12 +22,202 @@ pub(super) fn keys(s: &State) -> Vec<String> {
 }
 
 pub(super) fn submit(s: &mut State, tx: &mut Tx) {
-    if let Some((_, entry)) = matching(s)
+    let Some((_, entry)) = matching(s)
         .enumerate()
         .find(|(i, entry)| picker::highlighted(s, *i, &format!("setting-{}", entry.key)))
-        && entry.writable
-    {
-        tx.focus(format!("toggle-{}", entry.key), false);
+    else {
+        return;
+    };
+    if !entry.writable {
+        return;
+    }
+    let key = &entry.key;
+    let target = match &entry.control {
+        Control::Switch { .. } => format!("toggle-{key}"),
+        Control::Choice { value, .. } => format!("choice-{key}-{value}"),
+        Control::Number { value: None, .. } => format!("toggle-{key}"),
+        Control::Number { .. } | Control::Text { .. } => format!("edit-{key}"),
+    };
+    tx.focus(target, false);
+}
+
+fn switch(t: Theme, key: String, title: &str, on: bool) -> El {
+    let state = if on { "On" } else { "Off" };
+    if on {
+        t.primary(key, state)
+    } else {
+        t.button(key, state).border(1., t.line).h(32.)
+    }
+    .w(58.)
+    .label(format!("{title} · {state}"))
+}
+
+fn field(t: Theme, s: &State, entry: &Row, disabled: bool, multiline: bool) -> Option<El> {
+    let draft = s.preferences.drafts.get(&entry.key)?;
+    let key = entry.key.clone();
+    let input = text_input(&draft.edit, TextStyle::new(13.5, 450.))
+        .key(format!("preference-input-{key}"))
+        .label(entry.title.clone())
+        .color(t.ink)
+        .fill(t.bg)
+        .border(1., t.line)
+        .px(8.)
+        .py(7.)
+        .radius(7.)
+        .disabled(disabled)
+        .on_edit_opt(move |s: &mut State| s.preferences.drafts.get_mut(&key).map(|d| &mut d.edit));
+    let submit = entry.key.clone();
+    Some(if multiline {
+        input.w_full().h(96.).wrap().return_inserts_newline(true)
+    } else {
+        input
+            .single_line()
+            .h(32.)
+            .on_submit(move |s: &mut State, _: &mut Tx| s.save_preference(&submit))
+    })
+}
+
+fn actions(t: Theme, s: &State, key: &str, disabled: bool) -> [El; 2] {
+    let (save, cancel) = (key.to_owned(), key.to_owned());
+    [
+        t.primary(format!("save-{key}"), "Save")
+            .disabled(disabled)
+            .on_press(move |s: &mut State| s.save_preference(&save)),
+        t.button(format!("cancel-{key}"), "Cancel")
+            .disabled(s.preferences.pending.is_some())
+            .on_press(move |s: &mut State| s.cancel_preference(&cancel)),
+    ]
+}
+
+fn control(s: &State, t: Theme, entry: &Row, disabled: bool, line: El) -> El {
+    let key = entry.key.clone();
+    let opacity = if entry.writable { 1. } else { 0.65 };
+    match &entry.control {
+        Control::Switch { on } => {
+            let on = *on;
+            line.child(
+                switch(t, format!("toggle-{key}"), &entry.title, on)
+                    .disabled(disabled)
+                    .opacity(opacity)
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.toggle_preference(&key, on, false);
+                        if s.preferences.warning.is_some() {
+                            tx.scroll_into_view_in("preferences-scroll", "setting-confirm");
+                        }
+                    }),
+            )
+        }
+        Control::Choice { value, options } => {
+            let mut choices = row()
+                .key(format!("choices-{key}"))
+                .gap(4.)
+                .flex_wrap()
+                .px(8.)
+                .pb(6.);
+            for option in options {
+                let (key, chosen) = (key.clone(), option.value.clone());
+                choices = choices.child(
+                    t.button(format!("choice-{key}-{chosen}"), &option.label)
+                        .fill(if &option.value == value {
+                            t.tint
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        // The tint alone disappears on the highlighted row, which is tinted too.
+                        .border(
+                            1.,
+                            if &option.value == value {
+                                t.accent
+                            } else {
+                                Color::TRANSPARENT
+                            },
+                        )
+                        .label(format!("{} · {}", entry.title, option.label))
+                        .disabled(disabled || option.disabled)
+                        .opacity(if option.disabled { 0.65 } else { opacity })
+                        .on_press(move |s: &mut State| s.choose_preference(&key, &chosen)),
+                );
+            }
+            col().w_full().child(line).child(choices)
+        }
+        Control::Number {
+            value,
+            unit,
+            optional,
+            ..
+        } => {
+            let mut line = line;
+            if let Some(input) = field(t, s, entry, disabled, false) {
+                let [save, cancel] = actions(t, s, &key, disabled);
+                line = line
+                    .child(input.w(64.))
+                    .child(label(unit, 12.5, 450., t.muted))
+                    .child(save)
+                    .child(cancel);
+            } else if let Some(n) = value {
+                let edit = key.clone();
+                line = line.child(
+                    t.button(format!("edit-{key}"), format!("{n} {unit}"))
+                        .border(1., t.line)
+                        .label(format!("{} · {n} {unit}", entry.title))
+                        .disabled(disabled)
+                        .opacity(opacity)
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.edit_preference(&edit, tx)),
+                );
+            }
+            if !optional {
+                return line;
+            }
+            let on = value.is_some() || s.preferences.drafts.contains_key(&key);
+            line.child(
+                switch(t, format!("toggle-{key}"), &entry.title, on)
+                    .disabled(disabled)
+                    .opacity(opacity)
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.switch_preference_number(&key, tx)
+                    }),
+            )
+        }
+        Control::Text {
+            value,
+            placeholder,
+            multiline,
+        } => {
+            let Some(input) = field(t, s, entry, disabled, *multiline) else {
+                let edit = key.clone();
+                let shown = if value.is_empty() {
+                    label(format!("Not set · {placeholder}"), 12.5, 450., t.muted)
+                } else {
+                    label(value, 12.5, 450., t.ink).selectable(true)
+                };
+                return col()
+                    .w_full()
+                    .child(
+                        line.child(
+                            t.button(format!("edit-{key}"), "Edit")
+                                .border(1., t.line)
+                                .label(format!("Edit {}", entry.title))
+                                .disabled(disabled)
+                                .opacity(opacity)
+                                .on_press(move |s: &mut State, tx: &mut Tx| {
+                                    s.edit_preference(&edit, tx)
+                                }),
+                        ),
+                    )
+                    .child(shown.wrap().w_full().px(8.).pb(4.));
+            };
+            let [save, cancel] = actions(t, s, &key, disabled);
+            col().w_full().gap(6.).child(line).child(
+                col().w_full().gap(6.).px(8.).pb(6.).child(input).child(
+                    row()
+                        .w_full()
+                        .gap(5.)
+                        .child(spacer())
+                        .child(cancel)
+                        .child(save),
+                ),
+            )
+        }
     }
 }
 
@@ -66,8 +257,6 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
                     .pt(10.),
             );
         }
-        let key = entry.key.clone();
-        let enabled = entry.enabled;
         let disabled = !entry.writable || !s.live || form.pending.is_some();
         let mut description = col()
             .grow(1.)
@@ -82,47 +271,29 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
         if let Some(note) = detail {
             description = description.child(label(note, 12.5, 450., t.muted).wrap().w_full());
         }
-        let button = if enabled {
-            t.primary(format!("toggle-{key}"), "On")
-        } else {
-            t.button(format!("toggle-{key}"), "Off")
-                .border(1., t.line)
-                .h(32.)
-        }
-        .w(58.)
-        .label(format!(
-            "{} · {}",
-            entry.title,
-            if enabled { "On" } else { "Off" }
-        ))
-        .disabled(disabled)
-        .opacity(if entry.writable { 1. } else { 0.65 })
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            s.toggle_preference(&key, enabled, false);
-            if s.preferences.warning.is_some() {
-                tx.scroll_into_view_in("preferences-scroll", "setting-confirm");
-            }
-        });
         let name = format!("setting-{}", entry.key);
         let selected = picker::highlighted(s, index, &name)
             && (s.picker_key.is_some() || !s.field.text.is_empty());
+        let line = row()
+            .w_full()
+            .center_y()
+            .gap(8.)
+            .px(8.)
+            .py(6.)
+            .child(description);
         list = list.child(
-            row()
+            col()
                 .key(name)
                 .radius(8.)
                 .fill(if selected { t.tint } else { Color::TRANSPARENT })
                 .w_full()
-                .center_y()
-                .gap(12.)
-                .px(8.)
-                .py(6.)
-                .child(description)
-                .child(button),
+                .child(control(s, t, entry, disabled, line)),
         );
         if form.confirming(entry)
             && let Some(warning) = &entry.confirm
         {
             let key = entry.key.clone();
+            let enabled = entry.on();
             list = list.child(
                 col()
                     .key("setting-confirm")

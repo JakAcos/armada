@@ -8,17 +8,13 @@ import type {
   SidebarProjectGroupingMode,
   UnifiedSettings,
 } from "@t3tools/contracts";
-import {
-  DEFAULT_UNIFIED_SETTINGS,
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-} from "@t3tools/contracts/settings";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getBackgroundActivityBaseProfile,
-  normalizeBackgroundActivitySettings,
   normalizeServerBackgroundActivitySettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { parseSidebarAutoSettleAfterDays } from "@t3tools/shared/serverSettings";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import { mSource, msg } from "gt-react";
@@ -185,28 +181,6 @@ export function getChangedBrowserSettingLabels(
   ];
 }
 
-export function resolveBackgroundActivityProfileOption(
-  settings: ServerSettings,
-): BackgroundActivityProfile | "advanced" {
-  const resolved = resolveServerBackgroundActivitySettings(settings);
-  const normalized = normalizeBackgroundActivitySettings({
-    schemaVersion: 1,
-    profile: "custom",
-    baseProfile: resolved.profile,
-    overrides: {
-      automaticGitFetchInterval: resolved.automaticGitFetchInterval,
-      providerHealthRefreshInterval: resolved.providerHealthRefreshInterval,
-      hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
-      hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
-      pauseWhenHostLocked: resolved.pauseWhenHostLocked,
-      pauseWhenHostLowPower: resolved.pauseWhenHostLowPower,
-      pauseWhenClientLowPower: resolved.pauseWhenClientLowPower,
-      pauseWhenOnBattery: resolved.pauseWhenOnBattery,
-    },
-  });
-  return normalized.profile === "custom" ? "advanced" : normalized.profile;
-}
-
 export function backgroundActivitySharedPolicySettings(
   settings: ServerSettings,
   profile: BackgroundActivityProfile,
@@ -336,12 +310,8 @@ export function commitAutoSettleDaysField(field: AutoSettleDaysField): {
   readonly submit: number | null;
 } {
   const current = field.pending ?? field.saved;
-  const days = field.draft.trim() === "" ? Number.NaN : Number(field.draft);
-  if (
-    !Number.isInteger(days) ||
-    days < MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS ||
-    days > MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS
-  ) {
+  const days = parseSidebarAutoSettleAfterDays(field.draft);
+  if (days === null) {
     return { field: { ...field, draft: String(current), dirty: false }, submit: null };
   }
   const settled = { ...field, draft: String(days), dirty: false };

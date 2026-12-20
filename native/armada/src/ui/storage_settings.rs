@@ -105,6 +105,7 @@ fn rule_row(s: &State, t: Theme, rule: &Rule) -> El {
                             .h(32.)
                             .w(64.)
                             .px(8.)
+                            .py(7.)
                             .radius(7.)
                             .disabled(disabled)
                             .on_edit_opt(move |s: &mut State| s.storage.drafts.get_mut(&key))
