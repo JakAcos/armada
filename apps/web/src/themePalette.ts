@@ -8,7 +8,6 @@ import { msg } from "gt-react";
 import type { MessageResolver } from "./i18n/messages";
 import {
   canonicalizeThemeDefinition as canonicalizeSharedThemeDefinition,
-  createVividThemeColors,
   formatThemeColorNumber,
   getDefaultThemeColors,
   getStandardThemeColors,
@@ -20,7 +19,6 @@ import {
   themeOklchToRgb,
   themeRelativeLuminance,
   themeRgbToHexColor,
-  toCanonicalThemeColor,
   THEME_BLACK_FOREGROUND,
   THEME_WHITE_FOREGROUND,
   type ThemeRgbColor,
@@ -29,14 +27,15 @@ import {
   getThemeColorsForMode,
   getThemeModes,
   isRecord,
-  isReservedThemeId,
   isThemeAppearance,
   isThemeCss,
   isThemeId,
   isThemeLabel,
+  lenientThemeColorOverrides,
   parseThemeCollection,
   parseThemeFile as parseSharedThemeFile,
   parseThemeSyntax,
+  publishedThemeDefinitions,
   renameTheme as renameSharedTheme,
   THEME_FILE_VERSION,
   type ThemeFile,
@@ -114,7 +113,6 @@ const LEGACY_T3_CHAT_DARK_THEME_ID = "t3-chat-dark";
 export const ThemePreference = Schema.String;
 export type ThemePreference = typeof ThemePreference.Type;
 
-const THEME_COLOR_ROLE_SET: ReadonlySet<string> = new Set(THEME_COLOR_ROLES);
 export type ThemePreferenceMode = ThemeAppearance | "system";
 
 const customThemeListeners = new Set<() => void>();
@@ -170,19 +168,6 @@ function setThemePreviewAppearance(appearance: ThemeAppearance | null): void {
   if (themePreviewAppearance === appearance) return;
   themePreviewAppearance = appearance;
   for (const listener of themePreviewListeners) listener();
-}
-
-function lenientThemeColorOverrides(
-  value: Readonly<Record<string, unknown>>,
-): Partial<Record<ThemeColorRole, string>> {
-  const overrides: Partial<Record<ThemeColorRole, string>> = {};
-  for (const [role, color] of Object.entries(value)) {
-    const normalized = toCanonicalThemeColor(color);
-    if (THEME_COLOR_ROLE_SET.has(role) && normalized) {
-      overrides[role as ThemeColorRole] = normalized;
-    }
-  }
-  return overrides;
 }
 
 function parseStoredThemeColors(value: unknown, appearance: ThemeAppearance): ThemeColors | null {
@@ -289,74 +274,6 @@ const EMPTY_CUSTOM_THEMES: ReadonlyArray<ThemeDefinition> = [];
 export function getCustomThemes(): ReadonlyArray<ThemeDefinition> {
   const snapshot = getCustomThemeLibrarySnapshot();
   return snapshot.status === "ready" ? snapshot.themes : EMPTY_CUSTOM_THEMES;
-}
-
-function publishedThemeColors(
-  theme: EnvironmentTheme,
-  appearance: ThemeAppearance,
-  colors: Readonly<Record<string, string>> | undefined,
-): ThemeColors {
-  // A variant builds on that appearance's stock defaults: the generator follows
-  // the seed canvas's luminance, so dark seeds would give a light variant
-  // unreadable colors.
-  const base =
-    appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
-      ? createVividThemeColors(appearance, theme.canvas, theme.accent)
-      : getDefaultThemeColors(appearance);
-  return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
-}
-
-function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
-  const variants: Partial<Record<ThemeAppearance, ThemeColors>> = {};
-  for (const [variantAppearance, variantColors] of Object.entries(theme.variants ?? {})) {
-    if (variantAppearance === theme.appearance) continue;
-    variants[variantAppearance as ThemeAppearance] = publishedThemeColors(
-      theme,
-      variantAppearance as ThemeAppearance,
-      variantColors,
-    );
-  }
-
-  return {
-    id: theme.id,
-    label: theme.name,
-    appearance: theme.appearance,
-    colors: publishedThemeColors(theme, theme.appearance, theme.colors),
-    ...(Object.keys(variants).length > 0 ? { variants } : {}),
-    // Only the pure seeded form is guided-generator output. An exported file,
-    // or seeds carrying explicit role overrides, must open Duplicate in the
-    // advanced editor -- the guided one regenerates from canvas and accent and
-    // would discard whatever the machine hand-tuned.
-    ...(theme.canvas !== undefined &&
-    theme.accent !== undefined &&
-    theme.colors === undefined &&
-    theme.variants === undefined
-      ? { managed: true }
-      : {}),
-    ...(theme.css ? { css: theme.css } : {}),
-  };
-}
-
-/**
- * Published palettes this client can render. Reserved ids are dropped here rather
- * than rendered: a published `t3-iris.json` would show this palette on its
- * card while "Use" resolved the built-in, and a published `dark.json` would
- * capture everyone whose stored preference is the stock `"dark"`.
- */
-export function publishedThemeDefinitions(
-  themes: ReadonlyArray<EnvironmentTheme>,
-): ReadonlyArray<ThemeDefinition> {
-  return themes
-    .filter((theme) => {
-      if (isReservedThemeId(theme.id)) return false;
-      if (theme.canvas !== undefined && theme.accent !== undefined) return true;
-      const otherAppearance = theme.appearance === "dark" ? "light" : "dark";
-      return [theme.colors, theme.variants?.[otherAppearance]].some(
-        (colors) =>
-          colors !== undefined && Object.keys(lenientThemeColorOverrides(colors)).length > 0,
-      );
-    })
-    .map(environmentThemeDefinition);
 }
 
 // Every reconnect snapshot delivers a fresh but usually identical array; keeping the

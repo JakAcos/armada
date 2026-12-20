@@ -228,6 +228,26 @@ mod tests {
         state.draft.input.insert("pending");
         state.zoom(crate::shell::Zoom::In);
         state.prefer_editor("vscode".into());
+        let colors: std::collections::HashMap<_, _> = [
+            "bg",
+            "side",
+            "surface",
+            "hover",
+            "line",
+            "ink",
+            "muted",
+            "accent",
+            "accentInk",
+            "tint",
+            "warning",
+            "error",
+        ]
+        .map(|role| (role, "#2b1d14"))
+        .into();
+        state.themes.chosen = serde_json::from_value(serde_json::json!({
+            "dark": {"id": "ember", "label": "Ember", "colors": colors}
+        }))
+        .unwrap();
         let other = Target {
             environment: None,
             project: "two".into(),
@@ -280,6 +300,7 @@ mod tests {
             "Output"
         );
         assert_eq!(restored.zoom_level, 1);
+        assert_eq!(restored.themes.chosen, state.themes.chosen);
         assert_eq!(restored.preferred_editor.as_deref(), Some("vscode"));
         let draft = restored.drafts.get_mut(&state.target).unwrap();
         assert_eq!(draft.input.text, "pending");

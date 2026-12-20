@@ -13,7 +13,9 @@ const refreshTheme = vi.hoisted(() => vi.fn());
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { getThemeDefinition, publishedThemeDefinitions } from "../themePalette";
+import { publishedThemeDefinitions } from "@t3tools/shared/themeFile";
+
+import { getThemeDefinition } from "../themePalette";
 
 const NIGHTFALL_THEME = {
   id: "nightfall",

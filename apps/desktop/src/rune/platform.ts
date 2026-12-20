@@ -100,7 +100,12 @@ export const connect = Effect.fn("Armada.connect")(function* (
         PullRequestDiffLoader.layer,
       ),
     ),
-    Layer.provideMerge(Connection.layerWithOptions({ pingInterval: "10 seconds" })),
+    Layer.provideMerge(
+      Connection.layerWithOptions({
+        pingInterval: "10 seconds",
+        environmentThemes: (target) => target._tag === "PrimaryConnectionTarget",
+      }),
+    ),
     Layer.provideMerge(platform),
   );
   return { target, layer };

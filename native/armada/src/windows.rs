@@ -72,19 +72,22 @@ impl Windows {
     pub fn main(&self) -> Option<AppHandle<State>> {
         self.owner.as_ref().map(|owner| owner.main.clone())
     }
+}
 
-    pub fn update_appearance(&self, theme: Option<bool>, hide_skills: bool, zoom_level: i8) {
-        for child in self.children.values() {
+impl State {
+    pub fn sync_appearance(&self) {
+        let (theme, zoom_level, hide_skills) = (self.theme, self.zoom_level, self.hide_skills);
+        for child in self.windows.children.values() {
+            let chosen = self.themes.chosen.clone();
             child.app.update(move |s, _| {
                 s.theme = theme;
+                s.themes.chosen = chosen;
                 s.zoom_level = zoom_level;
                 s.hide_skills = hide_skills;
             });
         }
     }
-}
 
-impl State {
     pub fn prefer_editor(&mut self, id: String) {
         if let Some(main) = self.windows.main() {
             main.update(move |s, _| s.prefer_editor(id));
@@ -155,6 +158,7 @@ impl State {
         state.transport = Some(child);
         state.sidebar = false;
         state.theme = self.theme;
+        state.themes.chosen = self.themes.chosen.clone();
         state.zoom_level = self.zoom_level;
         state.preferred_editor.clone_from(&self.preferred_editor);
         state.hide_skills = self.hide_skills;

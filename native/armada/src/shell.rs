@@ -29,8 +29,7 @@ impl State {
             Zoom::Out => (self.zoom_level - 1).max(Zoom::MIN),
             Zoom::Reset => 0,
         };
-        self.windows
-            .update_appearance(self.theme, self.hide_skills, self.zoom_level);
+        self.sync_appearance();
     }
 }
 
