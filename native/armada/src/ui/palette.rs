@@ -1,5 +1,5 @@
 use super::*;
-use crate::{review::Page as Review, shell::Zoom};
+use crate::{keybindings::Command, review::Page as Review, shell::Zoom};
 use std::borrow::Cow;
 
 #[derive(Clone)]
@@ -45,6 +45,24 @@ struct Choice<'a> {
     title: Cow<'a, str>,
     action: Action,
     score: u8,
+}
+
+fn bound(key: &str) -> Option<Command> {
+    Some(match key {
+        "palette-new-thread" => Command::NewThread,
+        "palette-sidebar" => Command::Sidebar,
+        "palette-copy-link" => Command::CopyLink,
+        "palette-find" => Command::Find,
+        "palette-popout" => Command::Popout,
+        "palette-preview" => Command::Preview,
+        "palette-models" => Command::Models,
+        "palette-diff" => Command::Review,
+        "palette-branches" => Command::Branches,
+        "palette-find-file" => Command::Files,
+        "palette-search" => Command::Search,
+        "palette-terminal" => Command::Terminal,
+        _ => return None,
+    })
 }
 
 fn score(query: &str, title: &str, aliases: &str) -> Option<u8> {
@@ -234,6 +252,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
             }),
         );
     }
+    add(
+        "palette-keybindings",
+        "Keyboard shortcuts",
+        "keybindings hotkeys keys bind rebind",
+        Run(|s, _| s.show_keybindings()),
+    );
     add(
         "palette-preferences",
         "Server settings",
@@ -542,6 +566,7 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
     for (index, item) in choices.into_iter().enumerate() {
         let selected = picker::highlighted(s, index, &item.key);
         let is_thread = matches!(item.action, Action::Thread(_));
+        let shortcut = bound(&item.key).and_then(|command| s.keybindings.label(command));
         if is_thread && s.field.text.trim().is_empty() && !separated {
             list = list.child(t.separator().key("palette-threads"));
             separated = true;
@@ -572,6 +597,9 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
             );
         if is_thread {
             button = button.child(label("Thread", 11.5, 470., t.muted).key("kind"));
+        }
+        if let Some(shortcut) = shortcut {
+            button = button.child(label(shortcut, 11.5, 470., t.muted).key("shortcut"));
         }
         if selected {
             button = button.child(label("Enter", 11.5, 540., t.accent).key("enter"));

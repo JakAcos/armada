@@ -1,3 +1,4 @@
+use crate::keybindings::{Command, Keybindings};
 use crate::state::State;
 use rune::{App, Key, KeyEvent, MenuItem, Shortcut, Tx};
 
@@ -67,15 +68,28 @@ fn shortcut(menu: &str, title: &str, letter: char, chord: &str) -> MenuItem<Stat
         .key_equivalent(shortcut)
 }
 
-pub fn menu(app: App<State>, detached: bool) -> App<State> {
+// The window sees the key first, so where a binding does not apply the menu item still runs.
+fn bound(menu: &str, title: &str, command: Command, keys: &Keybindings) -> MenuItem<State> {
+    let item = MenuItem::with_action(title, move |s: &mut State, tx: &mut Tx| {
+        s.run_command(command, tx);
+    })
+    .menu(menu)
+    .keys_first();
+    match keys.rule(command).and_then(|rule| rule.key.parse().ok()) {
+        Some(shortcut) => item.key_equivalent(shortcut),
+        None => item,
+    }
+}
+
+pub fn items(detached: bool, keys: &Keybindings) -> Vec<MenuItem<State>> {
     let mut items = vec![
-        command("File", "New Thread", 'n', false),
+        bound("File", "New Thread", Command::NewThread, keys),
         shortcut("File", "Capture a Window…", 'u', "mod+alt"),
         shortcut("File", "New Project…", 'n', "mod+alt"),
         shortcut("File", "Change Workspace…", 'o', "mod+alt"),
         command("File", "Open Project…", 'o', false),
         command("File", "Open Link…", 'u', true),
-        command("File", "Find File…", 'p', false),
+        bound("File", "Find File…", Command::Files, keys),
         command("File", "Open in Editor…", 'e', true),
         command("File", "Save", 's', false),
         command("File", "Save As…", 's', true),
@@ -100,13 +114,13 @@ pub fn menu(app: App<State>, detached: bool) -> App<State> {
     }
     items.extend([
         command("Edit", "Paste as Text", 'v', true),
-        command("Edit", "Find in Thread…", 'f', false),
-        command("Edit", "Search in Files…", 'f', true),
-        command("View", "Command Palette…", 'k', false),
-        command("View", "Toggle Sidebar", 'b', false),
-        command("View", "Toggle Terminal", 'j', false),
-        command("View", "Review Changes", 'd', false),
-        command("View", "Browser Preview", 'b', true),
+        bound("Edit", "Find in Thread…", Command::Find, keys),
+        bound("Edit", "Search in Files…", Command::Search, keys),
+        bound("View", "Command Palette…", Command::Palette, keys),
+        bound("View", "Toggle Sidebar", Command::Sidebar, keys),
+        bound("View", "Toggle Terminal", Command::Terminal, keys),
+        bound("View", "Review Changes", Command::Review, keys),
+        bound("View", "Browser Preview", Command::Preview, keys),
         MenuItem::separator().menu("View"),
         command("View", "Actual Size", '0', false),
         command("View", "Zoom In", '=', false),
@@ -122,21 +136,25 @@ pub fn menu(app: App<State>, detached: bool) -> App<State> {
                 .parse()
                 .expect("full screen shortcut"),
             ),
-        command(
+        bound(
             "Window",
             if detached {
                 "Return to Main Window"
             } else {
                 "Open Thread in New Window"
             },
-            'n',
-            true,
+            Command::Popout,
+            keys,
         ),
         MenuItem::new("Minimize", |_, tx| tx.minimize()).menu("Window"),
         MenuItem::new("Maximize or Restore", |_, tx| tx.toggle_maximized()).menu("Window"),
         command("Window", "Connections…", 'l', true),
     ]);
     items
+}
+
+pub fn menu(app: App<State>, detached: bool) -> App<State> {
+    items(detached, &Keybindings::default())
         .into_iter()
         .fold(app, App::menu_item)
         .on_popup_menu(|s, request, _| s.popup = Some(request))

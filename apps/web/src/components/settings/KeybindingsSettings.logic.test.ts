@@ -4,6 +4,8 @@ import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
+  shortcutToKeybindingInput,
+  whenAstToExpression,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
 import type { MessageResolver } from "../../i18n/messages";
@@ -15,9 +17,7 @@ import {
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
-  shortcutToKeybindingInput,
   unknownWhenVariables,
-  whenAstToExpression,
 } from "./KeybindingsSettings.logic";
 
 describe("KeybindingsSettings.logic", () => {

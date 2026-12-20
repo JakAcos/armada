@@ -38,6 +38,7 @@ import {
 import {
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
+  whenAstToExpression,
 } from "@t3tools/shared/keybindings";
 import {
   isAtomCommandInterrupted,
@@ -97,7 +98,6 @@ import {
   type KeybindingRow,
   type WhenVariableOption,
   unknownWhenVariables,
-  whenAstToExpression,
   whenNodeRemoveLabel,
 } from "./KeybindingsSettings.logic";
 import { SettingsGroup } from "./SettingsGroup";

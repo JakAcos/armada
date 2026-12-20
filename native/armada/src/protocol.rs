@@ -306,6 +306,8 @@ pub enum Event {
     ServerUpdate(crate::server_update::Reply),
     ProjectScripts(crate::project_scripts::Observed),
     ProjectScript(crate::project_scripts::Reply),
+    Keybindings(crate::keybindings::Observed),
+    Keybinding(crate::keybindings::Reply),
     Tasks(Box<crate::tasks::Reply>),
     Workflows(Box<crate::workflows::Reply>),
     Move(Box<crate::moves::Reply>),

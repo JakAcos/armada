@@ -121,10 +121,7 @@ impl State {
         if self.panel != Panel::Closed || self.tools.active != Some(Tool::Browser) {
             return false;
         }
-        if key.is_command('l') && !key.mods.alt && !key.mods.shift {
-            self.browser_sheet(Sheet::None);
-            self.focus_address(tx);
-        } else if key.is_command('t') && key.mods.shift {
+        if key.is_command('t') && key.mods.shift {
             if let Some(url) = self.browser.last_closed.take() {
                 self.open_browser_url(&url);
             }
@@ -140,8 +137,8 @@ impl State {
             } else {
                 self.hide_tools(tx);
             }
-        } else if key.is_command('r') {
-            self.browser_input(json!({"type":"reload","ignoreCache":key.mods.shift}));
+        } else if key.is_command('r') && key.mods.shift {
+            self.browser_input(json!({"type":"reload","ignoreCache":true}));
         } else if (key.mods.alt && matches!(key.key, Key::Left | Key::Right))
             || key.is_command('[')
             || key.is_command(']')
@@ -158,6 +155,7 @@ impl State {
     pub fn browser_key(&mut self, key: &KeyEvent, tx: &mut Tx, down: bool) -> bool {
         if crate::shell::zoom_key(key).is_some()
             || crate::shell::fullscreen(key)
+            || self.bound_command(key, tx).is_some()
             || key.is_command('v')
             || key.is_command('q')
             || key.is_command('k')

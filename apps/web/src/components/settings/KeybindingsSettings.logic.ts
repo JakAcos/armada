@@ -11,10 +11,14 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   createKeybindingShortcutMatcher,
   ctrlShiftPunctuationKey,
+  defaultBindingForBinding,
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
+  shortcutToKeybindingInput,
+  shortcutToKeybindingParts,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
+  whenAstToExpression,
 } from "@t3tools/shared/keybindings";
 import { foldSearchText } from "@t3tools/shared/path";
 import { mSource, msg, type Msg } from "gt-react";
@@ -96,35 +100,6 @@ export const DEFAULT_WHEN_VARIABLE =
   ) ?? "terminalFocus";
 const KNOWN_WHEN_VARIABLES = new Set(DEFAULT_WHEN_VARIABLES);
 
-function shortcutToKeybindingParts(shortcut: KeybindingShortcut): ReadonlyArray<string> {
-  const parts: string[] = [];
-  if (shortcut.modKey) parts.push("mod");
-  if (shortcut.metaKey) parts.push("meta");
-  if (shortcut.ctrlKey) parts.push("ctrl");
-  if (shortcut.altKey) parts.push("alt");
-  if (shortcut.shiftKey) parts.push("shift");
-  parts.push(shortcut.key === " " ? "space" : shortcut.key === "escape" ? "esc" : shortcut.key);
-  return parts;
-}
-
-export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string {
-  return shortcutToKeybindingParts(shortcut).join("+");
-}
-
-export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
-  if (!node) return "";
-  switch (node.type) {
-    case "identifier":
-      return node.name;
-    case "not":
-      return `!${wrapWhenExpression(node.node)}`;
-    case "and":
-      return `${wrapWhenExpression(node.left)} && ${wrapWhenExpression(node.right)}`;
-    case "or":
-      return `${wrapWhenExpression(node.left)} || ${wrapWhenExpression(node.right)}`;
-  }
-}
-
 export function whenNodeRemoveLabel(
   node: KeybindingWhenNode,
   depth: number,
@@ -135,11 +110,6 @@ export function whenNodeRemoveLabel(
     return resolve(msg("Remove condition"));
   }
   return resolve(msg("Remove group and its conditions"));
-}
-
-function wrapWhenExpression(node: KeybindingWhenNode): string {
-  if (node.type === "identifier" || node.type === "not") return whenAstToExpression(node);
-  return `(${whenAstToExpression(node)})`;
 }
 
 export function parseWhenExpressionDraft(
@@ -182,47 +152,6 @@ function sourceForBinding(binding: ResolvedKeybindingRule): KeybindingSource {
 
   const source: KeybindingSource = isDefault ? "Default" : "Custom";
   return source;
-}
-
-function defaultBindingForBinding(
-  binding: ResolvedKeybindingRule,
-  keybindings: ResolvedKeybindingsConfig,
-): ResolvedKeybindingRule | undefined {
-  const bindingKey = shortcutToKeybindingInput(binding.shortcut);
-  const bindingWhen = whenAstToExpression(binding.whenAst);
-  const isBound = (entry: ResolvedKeybindingRule) =>
-    keybindings.some(
-      (other) =>
-        other.command === entry.command &&
-        shortcutToKeybindingInput(other.shortcut) === shortcutToKeybindingInput(entry.shortcut) &&
-        [whenAstToExpression(entry.whenAst), "false"].includes(whenAstToExpression(other.whenAst)),
-    );
-  // An edited row does not record which default it replaced; a default the command still has,
-  // or that is unassigned, cannot be it.
-  const findDefault = (matches: (entry: ResolvedKeybindingRule) => boolean) =>
-    DEFAULT_RESOLVED_KEYBINDINGS.find((entry) => matches(entry) && !isBound(entry)) ??
-    DEFAULT_RESOLVED_KEYBINDINGS.find(matches);
-
-  return (
-    DEFAULT_RESOLVED_KEYBINDINGS.find(
-      (entry) =>
-        entry.command === binding.command &&
-        shortcutToKeybindingInput(entry.shortcut) === bindingKey &&
-        whenAstToExpression(entry.whenAst) === bindingWhen,
-    ) ??
-    (bindingWhen === "false"
-      ? DEFAULT_RESOLVED_KEYBINDINGS.find(
-          (entry) =>
-            entry.command === binding.command &&
-            shortcutToKeybindingInput(entry.shortcut) === bindingKey,
-        )
-      : undefined) ??
-    findDefault(
-      (entry) =>
-        entry.command === binding.command && whenAstToExpression(entry.whenAst) === bindingWhen,
-    ) ??
-    findDefault((entry) => entry.command === binding.command)
-  );
 }
 
 function keybindingRowId(command: KeybindingCommand, key: string, when: string): string {
