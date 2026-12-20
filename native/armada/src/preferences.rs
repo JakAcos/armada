@@ -1,7 +1,7 @@
 use crate::state::{Panel, State};
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 #[derive(Deserialize)]
@@ -54,6 +54,10 @@ pub struct Row {
     pub confirm: Option<String>,
     pub blocked: Option<String>,
     pub writable: bool,
+    /// In a project: where the value comes from, and whether the project overrides it.
+    pub source: Option<String>,
+    #[serde(default)]
+    pub overridden: bool,
     pub control: Control,
 }
 
@@ -63,10 +67,18 @@ impl Row {
     }
 }
 
+/// The rows one project can override, or why this environment cannot store them.
+#[derive(Deserialize)]
+pub struct Project {
+    pub notice: Option<String>,
+    pub rows: Vec<Row>,
+}
+
 #[derive(Deserialize)]
 pub struct Reply {
     pub id: u64,
     rows: Option<Vec<Row>>,
+    project: Option<Project>,
     #[serde(default)]
     ok: bool,
     error: Option<String>,
@@ -83,6 +95,10 @@ pub struct Preferences {
     pub watch: Option<u64>,
     pub pending: Option<(u64, String)>,
     pub rows: Option<Vec<Row>>,
+    pub project_view: Option<Project>,
+    project_id: Option<String>,
+    /// Shows the selected project's values instead of the whole environment's.
+    pub project: bool,
     pub warning: Option<(String, bool)>,
     pub drafts: HashMap<String, Draft>,
     pub error: Option<String>,
@@ -95,23 +111,60 @@ impl Preferences {
             .is_some_and(|(key, old)| key == &row.key && *old == row.on())
     }
 
+    /// The rows the panel shows: the project's while it shows the project.
+    pub fn shown(&self) -> Option<&Vec<Row>> {
+        match (&self.project_view, self.project) {
+            (Some(project), true) => Some(&project.rows),
+            _ => self.rows.as_ref(),
+        }
+    }
+
     fn row(&self, key: &str) -> Option<&Row> {
-        self.rows.iter().flatten().find(|row| row.key == key)
+        self.shown()
+            .into_iter()
+            .flatten()
+            .find(|row| row.key == key)
+    }
+
+    fn scoped(&self, mut request: Value) -> Value {
+        if self.project
+            && let Some(id) = &self.project_id
+        {
+            request["projectId"] = json!(id);
+        }
+        request
     }
 }
 
 impl State {
     pub fn show_preferences(&mut self, tx: &mut rune::Tx) {
         self.close_panel();
-        let Some(id) = self.command(json!({"action":"preferences","request":{"type":"observe"}}))
-        else {
+        let project = Some(self.target.project.clone()).filter(|p| !p.is_empty());
+        let mut request = json!({"type":"observe"});
+        if let Some(id) = &project {
+            request["projectId"] = json!(id);
+        }
+        let Some(id) = self.command(json!({"action":"preferences","request":request})) else {
             return;
         };
         self.field.clear();
         self.picker_key = None;
         self.panel = Panel::Preferences;
         self.preferences.watch = Some(id);
+        self.preferences.project_id = project;
         tx.focus("panel-field", false);
+    }
+
+    pub fn preferences_scope(&mut self, project: bool) {
+        let form = &mut self.preferences;
+        if form.pending.is_some() || form.project == project || form.project_view.is_none() {
+            return;
+        }
+        form.project = project;
+        form.drafts.clear();
+        form.warning = None;
+        form.error = None;
+        self.picker_key = None;
     }
 
     fn writable_preference(&self, key: &str) -> Option<&Row> {
@@ -126,6 +179,7 @@ impl State {
         let form = &mut self.preferences;
         form.warning = None;
         form.error = None;
+        let request = form.scoped(request);
         let id = self.command(json!({"action":"preferences","request":request}));
         self.preferences.pending = id.map(|id| (id, key.to_owned()));
     }
@@ -240,24 +294,43 @@ impl State {
         }
     }
 
+    /// Drops this project's override of one row, so it follows the environment again.
+    pub fn clear_preference(&mut self, key: &str) {
+        let Some(row) = self.writable_preference(key) else {
+            return;
+        };
+        if !self.preferences.project || !row.overridden {
+            return;
+        }
+        let previous = row.control.current();
+        self.preferences.drafts.remove(key);
+        self.send_preference(key, json!({"type":"clear","key":key,"previous":previous}));
+    }
+
     pub fn preferences_reply(&mut self, reply: Reply) {
         let form = &mut self.preferences;
         if form.watch == Some(reply.id) {
-            if !reply
-                .rows
-                .iter()
+            form.rows = reply.rows;
+            form.project_view = reply.project;
+            if form.project_view.is_none() {
+                form.project = false;
+            }
+            if !form
+                .shown()
+                .into_iter()
                 .flatten()
                 .any(|row| row.writable && form.confirming(row))
             {
                 form.warning = None;
             }
-            form.rows = reply.rows;
-            let rows = &form.rows;
-            form.drafts.retain(|key, _| {
-                rows.iter()
-                    .flatten()
-                    .any(|row| &row.key == key && row.writable)
-            });
+            let rows: Vec<String> = form
+                .shown()
+                .into_iter()
+                .flatten()
+                .filter(|row| row.writable)
+                .map(|row| row.key.clone())
+                .collect();
+            form.drafts.retain(|key, _| rows.contains(key));
         } else if let Some((_, key)) = form.pending.take_if(|(id, _)| *id == reply.id) {
             if reply.ok {
                 form.drafts.remove(&key);

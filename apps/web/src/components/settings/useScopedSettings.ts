@@ -35,8 +35,8 @@ import {
   settlePendingScopedWrites,
   type ProjectOverrideEntry,
   type ScopedSettingsPatch,
-  type SettingField,
 } from "./scopedSettings";
+import type { SettingField } from "@t3tools/shared/projectSettingOverrides";
 
 const readSettings = (environmentId: EnvironmentId) =>
   readEnvironment(environmentId)?.serverConfig?.settings ?? null;

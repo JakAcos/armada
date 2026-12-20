@@ -24,7 +24,8 @@ fn switch(t: Theme, key: String, name: &str, on: bool) -> El {
     .label(format!("{state} · {name}"))
 }
 
-fn options<'a>(
+/// A row of choices, such as a panel's scope switch.
+pub(super) fn options<'a>(
     t: Theme,
     key: &str,
     selected: &str,
@@ -39,13 +40,12 @@ fn options<'a>(
         .px(8.);
     for (value, title) in choices {
         let value = value.to_owned();
+        let chosen = value == selected;
         line = line.child(
             t.button(format!("{key}-{value}"), title)
-                .fill(if value == selected {
-                    t.tint
-                } else {
-                    Color::TRANSPARENT
-                })
+                .fill(if chosen { t.tint } else { Color::TRANSPARENT })
+                // The tint alone disappears on a highlighted row, which is tinted too.
+                .border(1., if chosen { t.accent } else { Color::TRANSPARENT })
                 .disabled(disabled)
                 .on_press(move |s: &mut State| press(s, &value)),
         );

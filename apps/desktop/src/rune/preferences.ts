@@ -3,13 +3,20 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { runEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type BackgroundActivityProfile,
   DEFAULT_SERVER_SETTINGS,
   isManagedSettingPath,
+  isNullableProjectSettingsOverride,
+  ProjectId,
+  type ProjectScopedServerSettingKey,
   type ServerConfig,
   type ServerSettings,
   type ServerSettingsPatch,
+  T3_PROJECT_FILE_NAME,
+  type T3ProjectFile,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import {
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -20,8 +27,17 @@ import {
   resolveBackgroundActivityProfileOption,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import {
+  applyProjectOverridesPatch,
+  clearProjectOverrideField,
+  isProjectScopedSettingKey,
+  overrideChangesField,
+} from "@t3tools/shared/projectSettingOverrides";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { parseSidebarAutoSettleAfterDays } from "@t3tools/shared/serverSettings";
+import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -39,7 +55,9 @@ type SwitchEntry = {
   readonly group: string;
   readonly title: string;
   readonly note?: string;
+  readonly projectNote?: string;
   readonly confirm?: string;
+  readonly projectConfirm?: string;
   readonly confirmOff?: string;
 };
 
@@ -56,6 +74,9 @@ type Row = {
   readonly blocked: string | undefined;
   readonly writable: boolean;
   readonly confirm?: string | undefined;
+  /** In a project, where the value comes from, and whether this project overrides it. */
+  readonly source?: string;
+  readonly overridden?: boolean;
   readonly control: Control;
 };
 type Control =
@@ -86,7 +107,7 @@ type ValueEntry = {
   readonly group: string;
   readonly title: string;
   readonly shown: (config: Config) => boolean;
-  readonly note: (config: Config) => string | undefined;
+  readonly note: (config: Config, project: boolean) => string | undefined;
   readonly current: (settings: ServerSettings) => string;
   readonly control: (config: Config) => Control;
   readonly sample: ServerSettingsPatch;
@@ -98,6 +119,7 @@ type Base = {
   readonly group: string;
   readonly title: string;
   readonly note?: string;
+  readonly projectNote?: string;
   readonly shown?: (config: Config) => boolean;
 };
 type Option<V> = { readonly value: V; readonly label: string; readonly note?: string };
@@ -117,9 +139,10 @@ function choice<const V extends string>(
     ...spec,
     sample: spec.options[0] ? spec.write(spec.options[0].value) : {},
     shown: spec.shown ?? (() => true),
-    note: (config) =>
+    note: (config, project) =>
       spec.describe?.(config) ??
       spec.options.find((option) => option.value === spec.read(config.settings))?.note ??
+      (project ? spec.projectNote : undefined) ??
       spec.note,
     current: spec.read,
     control: (config) => ({
@@ -152,7 +175,7 @@ function text(
     kind: "value",
     ...spec,
     shown: spec.shown ?? (() => true),
-    note: () => spec.note,
+    note: (_, project) => (project ? spec.projectNote : undefined) ?? spec.note,
     current: spec.read,
     sample: spec.write(""),
     control: (config) => ({
@@ -180,7 +203,7 @@ function days(
     kind: "value",
     ...spec,
     shown: spec.shown ?? (() => true),
-    note: () => spec.note,
+    note: (_, project) => (project ? spec.projectNote : undefined) ?? spec.note,
     current,
     sample: spec.write(spec.start),
     control: (config) => ({
@@ -288,6 +311,7 @@ const entries = [
     group: "Threads",
     title: "Default permissions",
     note: "Default permissions for new threads. Projects can override them.",
+    projectNote: "Permissions for new threads in this project.",
     options: [
       { value: "approval-required", label: "Supervised" },
       { value: "auto-accept-edits", label: "Auto-accept edits" },
@@ -304,6 +328,7 @@ const entries = [
     group: "Threads",
     title: "Default workspace",
     note: "Where new threads start. Projects and their t3.json can override it.",
+    projectNote: "Where new threads in this project start.",
     options: [
       { value: "", label: "Default" },
       { value: "local", label: "Current checkout" },
@@ -429,6 +454,8 @@ const entries = [
     group: "Access",
     title: "Give agents browser access",
     note: "Projects can override this default.",
+    projectNote:
+      "Allow agents in this project to use the shared browser. Applies when the agent session next starts.",
     confirm: "Agents can inspect and interact with pages in this server’s browser.",
   },
   {
@@ -457,6 +484,7 @@ const entries = [
     group: "Source control",
     title: "Pull changes automatically by default",
     confirm: "Projects using the default can pull changes into their checkouts automatically.",
+    projectConfirm: "This project can pull changes into its checkouts automatically.",
   },
   choice({
     key: "pullRequestMergeMethod",
@@ -552,6 +580,7 @@ const entries = [
     group: "Source control",
     title: "Worktree submodules",
     note: "How new worktrees populate git submodules. Projects and their t3.json can override it.",
+    projectNote: "How new worktrees in this project populate git submodules.",
     options: [
       { value: "", label: "Default" },
       { value: "recursive", label: "Recursive" },
@@ -621,24 +650,47 @@ const values = entries.filter(
   (entry): entry is Extract<Entry, ValueEntry> => entry.kind === "value",
 );
 
+const topKey = (key: string) => key.split(".", 1)[0] ?? key;
+const fieldOf = (key: string) => (key.includes(".") ? key.slice(key.indexOf(".") + 1) : undefined);
+/** Rows a project can override: for a dotted key, its top-level setting decides. */
+const projectEntries = entries.filter((entry: SwitchEntry | ValueEntry) =>
+  isProjectScopedSettingKey(topKey(entry.key)),
+);
+
+const ProjectScope = { projectId: Schema.optionalKey(ProjectId) };
 const Request = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("observe") }),
+  Schema.Struct({ type: Schema.Literal("observe"), ...ProjectScope }),
   Schema.Struct({
     type: Schema.Literal("toggle"),
     key: Schema.Literals(switches.map((entry) => entry.key)),
     previous: Schema.Boolean,
+    ...ProjectScope,
   }),
   Schema.Struct({
     type: Schema.Literal("set"),
     key: Schema.Literals(values.map((entry) => entry.key)),
     value: Schema.String,
     previous: Schema.String,
+    ...ProjectScope,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("clear"),
+    key: Schema.Literals(projectEntries.map((entry) => entry.key)),
+    previous: Schema.String,
+    projectId: ProjectId,
   }),
 ]);
+type Request = typeof Request.Type;
 export const Command = Schema.Struct({ action: Schema.Literal("preferences"), request: Request });
 
 const STALE = "This setting changed. Review its current value.";
 const NO_WRITE = "This connection lacks permission to change settings on the selected environment.";
+const UPDATE_SERVER_PROJECT = "Update this environment's server to set project overrides.";
+const SOURCES = {
+  project: "Overridden for this project",
+  "t3.json": "Inherited from the repository's t3.json",
+  environment: "Inherited from environment",
+} as const;
 
 function locked(config: Config, path: string) {
   const policy = config.managedPolicy;
@@ -666,82 +718,279 @@ export function valuePatch(config: Config, key: string, value: string) {
   return managed ? { error: managed } : entry.patch(config, value);
 }
 
-export function make({ environmentId, server, registry }: Clients) {
+/** The settings a project resolves to, as the web resolves a project scope's target. */
+function projectScope(
+  config: Config,
+  projectId: ProjectId,
+  file: T3ProjectFile | null | undefined,
+) {
+  const resolved =
+    file === undefined
+      ? resolveProjectSettings(config.settings, projectId)
+      : resolveProjectSettings(config.settings, projectId, null, file);
+  // A file-backed setting nothing sets shows its built-in value, not the environment's null.
+  const effective: ServerSettings = resolveProjectSettings(
+    resolved.settings,
+    null,
+    null,
+    null,
+  ).settings;
+  const source = (key: string) => {
+    const top = topKey(key) as ProjectScopedServerSettingKey;
+    const from = resolved.sources[top];
+    // An override that leaves this row's field alone is inherited for this row.
+    return from === "project" &&
+      !overrideChangesField(resolved.settings[top], config.settings[top], fieldOf(key))
+      ? "environment"
+      : from;
+  };
+  return { config: { ...config, settings: effective }, source };
+}
+
+/** A choice a project cannot store as null has no "Default" there: clearing the override is the way back. */
+function projectControl(entry: ValueEntry, config: Config): Control {
+  const control = entry.control(config);
+  return control.kind === "choice" &&
+    !isNullableProjectSettingsOverride(topKey(entry.key) as ProjectScopedServerSettingKey)
+    ? { ...control, options: control.options.filter((option) => option.value !== "") }
+    : control;
+}
+
+export function projectRows(
+  config: Config,
+  projectId: ProjectId,
+  file: T3ProjectFile | null | undefined,
+  writable: boolean,
+) {
+  if (config.environment.capabilities.projectSettingsOverrides !== true)
+    return { notice: UPDATE_SERVER_PROJECT, rows: [] };
+  const scope = projectScope(config, projectId, file);
+  const rows = projectEntries.flatMap((entry: SwitchEntry | ValueEntry): ReadonlyArray<Row> => {
+    const { key, group, title } = entry;
+    const blocked = locked(config, topKey(key));
+    const source = scope.source(key);
+    const base = {
+      key,
+      group,
+      title,
+      blocked,
+      writable: !blocked && writable,
+      source: SOURCES[source],
+      overridden: source === "project",
+    };
+    if (entry.kind === "switch") {
+      const on = scope.config.settings[entry.key];
+      return [
+        {
+          ...base,
+          note: entry.projectNote ?? entry.note,
+          confirm: on ? entry.confirmOff : (entry.projectConfirm ?? entry.confirm),
+          control: { kind: "switch", on },
+        },
+      ];
+    }
+    if (!entry.shown(scope.config)) return [];
+    return [
+      {
+        ...base,
+        note: entry.note(scope.config, true),
+        control: projectControl(entry, scope.config),
+      },
+    ];
+  });
+  return { notice: null, rows };
+}
+
+/**
+ * One change to a project's row, written into `projectSettingsOverrides` the way the web writes
+ * it, or why the bridge refuses it. `previous` is the value the row showed for this project.
+ */
+export function projectPatch(
+  config: Config,
+  projectId: ProjectId,
+  file: T3ProjectFile | null | undefined,
+  change: Exclude<Request, { type: "observe" }>,
+): ServerSettingsPatch | Refusal {
+  const entry = projectEntries.find((candidate) => candidate.key === change.key);
+  if (!entry)
+    return { error: "This setting is environment-wide and cannot be overridden by a project." };
+  if (config.environment.capabilities.projectSettingsOverrides !== true)
+    return { error: UPDATE_SERVER_PROJECT };
+  const scope = projectScope(config, projectId, file);
+  const settings = config.settings;
+  const top = topKey(entry.key) as ProjectScopedServerSettingKey;
+  const shown =
+    entry.kind === "switch"
+      ? String(scope.config.settings[entry.key])
+      : entry.shown(scope.config)
+        ? entry.current(scope.config.settings)
+        : undefined;
+  if (shown === undefined || shown !== String(change.previous)) return { error: STALE };
+  const managed = locked(config, top);
+  if (managed) return { error: managed };
+  if (change.type === "clear") {
+    if (scope.source(entry.key) !== "project") return { error: STALE };
+    return {
+      projectSettingsOverrides: {
+        [projectId]: clearProjectOverrideField(settings, projectId, [top], fieldOf(entry.key)),
+      },
+    };
+  }
+  let patch: ServerSettingsPatch | Refusal;
+  if (entry.kind === "switch") {
+    patch = { [entry.key]: !change.previous };
+  } else {
+    const control = projectControl(entry, scope.config);
+    if (
+      change.type !== "set" ||
+      (control.kind === "choice" &&
+        !control.options.some((option) => option.value === change.value))
+    )
+      return { error: "Choose one of the listed options." };
+    patch = entry.patch(scope.config, change.value);
+  }
+  if ("error" in patch) return patch;
+  return {
+    projectSettingsOverrides: {
+      [projectId]: applyProjectOverridesPatch(
+        settings.projectSettingsOverrides[projectId] ?? {},
+        settings,
+        projectId,
+        patch,
+      ),
+    },
+  };
+}
+
+export function make({ environmentId, server, registry, shells }: Clients) {
   const config = server.configValueAtom(environmentId);
+  const shellState = shells.stateValueAtom(environmentId);
   const rows = entries.map((entry: SwitchEntry | ValueEntry) => ({
     entry,
     permission: server.updateSettings.permissionAtom(environmentId, {
       patch: entry.kind === "switch" ? { [entry.key]: true } : entry.sample,
     }),
   }));
+  const projectPermission = server.updateSettings.permissionAtom(environmentId, {
+    patch: { projectSettingsOverrides: {} },
+  });
+  // Read when the panel opens, as the web reads it when its project scope opens.
+  const projectFiles = new Map<ProjectId, T3ProjectFile | null | undefined>();
+  const readProjectFile = Effect.fn("Armada.preferences.readProjectFile")(function* (
+    projectId: ProjectId,
+  ) {
+    const project = Option.getOrNull(registry.get(shellState).snapshot)?.projects.find(
+      (candidate) => candidate.id === projectId,
+    );
+    const file = project
+      ? yield* runEnvironmentRpcCommand(environmentId, WS_METHODS.projectsReadFile, {
+          cwd: project.workspaceRoot,
+          relativePath: T3_PROJECT_FILE_NAME,
+          allowMissing: true,
+        }).pipe(
+          Effect.map((read) =>
+            read.exists === false || read.truncated ? null : parseT3ProjectFile(read.contents),
+          ),
+          // Without the file the project still resolves, only without its t3.json tier.
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    projectFiles.set(projectId, file);
+  });
 
-  const view = Atom.make((get) => {
-    const current = get(config);
-    if (!current) return null;
-    return rows.flatMap(({ entry, permission }): ReadonlyArray<Row> => {
-      const { key, group, title } = entry;
-      if (entry.kind === "switch") {
-        const on = current.settings[entry.key];
-        const blocked = denial(current, entry.key);
+  const viewOf = (projectId: ProjectId | null) =>
+    Atom.make((get) => {
+      const current = get(config);
+      if (!current) return { rows: null, project: null };
+      const environment = rows.flatMap(({ entry, permission }): ReadonlyArray<Row> => {
+        const { key, group, title } = entry;
+        if (entry.kind === "switch") {
+          const on = current.settings[entry.key];
+          const blocked = denial(current, entry.key);
+          return [
+            {
+              key,
+              group,
+              title,
+              note: entry.note,
+              blocked,
+              writable: !blocked && get(permission),
+              confirm: on ? entry.confirmOff : entry.confirm,
+              control: { kind: "switch", on },
+            },
+          ];
+        }
+        if (!entry.shown(current)) return [];
+        const blocked = locked(current, key);
         return [
           {
             key,
             group,
             title,
-            note: entry.note,
+            note: entry.note(current, false),
             blocked,
             writable: !blocked && get(permission),
-            confirm: on ? entry.confirmOff : entry.confirm,
-            control: { kind: "switch", on },
+            control: entry.control(current),
           },
         ];
-      }
-      if (!entry.shown(current)) return [];
-      const blocked = locked(current, key);
-      return [
-        {
-          key,
-          group,
-          title,
-          note: entry.note(current),
-          blocked,
-          writable: !blocked && get(permission),
-          control: entry.control(current),
-        },
-      ];
+      });
+      return {
+        rows: environment,
+        project:
+          projectId === null
+            ? null
+            : projectRows(current, projectId, projectFiles.get(projectId), get(projectPermission)),
+      };
     });
-  });
 
   const apply = Effect.fn("Armada.preferences.apply")(function* (
-    request: Exclude<typeof Request.Type, { type: "observe" }>,
+    request: Exclude<Request, { type: "observe" }>,
   ) {
     const current = registry.get(config);
     const row = rows.find(({ entry }) => entry.key === request.key);
     if (!current || !row)
       return { error: "Reconnect the selected environment to change this setting." };
+    const projectId = request.projectId ?? null;
+    if (projectId !== null) {
+      const patch = projectPatch(current, projectId, projectFiles.get(projectId), request);
+      if ("error" in patch) return { error: patch.error };
+      if (!registry.get(projectPermission)) return { error: NO_WRITE };
+      const saved = yield* server.updateSettings.run(registry, { environmentId, input: { patch } });
+      // Older servers drop override keys they do not know, as the web reports after a save.
+      if (
+        request.type !== "clear" &&
+        !Object.hasOwn(saved.projectSettingsOverrides[projectId] ?? {}, topKey(request.key))
+      )
+        return { error: "This environment does not support this setting. Update Armada on it." };
+      return { ok: true };
+    }
     let patch: ServerSettingsPatch;
     if (request.type === "toggle") {
       if (current.settings[request.key] !== request.previous) return { error: STALE };
       const blocked = denial(current, request.key);
       if (blocked) return { error: blocked };
       patch = { [request.key]: !request.previous };
-    } else {
+    } else if (request.type === "set") {
       if (row.entry.kind !== "value" || row.entry.current(current.settings) !== request.previous)
         return { error: STALE };
       const result = valuePatch(current, request.key, request.value);
       if ("error" in result) return { error: result.error };
       patch = result;
-    }
+    } else return { error: STALE };
     if (!registry.get(row.permission)) return { error: NO_WRITE };
     yield* server.updateSettings.run(registry, { environmentId, input: { patch } });
     return { ok: true };
   });
 
-  return (id: number, request: typeof Request.Type) => {
-    if (request.type === "observe")
-      return AtomRegistry.toStream(registry, view).pipe(
-        Stream.map((rows) => ({ type: "preferences", id, rows })),
-      );
+  return (id: number, request: Request) => {
+    if (request.type === "observe") {
+      const projectId = request.projectId ?? null;
+      return Stream.unwrap(
+        (projectId === null ? Effect.void : readProjectFile(projectId)).pipe(
+          Effect.map(() => AtomRegistry.toStream(registry, viewOf(projectId))),
+        ),
+      ).pipe(Stream.map((view) => ({ type: "preferences", id, ...view })));
+    }
     return Stream.fromEffect(apply(request)).pipe(
       Stream.catch((cause) =>
         Stream.make({ error: thrownErrorMessage(cause) ?? "Could not change this setting." }),

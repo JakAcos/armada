@@ -2265,6 +2265,101 @@ mod tests {
     }
 
     #[test]
+    fn project_scoped_server_settings_name_the_project_and_clear_its_override() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        rt.state.target.project = "project".into();
+        rt.update(State::show_preferences);
+        let observe = receive().unwrap();
+        assert_eq!(
+            observe["command"],
+            json!({"action":"preferences","request":{"type":"observe","projectId":"project"}})
+        );
+        let watch = observe["id"].as_u64().unwrap();
+        let row = |source: &str, overridden: bool, mode: &str| {
+            json!({"key":"defaultThreadEnvMode","group":"Threads","title":"Default workspace",
+                "writable":true,"source":source,"overridden":overridden,
+                "control":{"kind":"choice","value":mode,"options":[
+                    {"value":"local","label":"Current checkout","disabled":false},
+                    {"value":"worktree","label":"New worktree","disabled":false}]}})
+        };
+        let view = |project: serde_json::Value| {
+            serde_json::from_value(json!({"type":"preferences","id":watch,"rows":[
+                {"key":"defaultThreadEnvMode","group":"Threads","title":"Default workspace",
+                "writable":true,"control":{"kind":"choice","value":"","options":[
+                    {"value":"","label":"Default","disabled":false},
+                    {"value":"local","label":"Current checkout","disabled":false},
+                    {"value":"worktree","label":"New worktree","disabled":false}]}}],
+                "project":project}))
+            .unwrap()
+        };
+        rt.update(|s, tx| {
+            s.receive(
+                view(json!({"notice":null,"rows":[
+                    row("Inherited from the repository's t3.json", false, "worktree")]})),
+                tx,
+            );
+            s.clear_preference("defaultThreadEnvMode");
+            assert!(receive().is_none());
+            s.choose_preference("defaultThreadEnvMode", "local");
+            assert_eq!(
+                receive().unwrap()["command"]["request"],
+                json!({"type":"set","key":"defaultThreadEnvMode","value":"local","previous":""})
+            );
+            s.preferences.pending = None;
+
+            s.preferences_scope(true);
+            s.clear_preference("defaultThreadEnvMode");
+            assert!(receive().is_none());
+            s.choose_preference("defaultThreadEnvMode", "local");
+            let set = receive().unwrap();
+            assert_eq!(
+                set["command"]["request"],
+                json!({"type":"set","key":"defaultThreadEnvMode","value":"local",
+                    "previous":"worktree","projectId":"project"})
+            );
+            s.receive(
+                serde_json::from_value(json!({"type":"preferences","id":set["id"],"ok":true}))
+                    .unwrap(),
+                tx,
+            );
+            s.receive(
+                view(json!({"notice":null,"rows":[
+                    row("Overridden for this project", true, "local")]})),
+                tx,
+            );
+            assert!(s.preferences.project);
+            s.clear_preference("defaultThreadEnvMode");
+            assert_eq!(
+                receive().unwrap()["command"]["request"],
+                json!({"type":"clear","key":"defaultThreadEnvMode","previous":"local",
+                    "projectId":"project"})
+            );
+            s.preferences_scope(false);
+            assert!(s.preferences.project);
+            s.preferences.pending = None;
+
+            s.receive(
+                view(
+                    json!({"notice":"Update this environment's server to set project overrides.",
+                    "rows":[]}),
+                ),
+                tx,
+            );
+            s.choose_preference("defaultThreadEnvMode", "worktree");
+            assert!(receive().is_none());
+            s.receive(view(json!(null)), tx);
+            assert!(!s.preferences.project);
+            s.choose_preference("defaultThreadEnvMode", "worktree");
+            assert_eq!(
+                receive().unwrap()["command"]["request"],
+                json!({"type":"set","key":"defaultThreadEnvMode","value":"worktree","previous":""})
+            );
+        });
+    }
+
+    #[test]
     fn usage_follows_the_chosen_period_and_reads_the_bridge_report() {
         let mut rt = runtime();
         let (transport, receive) = Transport::recorded();

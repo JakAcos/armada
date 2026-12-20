@@ -29,13 +29,15 @@ import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
   isProjectScopedSettingKey,
-  listProjectOverrides,
   overrideChangesField,
+  type SettingField,
+} from "@t3tools/shared/projectSettingOverrides";
+import {
+  listProjectOverrides,
   type ProjectOverrideEntry,
   type ScopedSettingsTarget,
   scopedSettingsAreMixed,
   scopedSettingsSource,
-  type SettingField,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
