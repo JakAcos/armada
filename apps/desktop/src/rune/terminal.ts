@@ -11,7 +11,9 @@ import {
   TerminalClearInput,
   TerminalResizeInput,
   type TerminalWriteInput,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -23,7 +25,11 @@ import * as Links from "./terminalLinks.ts";
 const encodeTarget = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const Request = Schema.Union([
   Schema.Struct({ type: Schema.Literal("link"), input: Links.Input }),
-  Schema.Struct({ type: Schema.Literal("attach"), input: TerminalAttachInput }),
+  Schema.Struct({
+    type: Schema.Literal("attach"),
+    input: TerminalAttachInput,
+    projectRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
   Schema.Struct({ type: Schema.Literal("resize"), input: TerminalResizeInput }),
   Schema.Struct({ type: Schema.Literals(["clear", "close"]), input: TerminalClearInput }),
   Schema.Struct({
@@ -153,8 +159,18 @@ export function make({
         const target = Links.resolve(environmentId, id, request.input, config ?? {});
         return yield* watch(id, Stream.fromEffect(target));
       }
-      case "attach":
-        return yield* watch(id, frames(id, request.input));
+      case "attach": {
+        const { input, projectRoot } = request;
+        // Project actions open terminals with this env; a shell started without it restarts then.
+        const env =
+          projectRoot === undefined
+            ? undefined
+            : projectScriptRuntimeEnv({
+                project: { cwd: projectRoot },
+                worktreePath: input.worktreePath ?? null,
+              });
+        return yield* watch(id, frames(id, env ? { ...input, env } : input));
+      }
       case "resize":
         return yield* atoms.resize.run(registry, { environmentId, input: request.input });
       case "clear":
@@ -165,5 +181,5 @@ export function make({
         return yield* write(request.input);
     }
   });
-  return { metadata, handle };
+  return { metadata, handle, write };
 }

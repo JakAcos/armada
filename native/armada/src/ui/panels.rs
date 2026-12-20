@@ -42,6 +42,7 @@ pub(super) fn close(s: &mut State, tx: &mut Tx) {
         || s.tasks.pending.is_some()
         || s.moves.pending.is_some()
         || s.projects_form.pending.is_some()
+        || s.project_scripts.saving()
         || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
         || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
@@ -598,6 +599,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Markup => return super::browser::markup::view(s, t, width, height),
         Panel::Cli => ("Command line", None),
         Panel::Editors => ("Open in", None),
+        Panel::ProjectScripts => super::project_scripts::title(s),
         Panel::OpenLink => ("Open link", None),
         Panel::Incoming => ("Review link", None),
         Panel::Capture => ("Window capture", None),
@@ -684,6 +686,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Comment
             | Panel::Cli
             | Panel::Editors
+            | Panel::ProjectScripts
             | Panel::OpenLink
             | Panel::SavePlan
             | Panel::Incoming
@@ -734,6 +737,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Comment => super::annotations::view(s, t, list, height),
         Panel::Cli => super::cli::view(s, t, list),
         Panel::Editors => super::editors::view(s, t, list),
+        Panel::ProjectScripts => super::project_scripts::view(s, t, list),
         Panel::OpenLink => super::links::enter(s, t, list),
         Panel::Incoming => super::links::view(s, t, list),
         Panel::SavePlan => super::plans::save(s, t, list),

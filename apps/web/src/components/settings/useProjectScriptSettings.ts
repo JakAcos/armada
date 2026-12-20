@@ -14,7 +14,12 @@ import {
   type ResolvedKeybindingsConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import {
+  buildProjectScript,
+  nextProjectScriptId,
+  releaseClaimedRoles,
+  resolveProjectScripts,
+} from "@t3tools/shared/projectScripts";
 import { clearProjectSettingsOverrides } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -25,12 +30,7 @@ import {
   decodeProjectScriptKeybindingRule,
   keybindingValueForCommand,
 } from "../../lib/projectScriptKeybindings";
-import {
-  buildProjectScript,
-  commandForProjectScript,
-  nextProjectScriptId,
-  releaseClaimedRoles,
-} from "../../projectScripts";
+import { commandForProjectScript } from "../../projectScripts";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";

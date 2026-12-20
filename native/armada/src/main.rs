@@ -31,6 +31,7 @@ mod plans;
 mod preferences;
 mod private_input;
 mod profile;
+mod project_scripts;
 mod projects;
 mod protocol;
 mod providers;

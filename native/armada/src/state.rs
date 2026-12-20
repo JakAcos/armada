@@ -24,6 +24,7 @@ pub enum Panel {
     Report,
     Cli,
     Editors,
+    ProjectScripts,
     OpenLink,
     Incoming,
     Connections,
@@ -266,6 +267,7 @@ pub struct State {
     pub provider_settings: crate::providers::Settings,
     pub recovery: crate::recovery::Recovery,
     pub server_updates: crate::server_update::ServerUpdates,
+    pub project_scripts: crate::project_scripts::ProjectScripts,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -328,6 +330,7 @@ impl Default for State {
             peers: Default::default(),
             imports: Default::default(),
             server_updates: Default::default(),
+            project_scripts: Default::default(),
             carry_over: Default::default(),
             preferences: Default::default(),
             report: Default::default(),
@@ -534,6 +537,7 @@ impl State {
                     | Panel::Network
                     | Panel::Cli
                     | Panel::Editors
+                    | Panel::ProjectScripts
                     | Panel::SavePlan
                     | Panel::Providers
                     | Panel::Private
@@ -595,6 +599,13 @@ impl State {
         }
         if self.panel == Panel::OpenLink {
             self.inbox.field = TextEdit::new("").secure();
+        }
+        if self.panel == Panel::ProjectScripts && !self.project_scripts.saving() {
+            let scripts = &mut self.project_scripts;
+            scripts.editor = None;
+            scripts.error = None;
+            scripts.imports.clear();
+            scripts.file = None;
         }
         if self.panel == Panel::Editors {
             let picker = std::mem::take(&mut self.editors);
@@ -1040,6 +1051,8 @@ impl State {
             Event::Preferences(reply) => self.preferences_reply(reply),
             Event::ServerVersion(version) => self.server_version(version),
             Event::ServerUpdate(reply) => self.server_update_reply(reply),
+            Event::ProjectScripts(observed) => self.project_scripts_observed(observed),
+            Event::ProjectScript(reply) => self.project_script_reply(reply, tx),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
@@ -1324,6 +1337,7 @@ impl State {
         self.imports = Default::default();
         self.preferences = Default::default();
         self.server_updates.server_gone();
+        self.project_scripts = Default::default();
         self.tasks = Default::default();
         if self.panel == Panel::Workflows {
             self.workflows.pending = None;
@@ -1349,6 +1363,7 @@ impl State {
                 | Panel::Network
                 | Panel::Cli
                 | Panel::Editors
+                | Panel::ProjectScripts
                 | Panel::SavePlan
                 | Panel::Incoming
                 | Panel::OpenLink
@@ -1706,6 +1721,72 @@ mod tests {
 
             s.receive(event(json!({"type":"fatal","message":"Stopped."})), tx);
             assert!(!s.server_updates.busy("old"));
+        });
+    }
+
+    #[test]
+    fn a_project_action_opens_its_terminal_only_in_the_workspace_that_ran_it() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let event = |value: serde_json::Value| serde_json::from_value::<Event>(value).unwrap();
+        let observed = |writable: bool| {
+            event(
+                json!({"type":"projectScripts","writable":writable,"projects":[{
+                "id":"project","primary":"test","scripts":[{"id":"test","name":"Test",
+                "label":"Test","command":"vp test","icon":"test","runOnWorktreeCreate":false}]}]}),
+            )
+        };
+        rt.update(|s, tx| {
+            s.receive(observed(false), tx);
+            assert_eq!(s.primary_project_script().unwrap().id, "test");
+            s.run_project_script("test".into(), tx);
+            let sent = receive().unwrap();
+            let request = &sent["command"]["request"];
+            assert_eq!(request["threadId"], json!(s.draft.id));
+            assert_eq!(request["active"], serde_json::Value::Null);
+            let reply = |id: &serde_json::Value, terminal: &str| {
+                event(json!({"type":"projectScript","id":id,"terminalId":terminal}))
+            };
+            s.receive(reply(&sent["id"], "term-2"), tx);
+            assert_eq!(s.terminal.pane().unwrap().id, "term-2");
+
+            s.run_project_script("test".into(), tx);
+            let late = receive().unwrap();
+            s.target.thread = Some("elsewhere".into());
+            s.receive(reply(&late["id"], "term-3"), tx);
+            assert_eq!(
+                s.terminal.pane().unwrap().id,
+                "term-2",
+                "a late reply stays put"
+            );
+            s.target.thread = None;
+
+            s.edit_project_script(Some("test".into()), tx);
+            assert!(
+                s.project_scripts.editor.is_none(),
+                "a read-only connection cannot edit"
+            );
+            s.receive(observed(true), tx);
+            s.show_project_scripts();
+            receive().unwrap();
+            s.edit_project_script(Some("test".into()), tx);
+            let editor = s.project_scripts.editor.as_mut().unwrap();
+            editor.name = TextEdit::new("Unit tests");
+            s.save_project_script();
+            let save = receive().unwrap();
+            assert_eq!(
+                save["command"]["request"],
+                json!({"type":"save","projectId":"project","scriptId":"test","fields":{
+                    "name":"Unit tests","command":"vp test","icon":"test",
+                    "runOnWorktreeCreate":false}})
+            );
+            s.receive(
+                event(json!({"type":"projectScript","id":save["id"],"saved":true})),
+                tx,
+            );
+            assert!(s.project_scripts.editor.is_none());
+            assert!(s.panel == Panel::ProjectScripts);
         });
     }
 
