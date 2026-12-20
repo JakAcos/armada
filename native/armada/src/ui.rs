@@ -15,6 +15,7 @@ mod files;
 mod find;
 mod forge;
 mod imports;
+mod keybindings;
 mod linked;
 mod links;
 mod media;
@@ -45,6 +46,7 @@ mod terminal;
 mod workflows;
 
 use crate::files::Mode;
+use crate::keybindings::Command;
 use crate::state::Tool;
 use crate::state::{Panel, State};
 use rune::{
@@ -235,9 +237,11 @@ fn header(s: &State, t: Theme, width: f32) -> El {
         .center_y()
         .child(if s.windows.detached() {
             t.tool("reattach", "Return to main window", &ic::CHEVRON_LEFT)
+                .help(s.hint("Return to main window", Command::Popout))
                 .on_press(State::open_thread_window)
         } else {
             t.tool("sidebar", "Toggle sidebar", &SIDE)
+                .help(s.hint("Toggle sidebar", Command::Sidebar))
                 .on_press(State::toggle_sidebar)
         });
     if width > 596. {
@@ -264,6 +268,7 @@ fn header(s: &State, t: Theme, width: f32) -> El {
     if s.popped() {
         return bar.child(
             t.tool("new", "New thread", &PEN)
+                .help(s.hint("New thread", Command::NewThread))
                 .on_press(|s: &mut State, tx: &mut Tx| s.new_thread(s.target.project.clone(), tx)),
         );
     }
@@ -313,6 +318,7 @@ fn header(s: &State, t: Theme, width: f32) -> El {
         bar = bar
             .child(
                 t.tool("toggle-review", "Review changes", &BRANCH)
+                    .help(s.hint("Review changes", Command::Review))
                     .fill(if s.tools.active == Some(Tool::Review) {
                         t.tint
                     } else {
@@ -336,6 +342,7 @@ fn header(s: &State, t: Theme, width: f32) -> El {
     if s.project().is_some() && !s.thread().is_some_and(|t| t.archived) {
         bar = bar.child(
             t.tool("terminal-toggle", "Toggle terminal", &terminal::ICON)
+                .help(s.hint("Toggle terminal", Command::Terminal))
                 .fill(if s.terminal.pane().is_some() {
                     t.tint
                 } else {
@@ -355,6 +362,7 @@ fn header(s: &State, t: Theme, width: f32) -> El {
     }
     bar.child(
         t.tool("new", "New thread", &PEN)
+            .help(s.hint("New thread", Command::NewThread))
             .on_press(|s: &mut State, tx: &mut Tx| s.new_thread(s.target.project.clone(), tx)),
     )
 }

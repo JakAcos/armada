@@ -20,6 +20,7 @@ mod file_links;
 mod files;
 mod forge;
 mod imports;
+mod keybindings;
 mod library;
 mod links;
 mod media;
@@ -129,6 +130,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             | Panel::Move
             | Panel::Projects
             | Panel::Capture
+            | Panel::Keybindings
     ) {
         if s.imports.busy() {
             if key.key == Key::Escape {
@@ -177,20 +179,16 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if key.mods.shift && key.is_command('n') && s.target.thread.is_some() {
-        s.open_thread_window(tx);
+    if let Some(command) = s.bound_command(key, tx)
+        && s.run_command(command, tx)
+    {
         return true;
     }
     if s.panel == Panel::Closed
         && let Some(child) = s.windows.child(&s.target)
-        && (['/', 'u', 'j', '`', 'd', 'p', 'm', 'g']
-            .iter()
-            .any(|c| key.is_command(*c))
-            || key.is_command('b') && (key.mods.shift || key.mods.alt)
-            || key.is_command('f') && !key.mods.alt
+        && (['/', 'u', 'm', 'g'].iter().any(|c| key.is_command(*c))
             || key.mods.alt && key.is_command('o')
-            || key.mods.shift && ['r', 's', 'o', 'e'].iter().any(|c| key.is_command(*c)))
-        && !(key.mods.alt && key.is_command('p'))
+            || key.mods.shift && ['r', 's', 'o', 'e', 'd'].iter().any(|c| key.is_command(*c)))
     {
         let key = key.clone();
         child.open();
@@ -201,10 +199,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if let Some(main) = s.windows.main() {
-        if key.is_command('k')
-            || key.mods.shift && key.is_command('u')
+        if key.mods.shift && key.is_command('u')
             || key.is_command(',')
-            || key.is_command('b') && !key.mods.shift && !key.mods.alt
             || key.is_command('o') && !key.mods.shift && !key.mods.alt
             || key.mods.alt && (key.is_command('n') || key.is_command('w'))
             || (key.mods.alt && key.is_command('f'))
@@ -241,8 +237,6 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             || key.key == Key::Escape && !s.library.find.open && !s.search.focused)
     {
         s.forge_back(tx);
-    } else if key.mods.shift && key.is_command('b') && s.thread().is_some() {
-        s.toggle_browser(tx);
     } else if key.mods.alt && !key.mods.shift && key.is_command('u') {
         s.show_capture();
     } else if key.mods.alt && key.is_command('w') {
@@ -269,12 +263,8 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.open_link_panel(tx);
     } else if key.is_command('u') && !key.mods.shift && s.can_attach() {
         s.pick_attachments(tx);
-    } else if key.is_command('`') || (key.is_command('j') && !key.mods.shift) {
-        s.toggle_terminal(tx);
     } else if s.project().is_some() && key.mods.shift && !key.mods.alt && key.is_command('e') {
         s.show_editors(s.external_file());
-    } else if s.project().is_some() && key.mods.shift && key.is_command('g') {
-        s.show_review(review::Page::Branches, tx);
     } else if s.thread().is_some() && key.mods.shift && key.is_command('r') {
         s.toggle_relations(tx);
     } else if s.tools.active == Some(Tool::Relations) && key.is_command('w') {
@@ -283,8 +273,6 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_checkpoints(tx);
     } else if s.tools.active == Some(Tool::Checkpoints) && key.is_command('w') {
         s.hide_tools(tx);
-    } else if s.project().is_some() && !key.mods.shift && key.is_command('d') {
-        s.toggle_review(tx);
     } else if s.panel == Panel::Closed
         && key.mods.shift
         && key.is_command('i')
@@ -292,18 +280,6 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         && s.files.mode == Mode::Edit
     {
         s.comment_file(tx);
-    } else if s.project().is_some() && key.is_command('p') {
-        s.show_files(Mode::Find, tx);
-    } else if s.project().is_some() && key.mods.shift && key.is_command('f') {
-        s.show_files(Mode::Search, tx);
-    } else if s.tools.active.is_some() && key.mods.alt && key.is_command('e') {
-        s.tools.maximized = !s.tools.maximized;
-    } else if s.project().is_some() && key.mods.alt && key.is_command('b') {
-        if s.tools.active.is_some() {
-            s.hide_tools(tx);
-        } else {
-            s.toggle_files(tx);
-        }
     } else if s.tools.active == Some(Tool::Review) && key.is_command('w') {
         if s.review.file.is_some() {
             s.leave_patch();
@@ -328,27 +304,16 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     } else if key.is_command('/') && s.project().is_some() {
         s.toggle(Panel::Commands);
         tx.focus("panel-field", false);
-    } else if key.is_command('m') && key.mods.shift && s.project().is_some() {
-        s.toggle(Panel::Traits);
-    } else if key.is_command('n') {
-        s.new_thread(s.target.project.clone(), tx);
     } else if key.mods.shift && key.is_command('o') && s.thread().is_some() {
         s.organize();
     } else if key.mods.shift && key.is_command('s') && s.thread().is_some() {
         s.snooze_menu();
     } else if key.is_command('o') {
         s.pick_project(tx);
-    } else if key.is_command('k') {
-        s.toggle(Panel::Palette);
-        tx.focus("panel-field", false);
-    } else if key.is_command('b') {
-        s.toggle_sidebar(tx);
     } else if key.is_command(',') {
         s.toggle(Panel::Settings);
     } else if key.is_command('f') && key.mods.alt {
         s.open_search(tx);
-    } else if key.is_command('f') {
-        s.show_find(tx);
     } else if key.is_command('g') && s.library.find.open {
         s.next_hit(key.mods.shift);
     } else if key.key == Key::Escape && s.panel == Panel::Closed && s.library.find.open {

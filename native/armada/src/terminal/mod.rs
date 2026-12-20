@@ -3,6 +3,7 @@ pub(crate) mod input;
 pub mod links;
 pub mod screen;
 
+use crate::keybindings::Command;
 use crate::state::{Panel, State};
 use alacritty_terminal::term::TermMode;
 use rune::{Drag, Key, KeyEvent, Phase, Tx, WheelEvent};
@@ -545,30 +546,25 @@ impl State {
         if crate::shell::zoom_key(key).is_some() || crate::shell::fullscreen(key) {
             return false;
         }
-        if key.is_command('j') && !key.mods.shift {
-            self.toggle_terminal(tx);
-            return true;
-        }
-        if key.is_command('n') {
-            self.new_terminal(tx);
-            return true;
-        }
-        if key.is_command('w') {
-            self.close_terminal(tx);
-            return true;
-        }
-        if key.is_command('d') {
-            self.split_terminal(key.mods.shift, tx);
-            return true;
-        }
-        if key.mods.alt && key.mods.ctrl && (key.is_command('[') || key.is_command(']')) {
-            self.cycle_terminal(key.is_command(']'), tx);
-            return true;
+        match self.bound_command(key, tx) {
+            // A focused terminal owns Ctrl chords, such as tmux's Ctrl+B prefix; Cmd never reaches it.
+            Some(Command::Sidebar) if key.mods.ctrl => {}
+            Some(
+                command @ (Command::Terminal
+                | Command::TerminalNew
+                | Command::TerminalClose
+                | Command::TerminalSplit
+                | Command::TerminalSplitDown
+                | Command::TerminalPrevious
+                | Command::TerminalNext),
+            ) => return self.run_command(command, tx),
+            Some(_) => return false,
+            None => {}
         }
         let Some(pane) = self.terminal.pane_mut() else {
             return false;
         };
-        if key.is_command('`') || key.is_command('q') && !key.mods.ctrl {
+        if key.is_command('q') && !key.mods.ctrl {
             return false;
         }
         if key.key == Key::Escape && (pane.links.url.is_some() || pane.links.error.is_some()) {

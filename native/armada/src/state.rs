@@ -25,6 +25,7 @@ pub enum Panel {
     Cli,
     Editors,
     ProjectScripts,
+    Keybindings,
     OpenLink,
     Incoming,
     Connections,
@@ -268,6 +269,7 @@ pub struct State {
     pub recovery: crate::recovery::Recovery,
     pub server_updates: crate::server_update::ServerUpdates,
     pub project_scripts: crate::project_scripts::ProjectScripts,
+    pub keybindings: crate::keybindings::Keybindings,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -331,6 +333,7 @@ impl Default for State {
             imports: Default::default(),
             server_updates: Default::default(),
             project_scripts: Default::default(),
+            keybindings: Default::default(),
             carry_over: Default::default(),
             preferences: Default::default(),
             report: Default::default(),
@@ -538,6 +541,7 @@ impl State {
                     | Panel::Cli
                     | Panel::Editors
                     | Panel::ProjectScripts
+                    | Panel::Keybindings
                     | Panel::SavePlan
                     | Panel::Providers
                     | Panel::Private
@@ -606,6 +610,9 @@ impl State {
             scripts.error = None;
             scripts.imports.clear();
             scripts.file = None;
+        }
+        if self.panel == Panel::Keybindings {
+            self.cancel_keybinding();
         }
         if self.panel == Panel::Editors {
             let picker = std::mem::take(&mut self.editors);
@@ -1053,6 +1060,8 @@ impl State {
             Event::ServerUpdate(reply) => self.server_update_reply(reply),
             Event::ProjectScripts(observed) => self.project_scripts_observed(observed),
             Event::ProjectScript(reply) => self.project_script_reply(reply, tx),
+            Event::Keybindings(observed) => self.keybindings_observed(observed),
+            Event::Keybinding(reply) => self.keybinding_reply(reply),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
@@ -1338,6 +1347,8 @@ impl State {
         self.preferences = Default::default();
         self.server_updates.server_gone();
         self.project_scripts = Default::default();
+        let keys = &mut self.keybindings;
+        (keys.writable, keys.saving, keys.edit) = (false, None, None);
         self.tasks = Default::default();
         if self.panel == Panel::Workflows {
             self.workflows.pending = None;
@@ -2612,6 +2623,61 @@ mod tests {
             ..Default::default()
         }));
         assert_eq!(details.latest_fork(), Some(("original", "reply")));
+    }
+
+    #[test]
+    fn a_rebound_shortcut_moves_to_its_new_key_and_saves_over_the_rule_it_replaced() {
+        use crate::keybindings::{Command, Rule};
+        use rune::{Key, KeyEvent, Mods};
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        let press = |letter: char, shift: bool| KeyEvent {
+            key: Key::Command(letter),
+            mods: Mods {
+                cmd: true,
+                ctrl: !cfg!(target_os = "macos"),
+                shift,
+                ..Mods::default()
+            },
+        };
+        let rule = |key: &str| {
+            json!({"command":"sidebar.toggle","key":key,"when":"!terminalFocus",
+                "whenAst":{"type":"not","node":{"type":"identifier","name":"terminalFocus"}},
+                "custom":key != "mod+b","default":{"key":"mod+b","when":"!terminalFocus"}})
+        };
+        // A command Armada does not run must not shadow the key for one it does.
+        let other = json!({"command":"script.lint.run","key":"mod+b","when":"","whenAst":null,
+            "custom":true,"default":null});
+        let observed = json!({"type":"keybindings","writable":true,"rules":[rule("mod+b"), other]});
+        rt.update(|s, tx| {
+            s.receive(serde_json::from_value(observed).unwrap(), tx);
+            assert!(s.sidebar && crate::shortcuts(s, &press('b', false), tx) && !s.sidebar);
+            let current = s.keybindings.rule(Command::Sidebar).map(Rule::binding);
+            s.record_keybinding(Command::Sidebar, current, tx);
+            s.keybinding_key(&press('y', true), tx);
+            s.keybinding_key(
+                &KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+                tx,
+            );
+        });
+        let sent = receive().unwrap();
+        assert_eq!(
+            sent["command"],
+            json!({"action":"keybindings","request":{"command":"sidebar.toggle","key":"mod+shift+y",
+                "when":"!terminalFocus","replace":{"command":"sidebar.toggle","key":"mod+b",
+                "when":"!terminalFocus"}}})
+        );
+        let reply = json!({"type":"keybinding","id":sent["id"],"rules":[rule("mod+shift+y")]});
+        rt.update(|s, tx| {
+            s.receive(serde_json::from_value(reply).unwrap(), tx);
+            assert!(s.keybindings.edit.is_none() && s.keybindings.saving.is_none());
+            assert!(!crate::shortcuts(s, &press('b', false), tx) && !s.sidebar);
+            assert!(crate::shortcuts(s, &press('y', true), tx) && s.sidebar);
+        });
     }
 
     #[test]
