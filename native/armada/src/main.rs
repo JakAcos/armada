@@ -46,6 +46,7 @@ mod shell;
 mod state;
 mod tasks;
 mod terminal;
+mod themes;
 mod transport;
 mod ui;
 mod usage;

@@ -43,6 +43,7 @@ mod server_update;
 mod sidebar;
 mod tasks;
 mod terminal;
+mod themes;
 mod usage;
 mod workflows;
 
@@ -116,9 +117,9 @@ struct Theme {
 }
 
 impl Theme {
-    fn new(dark: bool) -> Self {
+    fn new(dark: bool, colors: Option<crate::themes::Colors>) -> Self {
         let c = |light, night| Color::srgb(if dark { night } else { light });
-        Self {
+        let native = Self {
             dark,
             bg: c(0xffffff, 0x18191c),
             side: c(0xf6f7f9, 0x131417),
@@ -133,6 +134,24 @@ impl Theme {
             ok: c(0x12805c, 0x59ce9f),
             warning: c(0x995611, 0xffba71),
             error: c(0xc03737, 0xff8787),
+        };
+        let Some(p) = colors else {
+            return native;
+        };
+        Self {
+            bg: p.bg,
+            side: p.side,
+            surface: p.surface,
+            hover: p.hover,
+            line: p.line,
+            ink: p.ink,
+            muted: p.muted,
+            accent: p.accent,
+            accent_ink: p.accent_ink,
+            tint: p.tint,
+            warning: p.warning,
+            error: p.error,
+            ..native
         }
     }
     fn button(self, key: impl rune::IntoMemoKey, title: impl Into<String>) -> El {
@@ -369,7 +388,8 @@ fn header(s: &State, t: Theme, width: f32) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = Theme::new(s.theme.unwrap_or_else(|| cx.system_dark()));
+    let dark = s.theme.unwrap_or_else(|| cx.system_dark());
+    let t = Theme::new(dark, s.themes.chosen.colors(dark));
     cx.zoom(s.zoom_factor());
     let (width, height) = cx.window_size();
     let mut root = row()

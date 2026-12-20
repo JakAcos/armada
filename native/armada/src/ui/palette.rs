@@ -260,6 +260,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         Run(|s, _| s.show_usage()),
     );
     add(
+        "palette-themes",
+        "Theme",
+        "appearance colors color scheme palette dark light mode custom",
+        Run(|s, _| s.show_themes()),
+    );
+    add(
         "palette-keybindings",
         "Keyboard shortcuts",
         "keybindings hotkeys keys bind rebind",

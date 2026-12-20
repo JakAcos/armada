@@ -57,6 +57,7 @@ import * as Forge from "./forge.ts";
 import * as ServerUpdate from "./serverUpdate.ts";
 import * as ProjectScripts from "./projectScripts.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as Themes from "./themes.ts";
 import * as Usage from "./usage.ts";
 import * as Review from "./review.ts";
 import * as Attachments from "./attachments.ts";
@@ -183,6 +184,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const serverUpdate = ServerUpdate.make(clients);
   const projectScripts = ProjectScripts.make(clients, terminal);
   const keybindings = Keybindings.make(clients, primary);
+  const themes = Themes.make(clients, primary);
   const usage = Usage.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
@@ -598,6 +600,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       Stream.runForEach(serverUpdate.observe, send),
       Stream.runForEach(projectScripts.observe, send),
       Stream.runForEach(keybindings.observe, send),
+      Stream.runForEach(themes, send),
       Queue.take(input).pipe(Effect.flatMap(handle), Effect.forever),
     ],
     { concurrency: "unbounded", discard: true },

@@ -104,6 +104,8 @@ struct Snapshot {
     drafts: Vec<SavedDraft>,
     theme: Option<bool>,
     #[serde(default)]
+    themes: crate::themes::Chosen,
+    #[serde(default)]
     zoom_level: i8,
     preferred_editor: Option<String>,
     capture_shortcut: Option<String>,
@@ -141,6 +143,7 @@ impl Snapshot {
                 })
                 .collect(),
             theme: s.theme,
+            themes: s.themes.chosen.clone(),
             zoom_level: s.zoom_level,
             preferred_editor: s.preferred_editor.clone(),
             capture_shortcut: s.capture.shortcut.clone(),
@@ -165,6 +168,7 @@ impl Snapshot {
         s.profile.resume = Some(self.target);
         s.profile.placement = self.placement;
         s.theme = self.theme;
+        s.themes.chosen = self.themes;
         s.preferred_editor = self.preferred_editor;
         s.capture.shortcut = self.capture_shortcut;
         s.zoom_level = self
@@ -285,6 +289,7 @@ impl State {
         self.target.project.hash(&mut stamp);
         self.sending().hash(&mut stamp);
         self.theme.hash(&mut stamp);
+        self.themes.revision.hash(&mut stamp);
         self.zoom_level.hash(&mut stamp);
         self.preferred_editor.hash(&mut stamp);
         self.capture.shortcut.hash(&mut stamp);

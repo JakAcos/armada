@@ -180,8 +180,7 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
             )
             .on_press(|s: &mut State| {
                 s.hide_skills = !s.hide_skills;
-                s.windows
-                    .update_appearance(s.theme, s.hide_skills, s.zoom_level);
+                s.sync_appearance();
             }),
         )
         .child(t.separator())
@@ -195,12 +194,31 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
             line(t, format!("theme-{name}"), name, s.theme == mode).on_press(
                 move |s: &mut State| {
                     s.theme = mode;
-                    s.windows
-                        .update_appearance(s.theme, s.hide_skills, s.zoom_level);
+                    s.sync_appearance();
                 },
             ),
         );
     }
+    let name = |dark| {
+        s.themes
+            .chosen
+            .get(dark)
+            .map_or("Armada", |p| p.label.as_str())
+    };
+    list = list.child(
+        line(t, "settings-theme", "Theme", false)
+            .child(
+                label(
+                    format!("{} / {}", name(false), name(true)),
+                    12.5,
+                    460.,
+                    t.muted,
+                )
+                .truncate(),
+            )
+            .help("Pick the colors for light and dark")
+            .on_press(|s: &mut State| s.show_themes()),
+    );
     use crate::shell::Zoom;
     list = list.child(
         row()
@@ -602,6 +620,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::ProjectScripts => super::project_scripts::title(s),
         Panel::Keybindings => ("Keyboard shortcuts", None),
         Panel::Usage => ("Usage", None),
+        Panel::Themes => ("Theme", None),
         Panel::OpenLink => ("Open link", None),
         Panel::Incoming => ("Review link", None),
         Panel::Capture => ("Window capture", None),
@@ -749,6 +768,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::ProjectScripts => super::project_scripts::view(s, t, list),
         Panel::Keybindings => super::keybindings::view(s, t, list),
         Panel::Usage => super::usage::view(s, t, list),
+        Panel::Themes => super::themes::view(s, t, list),
         Panel::OpenLink => super::links::enter(s, t, list),
         Panel::Incoming => super::links::view(s, t, list),
         Panel::SavePlan => super::plans::save(s, t, list),
@@ -876,6 +896,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 "imports-scroll"
             } else if panel == Panel::Preferences {
                 "preferences-scroll"
+            } else if panel == Panel::Themes {
+                "themes-scroll"
             } else if panel == Panel::Tasks {
                 s.tasks.page.title()
             } else if panel == Panel::Peers {
