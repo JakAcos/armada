@@ -44,6 +44,7 @@ pub(super) fn close(s: &mut State, tx: &mut Tx) {
         || s.projects_form.pending.is_some()
         || s.project_scripts.saving()
         || (s.panel == Panel::McpServers && s.mcp_servers.pending.is_some())
+        || (s.panel == Panel::Storage && s.storage.pending.is_some())
         || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
         || (s.panel == Panel::Network && s.network.saving.is_some())
         || (s.panel == Panel::Private && s.private_input.saving() && s.connections.login.is_none())
@@ -151,6 +152,7 @@ fn settings(s: &State, t: Theme, mut list: El) -> El {
         .child(
             line(t, "settings-mcp-servers", "MCP servers", false).on_press(State::show_mcp_servers),
         )
+        .child(line(t, "settings-storage", "Storage", false).on_press(State::show_storage))
         .child(line(t, "settings-tasks", "Scheduled tasks", false).on_press(State::show_tasks))
         .child(line(t, "settings-workflows", "Workflows", false).on_press(State::show_workflows))
         .child(line(t, "connections", "Connections", false).on_press(State::show_connections))
@@ -624,6 +626,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::ProjectScripts => super::project_scripts::title(s),
         Panel::Keybindings => ("Keyboard shortcuts", None),
         Panel::McpServers => (super::mcp_servers::title(s), None),
+        Panel::Storage => ("Storage", None),
         Panel::Usage => ("Usage", None),
         Panel::Themes => ("Theme", None),
         Panel::OpenLink => ("Open link", None),
@@ -674,6 +677,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 | Panel::Report
                 | Panel::Keybindings
                 | Panel::McpServers
+                | Panel::Storage
         ) {
             632f32
         } else if panel == Panel::Capture && s.capture.preview.is_some() {
@@ -721,6 +725,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::ProjectScripts
             | Panel::Keybindings
             | Panel::McpServers
+            | Panel::Storage
             | Panel::Usage
             | Panel::OpenLink
             | Panel::SavePlan
@@ -775,6 +780,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::ProjectScripts => super::project_scripts::view(s, t, list),
         Panel::Keybindings => super::keybindings::view(s, t, list),
         Panel::McpServers => super::mcp_servers::view(s, t, list),
+        Panel::Storage => super::storage_settings::view(s, t, list),
         Panel::Usage => super::usage::view(s, t, list),
         Panel::Themes => super::themes::view(s, t, list),
         Panel::OpenLink => super::links::enter(s, t, list),
@@ -908,6 +914,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 "themes-scroll"
             } else if panel == Panel::McpServers {
                 "mcp-servers-scroll"
+            } else if panel == Panel::Storage {
+                "storage-scroll"
             } else if panel == Panel::Tasks {
                 s.tasks.page.title()
             } else if panel == Panel::Peers {

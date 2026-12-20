@@ -42,6 +42,7 @@ mod requests;
 mod review;
 mod server_update;
 mod sidebar;
+mod storage_settings;
 mod tasks;
 mod terminal;
 mod themes;

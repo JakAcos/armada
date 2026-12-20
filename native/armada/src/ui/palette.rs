@@ -272,6 +272,12 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         Run(|s, _| s.show_mcp_servers()),
     );
     add(
+        "palette-storage",
+        "Storage",
+        "storage cleanup delete worktrees browser artifacts rotated logs disk space database retention",
+        Run(|s, _| s.show_storage()),
+    );
+    add(
         "palette-keybindings",
         "Keyboard shortcuts",
         "keybindings hotkeys keys bind rebind",

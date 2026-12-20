@@ -309,6 +309,7 @@ pub enum Event {
     Keybindings(crate::keybindings::Observed),
     Keybinding(crate::keybindings::Reply),
     McpServers(crate::mcp_servers::Reply),
+    StorageSettings(Box<crate::storage_settings::Reply>),
     Themes(crate::themes::Observed),
     Usage(Box<crate::usage::Reply>),
     Tasks(Box<crate::tasks::Reply>),

@@ -45,6 +45,7 @@ mod rewind;
 mod server_update;
 mod shell;
 mod state;
+mod storage_settings;
 mod tasks;
 mod terminal;
 mod themes;

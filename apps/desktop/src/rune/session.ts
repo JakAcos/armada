@@ -58,6 +58,7 @@ import * as ServerUpdate from "./serverUpdate.ts";
 import * as ProjectScripts from "./projectScripts.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as McpServers from "./mcpServers.ts";
+import * as StorageSettings from "./storageSettings.ts";
 import * as Themes from "./themes.ts";
 import * as Usage from "./usage.ts";
 import * as Review from "./review.ts";
@@ -186,6 +187,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const projectScripts = ProjectScripts.make(clients, terminal);
   const keybindings = Keybindings.make(clients, primary);
   const mcpServers = McpServers.make(clients);
+  const storageSettings = StorageSettings.make(clients);
   const themes = Themes.make(clients, primary);
   const usage = Usage.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
@@ -284,6 +286,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }
     if (command.action === "mcpServers") {
       yield* clients.watch(id, mcpServers(id, command.request));
+      return;
+    }
+    if (command.action === "storageSettings") {
+      yield* clients.watch(id, storageSettings(id, command.request));
       return;
     }
     if (command.action === "usage") {
