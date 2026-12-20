@@ -489,11 +489,11 @@ fn workspace(s: &State, t: Theme, mut list: El) -> El {
             ("New worktree", true),
         ] {
             list = list.child(
-                line(t, format!("worktree-{on}"), name, s.draft.worktree == on)
-                    .on_press(move |s: &mut State| s.draft.worktree = on),
+                line(t, format!("worktree-{on}"), name, s.worktree() == on)
+                    .on_press(move |s: &mut State| s.draft.worktree = Some(on)),
             );
         }
-        if s.draft.worktree {
+        if s.worktree() {
             list = list
                 .child(
                     text_input(&s.draft.base, TextStyle::new(13., 430.))

@@ -192,7 +192,11 @@ const Command = Schema.Union([
   Schema.Struct({ action: Schema.Literal("openClient") }),
   Schema.Struct({ action: Schema.Literal("cancelPairing"), linkId: TrimmedNonEmptyString }),
   Schema.Struct({ action: Schema.Literal("release"), watchId: Schema.Int }),
-  Schema.Struct({ action: Schema.Literal("select"), threadId: Schema.NullOr(ThreadId) }),
+  Schema.Struct({
+    action: Schema.Literal("select"),
+    threadId: Schema.NullOr(ThreadId),
+    projectId: Schema.optionalKey(ProjectId),
+  }),
   Schema.Struct({
     action: Schema.Literal("addProject"),
     path: TrimmedNonEmptyString.check(Schema.makeFilter(isHostPath)),

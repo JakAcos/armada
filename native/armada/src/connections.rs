@@ -414,6 +414,7 @@ impl State {
         self.fresh_context = false;
         self.default_model = None;
         self.default_access = "approval-required".into();
+        self.draft_defaults = None;
         self.dispatch = "auto".into();
         self.archived = false;
         self.live = false;

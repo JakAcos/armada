@@ -3,7 +3,6 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { runEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type BackgroundActivityProfile,
   DEFAULT_SERVER_SETTINGS,
@@ -14,9 +13,7 @@ import {
   type ServerConfig,
   type ServerSettings,
   type ServerSettingsPatch,
-  T3_PROJECT_FILE_NAME,
   type T3ProjectFile,
-  WS_METHODS,
 } from "@t3tools/contracts";
 import {
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -35,13 +32,13 @@ import {
 } from "@t3tools/shared/projectSettingOverrides";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { parseSidebarAutoSettleAfterDays } from "@t3tools/shared/serverSettings";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import type { Clients } from "./clients.ts";
+import { readT3ProjectFile } from "./projectFile.ts";
 
 type Toggle = {
   [K in keyof ServerSettings & keyof ServerSettingsPatch]: ServerSettings[K] extends boolean
@@ -882,18 +879,9 @@ export function make({ environmentId, server, registry, shells }: Clients) {
     const project = Option.getOrNull(registry.get(shellState).snapshot)?.projects.find(
       (candidate) => candidate.id === projectId,
     );
+    // Without the file the project still resolves, only without its t3.json tier.
     const file = project
-      ? yield* runEnvironmentRpcCommand(environmentId, WS_METHODS.projectsReadFile, {
-          cwd: project.workspaceRoot,
-          relativePath: T3_PROJECT_FILE_NAME,
-          allowMissing: true,
-        }).pipe(
-          Effect.map((read) =>
-            read.exists === false || read.truncated ? null : parseT3ProjectFile(read.contents),
-          ),
-          // Without the file the project still resolves, only without its t3.json tier.
-          Effect.orElseSucceed(() => undefined),
-        )
+      ? yield* readT3ProjectFile(environmentId, project.workspaceRoot)
       : undefined;
     projectFiles.set(projectId, file);
   });

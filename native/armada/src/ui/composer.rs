@@ -213,7 +213,7 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
     let branch = s
         .thread()
         .and_then(|thread| thread.branch.as_deref())
-        .unwrap_or(if s.draft.worktree {
+        .unwrap_or(if s.worktree() {
             "New worktree"
         } else if s.local() {
             "Local checkout"

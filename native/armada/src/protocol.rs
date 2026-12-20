@@ -62,6 +62,16 @@ pub struct Project {
     pub archived: bool,
 }
 
+/// What a new draft in a project starts with until the user chooses otherwise.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftDefaults {
+    pub project_id: String,
+    pub runtime_mode: String,
+    pub worktree: bool,
+    pub model_selection: Option<Model>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Thread {
@@ -386,6 +396,7 @@ pub enum Event {
         default_model_selection: Option<Model>,
         default_runtime_mode: Option<String>,
     },
+    DraftDefaults(DraftDefaults),
     Thread {
         thread_id: String,
         status: String,

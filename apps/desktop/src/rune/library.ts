@@ -34,6 +34,7 @@ import {
   sessionGrantsScope,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
+  type ProjectId,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2GetTurnItemInput,
   ThreadId,
@@ -542,5 +543,12 @@ export const make = Effect.fn("Armada.library")(function* (clients: Clients) {
     }
   });
   const select = (threadId: ThreadId | null) => registry.set(selected, threadId);
-  return { events, handle, select };
+  // Counts older settled threads this client has not loaded, as the web's new thread flow does.
+  const projectHasThreads = (projectId: ProjectId) =>
+    Atom.make(
+      (get) =>
+        get(snapshot)?.threads.some((thread) => thread.projectId === projectId) === true ||
+        (get(cut)?.counts.get(projectId) ?? 0) > 0,
+    );
+  return { events, handle, select, projectHasThreads };
 });
