@@ -40,6 +40,7 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { modelSettingProviders } from "@t3tools/shared/modelSettings";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -2060,7 +2061,7 @@ export function ThreadsSettingsPanel() {
   const textGenerationTargets = useTextGenerationTargets({
     environmentId,
     settings,
-    providers: serverProviders.filter((provider) => provider.supportsTextGeneration !== false),
+    providers: modelSettingProviders("textGenerationModelSelection", serverProviders, settings),
     projectId: target?.projectId ?? null,
     selections: [settings.textGenerationModelSelection],
   });

@@ -1,7 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProjectId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderModel,
+} from "@t3tools/contracts";
 import { initializeGT } from "gt-i18n";
-import { projectPatch, projectRows, valuePatch } from "./preferences.ts";
+import { environmentModelPatch, projectPatch, projectRows, valuePatch } from "./preferences.ts";
 
 await initializeGT({ defaultLocale: "en" });
 
@@ -13,6 +20,7 @@ const config = {
     limits: { maxRuntimeMode: "auto-accept-edits" as const },
   },
   environment: { capabilities: { repositoryIdentity: true } },
+  providers: [],
 };
 
 // The native panel writes the same patch the web does, and never one the server or policy refuses.
@@ -76,7 +84,7 @@ it("writes and clears project overrides as the web does, refusing stale or locke
     },
     environment: { capabilities: { repositoryIdentity: true, projectSettingsOverrides: true } },
   };
-  const unlocked = { settings: scoped.settings, environment: scoped.environment };
+  const unlocked = { settings: scoped.settings, environment: scoped.environment, providers: [] };
   const overrides = scoped.settings.projectSettingsOverrides[project];
 
   assert.deepStrictEqual(
@@ -226,4 +234,191 @@ it("writes and clears project overrides as the web does, refusing stale or locke
   const keys = projectRows(unlocked, project, null, true).rows.map((row) => row.key);
   assert.include(keys, "sourceControlWritingStyle.customInstructions");
   assert.notInclude(keys, "keepAwakeWhileAgentsWork");
+});
+
+// Model rows accept only what the environment's own snapshot offers for that setting.
+it("writes model settings in both scopes and refuses models the setting does not offer", () => {
+  const project = ProjectId.make("project");
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const provider = (
+    instanceId: ProviderInstanceId,
+    displayName: string,
+    models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "name" | "supportsTextGeneration">>,
+    investigatesCheckout = true,
+  ): ServerProvider => ({
+    instanceId,
+    driver: ProviderDriverKind.make(instanceId),
+    displayName,
+    enabled: true,
+    installed: true,
+    version: "1",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: models.map((model) => ({ ...model, isCustom: false, capabilities: null })),
+    slashCommands: [],
+    skills: [],
+    investigatesCheckout,
+  });
+  const high = { instanceId: codex, model: "gpt-5", options: [{ id: "effort", value: "high" }] };
+  const overrides = {
+    reviewGuideModelSelection: { instanceId: codex, model: "gpt-5" },
+    providerInstances: { [claude]: { enabled: false } },
+  };
+  const unlocked = {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWriterModelSelection: high,
+      reviewGuidesEnabled: true,
+      projectSettingsOverrides: { [project]: overrides },
+    },
+    environment: { capabilities: { repositoryIdentity: true, projectSettingsOverrides: true } },
+    providers: [
+      provider(codex, "Codex", [
+        { slug: "gpt-5", name: "GPT-5" },
+        { slug: "gpt-image", name: "Image", supportsTextGeneration: false },
+      ]),
+      provider(claude, "Claude", [{ slug: "opus", name: "Opus" }], false),
+    ],
+  };
+  const models = {
+    ...unlocked,
+    managedPolicy: { organization: "Lab", lockedSettings: ["defaultModelSelection"] },
+  };
+  const writer = JSON.stringify([codex, "gpt-5"]);
+
+  assert.deepStrictEqual(
+    environmentModelPatch(unlocked, {
+      type: "model",
+      key: "defaultModelSelection",
+      selection: { instanceId: claude, model: "opus" },
+      previous: "",
+    }),
+    { defaultModelSelection: { instanceId: claude, model: "opus" } },
+  );
+  // A new model starts without the old model's options, as in the web.
+  assert.deepStrictEqual(
+    environmentModelPatch(models, {
+      type: "model",
+      key: "sourceControlWriterModelSelection",
+      selection: { instanceId: claude, model: "opus" },
+      previous: writer,
+    }),
+    { sourceControlWriterModelSelection: { instanceId: claude, model: "opus" } },
+  );
+  assert.deepStrictEqual(
+    environmentModelPatch(models, {
+      type: "model",
+      key: "sourceControlWriterModelSelection",
+      previous: writer,
+    }),
+    { sourceControlWriterModelSelection: null },
+  );
+  const refused = { error: "Choose one of the listed models." };
+  const textModel = JSON.stringify([
+    codex,
+    DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
+  ]);
+  for (const [key, selection, previous] of [
+    ["textGenerationModelSelection", { instanceId: codex, model: "gpt-image" }, textModel],
+    ["textGenerationModelSelection", undefined, textModel],
+    ["textGenerationModelSelection", { instanceId: "nope", model: "gpt-5" }, textModel],
+    ["reviewGuideModelSelection", { instanceId: claude, model: "opus" }, ""],
+  ] as const)
+    assert.deepStrictEqual(
+      environmentModelPatch(models, {
+        type: "model",
+        key,
+        previous,
+        ...(selection ? { selection } : {}),
+      }),
+      refused,
+    );
+  assert.deepStrictEqual(
+    environmentModelPatch(models, {
+      type: "model",
+      key: "sourceControlWriterModelSelection",
+      selection: { instanceId: codex, model: "gpt-5" },
+      previous: "",
+    }),
+    { error: "This setting changed. Review its current value." },
+  );
+  assert.deepStrictEqual(
+    environmentModelPatch(models, {
+      type: "model",
+      key: "defaultModelSelection",
+      selection: { instanceId: codex, model: "gpt-5" },
+      previous: "",
+    }),
+    { error: "Managed by Lab." },
+  );
+
+  // In a project, the row shows the project's value and offers only what the project can use.
+  const review = projectRows(unlocked, project, null, true).rows.find(
+    (row) => row.key === "reviewGuideModelSelection",
+  );
+  assert.deepStrictEqual(review && [review.source, review.control], [
+    "Overridden for this project",
+    {
+      kind: "model",
+      value: writer,
+      selection: { instanceId: codex, model: "gpt-5" },
+      label: "Codex · GPT-5",
+      unset: "Use writer model",
+      accepts: [{ id: codex, skip: ["gpt-image"] }],
+    },
+  ]);
+  assert.deepStrictEqual(
+    projectPatch(unlocked, project, null, {
+      type: "model",
+      key: "defaultModelSelection",
+      selection: { instanceId: codex, model: "gpt-5" },
+      previous: "",
+    }),
+    {
+      projectSettingsOverrides: {
+        [project]: { ...overrides, defaultModelSelection: { instanceId: codex, model: "gpt-5" } },
+      },
+    },
+  );
+  assert.deepStrictEqual(
+    projectPatch(unlocked, project, null, {
+      type: "model",
+      key: "defaultModelSelection",
+      selection: { instanceId: claude, model: "opus" },
+      previous: "",
+    }),
+    refused,
+  );
+  assert.deepStrictEqual(
+    projectPatch(unlocked, project, null, {
+      type: "model",
+      key: "sourceControlWriterModelSelection",
+      previous: writer,
+    }),
+    {
+      projectSettingsOverrides: {
+        [project]: { ...overrides, sourceControlWriterModelSelection: null },
+      },
+    },
+  );
+  assert.deepStrictEqual(
+    projectPatch(unlocked, project, null, {
+      type: "clear",
+      key: "reviewGuideModelSelection",
+      previous: writer,
+      projectId: project,
+    }),
+    { projectSettingsOverrides: { [project]: { providerInstances: overrides.providerInstances } } },
+  );
+  assert.deepStrictEqual(
+    projectPatch(models, project, null, {
+      type: "model",
+      key: "defaultModelSelection",
+      selection: { instanceId: codex, model: "gpt-5" },
+      previous: "",
+    }),
+    { error: "Managed by Lab." },
+  );
 });

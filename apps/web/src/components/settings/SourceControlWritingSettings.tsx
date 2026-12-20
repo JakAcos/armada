@@ -1,13 +1,13 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
-  isProviderCheckoutInvestigationCapable,
   type ProviderInstanceId,
   type ServerSettings,
   type SourceControlWritingStyleMode,
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { modelSettingProviders } from "@t3tools/shared/modelSettings";
 import {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
@@ -114,11 +114,15 @@ export function SourceControlWritingSettingsSection() {
     style.mode !== defaults.mode ||
     style.customInstructions !== defaults.customInstructions;
 
-  const textGenerationProviders = serverProviders.filter(
-    (provider) => provider.supportsTextGeneration !== false,
+  const textGenerationProviders = modelSettingProviders(
+    "sourceControlWriterModelSelection",
+    serverProviders,
+    settings,
   );
-  const reviewGuideProviders = textGenerationProviders.filter(
-    isProviderCheckoutInvestigationCapable,
+  const reviewGuideProviders = modelSettingProviders(
+    "reviewGuideModelSelection",
+    serverProviders,
+    settings,
   );
   const instanceEntries = providerInstanceEntriesFor(
     reviewGuideProviders,

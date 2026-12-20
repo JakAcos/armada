@@ -1,10 +1,10 @@
 use super::*;
-use crate::protocol::{Model, Provider};
+use crate::protocol::{Model, ModelInfo, Provider};
 
-struct Row<'a> {
+pub(super) struct Row<'a> {
     name: &'a str,
     key: String,
-    model: Model,
+    pub(super) model: Model,
     selected: bool,
 }
 
@@ -20,6 +20,39 @@ fn pick(model: Model, selected: bool, s: &mut State, tx: &mut Tx) {
         }
         panels::close(s, tx);
     }
+}
+
+/// The offered providers and models that match `query`, with `selected` marked.
+pub(super) fn search<'a>(
+    offered: impl Iterator<Item = (&'a Provider, Vec<&'a ModelInfo>)>,
+    query: String,
+    selected: Option<Model>,
+) -> impl Iterator<Item = (&'a Provider, Vec<Row<'a>>)> {
+    offered.filter_map(move |(provider, models)| {
+        let provider_match = query.is_empty() || provider.name.to_lowercase().contains(&query);
+        let models = models
+            .into_iter()
+            .filter(|m| {
+                provider_match
+                    || format!("{} {} {}", provider.name, m.slug, m.name)
+                        .to_lowercase()
+                        .contains(&query)
+            })
+            .map(|m| Row {
+                name: &m.name,
+                key: format!("model-{}:{}:{}", provider.id.len(), provider.id, m.slug),
+                selected: selected
+                    .as_ref()
+                    .is_some_and(|pick| pick.instance_id == provider.id && pick.model == m.slug),
+                model: Model {
+                    instance_id: provider.id.clone(),
+                    model: m.slug.clone(),
+                    options: Vec::new(),
+                },
+            })
+            .collect::<Vec<_>>();
+        (provider_match || !models.is_empty()).then_some((provider, models))
+    })
 }
 
 fn groups(s: &State) -> impl Iterator<Item = (&Provider, Vec<Row<'_>>)> {
@@ -39,36 +72,12 @@ fn groups(s: &State) -> impl Iterator<Item = (&Provider, Vec<Row<'_>>)> {
             &s.catalog,
         )
     };
-
-    s.providers
+    let offered = s
+        .providers
         .iter()
         .filter(move |p| p.enabled_for(project))
-        .filter_map(move |provider| {
-            let provider_match = query.is_empty() || provider.name.to_lowercase().contains(&query);
-            let models = catalog
-                .models(provider)
-                .iter()
-                .filter(|m| {
-                    provider_match
-                        || format!("{} {} {}", provider.name, m.slug, m.name)
-                            .to_lowercase()
-                            .contains(&query)
-                })
-                .map(|m| Row {
-                    name: &m.name,
-                    key: format!("model-{}:{}:{}", provider.id.len(), provider.id, m.slug),
-                    selected: selected.as_ref().is_some_and(|pick| {
-                        pick.instance_id == provider.id && pick.model == m.slug
-                    }),
-                    model: Model {
-                        instance_id: provider.id.clone(),
-                        model: m.slug.clone(),
-                        options: Vec::new(),
-                    },
-                })
-                .collect::<Vec<_>>();
-            (provider_match || !models.is_empty()).then_some((provider, models))
-        })
+        .map(move |p| (p, catalog.models(p).iter().collect()));
+    search(offered, query, selected)
 }
 
 fn rows(s: &State) -> impl Iterator<Item = Row<'_>> {
@@ -89,11 +98,20 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
-    let task = s.panel == Panel::Tasks;
+/// Draws provider groups and their model rows; `setup` offers a way to fix a provider that is
+/// not ready, and `highlight` follows the panel's keyboard selection.
+pub(super) fn draw<'a>(
+    s: &State,
+    t: Theme,
+    mut list: El,
+    groups: impl Iterator<Item = (&'a Provider, Vec<Row<'a>>)>,
+    setup: bool,
+    highlight: bool,
+    pick: impl Fn(Model, bool, &mut State, &mut Tx) + Clone + 'static,
+) -> El {
     let mut index = 0;
     let mut empty = true;
-    for (provider, models) in groups(s) {
+    for (provider, models) in groups {
         empty = false;
         list = list.child(
             row()
@@ -109,7 +127,7 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
                 }))
                 .child(label(&provider.name, 12.5, 620., t.muted)),
         );
-        if !task && (!provider.installed || provider.status != "ready") {
+        if setup && (!provider.installed || provider.status != "ready") {
             let id = provider.id.clone();
             list = list.child(
                 t.button(format!("setup-{id}"), format!("Set up {}", provider.name))
@@ -136,7 +154,7 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
             );
         }
         for item in models {
-            let highlighted = picker::highlighted(s, index, &item.key);
+            let highlighted = highlight && picker::highlighted(s, index, &item.key);
             index += 1;
             let mut button =
                 panels::line(t, item.key, item.name, item.selected).fill(if highlighted {
@@ -147,6 +165,7 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
             if highlighted {
                 button = button.child(label("Enter", 11.5, 540., t.accent));
             }
+            let pick = pick.clone();
             list = list.child(button.on_press(move |s: &mut State, tx: &mut Tx| {
                 pick(item.model.clone(), item.selected, s, tx)
             }));
@@ -157,4 +176,9 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
             list.child(label("No matching providers or models", 13., 460., t.muted).padding(10.));
     }
     list
+}
+
+pub(super) fn view(s: &State, t: Theme, list: El) -> El {
+    let task = s.panel == Panel::Tasks;
+    draw(s, t, list, groups(s), !task, true, pick)
 }
