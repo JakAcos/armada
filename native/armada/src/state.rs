@@ -100,7 +100,8 @@ pub struct Draft {
     pub fresh: Option<uuid::Uuid>,
     pub access: String,
     pub interaction: String,
-    pub worktree: bool,
+    /// None until the user picks a workspace, so the project's default applies.
+    pub worktree: Option<bool>,
     pub branch: TextEdit,
     pub base: TextEdit,
 }
@@ -117,7 +118,7 @@ impl Default for Draft {
             fresh: None,
             access: String::new(),
             interaction: "default".into(),
-            worktree: false,
+            worktree: None,
             branch: TextEdit::new(""),
             base: TextEdit::new(""),
         }
@@ -312,6 +313,7 @@ pub struct State {
     pub dispatch: String,
     pub default_model: Option<Model>,
     pub default_access: String,
+    pub draft_defaults: Option<crate::protocol::DraftDefaults>,
     pub(crate) drafts: HashMap<Target, Draft>,
     pub profile: crate::profile::Profile,
     pending: Option<PendingSend>,
@@ -403,6 +405,7 @@ impl Default for State {
             dispatch: "auto".into(),
             default_model: None,
             default_access: "approval-required".into(),
+            draft_defaults: None,
             profile: Default::default(),
             drafts: HashMap::new(),
             pending: None,
@@ -459,16 +462,24 @@ impl State {
         let id = self.target.thread.as_ref()?;
         self.lookup_thread(id)
     }
+    /// The project's resolved defaults, once the bridge has sent them for this new draft.
+    fn draft_defaults(&self) -> Option<&crate::protocol::DraftDefaults> {
+        self.draft_defaults
+            .as_ref()
+            .filter(|d| self.target.thread.is_none() && d.project_id == self.target.project)
+    }
     pub fn model(&self) -> Option<Model> {
         self.draft
             .model
             .as_ref()
             .or_else(|| self.thread().map(|t| &t.model_selection))
-            .or_else(|| {
-                self.project()
+            .or_else(|| match self.draft_defaults() {
+                Some(defaults) => defaults.model_selection.as_ref(),
+                None => self
+                    .project()
                     .and_then(|p| p.default_model_selection.as_ref())
+                    .or(self.default_model.as_ref()),
             })
-            .or(self.default_model.as_ref())
             .cloned()
             .or_else(|| {
                 let p = self.providers.iter().find(|p| {
@@ -493,7 +504,23 @@ impl State {
             return &self.draft.access;
         }
         self.thread()
-            .map_or(&self.default_access, |t| &t.runtime_mode)
+            .map(|t| &t.runtime_mode)
+            .or_else(|| self.draft_defaults().map(|d| &d.runtime_mode))
+            .unwrap_or(&self.default_access)
+    }
+    pub fn worktree(&self) -> bool {
+        self.target.thread.is_none()
+            && self
+                .draft
+                .worktree
+                .unwrap_or_else(|| self.draft_defaults().is_some_and(|d| d.worktree))
+    }
+    pub fn select_command(&self) -> serde_json::Value {
+        let mut command = json!({"action":"select","threadId":self.target.thread});
+        if self.target.thread.is_none() && !self.target.project.is_empty() {
+            command["projectId"] = json!(self.target.project);
+        }
+        command
     }
     pub fn busy(&self) -> bool {
         self.thread().is_some_and(|t| t.active_run_id.is_some())
@@ -799,7 +826,7 @@ impl State {
             self.feedback.clear();
             self.answer.clear();
             self.dispatch = "auto".into();
-            self.command(json!({"action":"select","threadId":self.target.thread}));
+            self.command(self.select_command());
         }
         if changed || self.thread().is_some_and(|thread| thread.unread) {
             self.visit_thread();
@@ -920,7 +947,7 @@ impl State {
             request["freshContext"] = json!(true);
         }
         if self.target.thread.is_none()
-            && self.draft.worktree
+            && self.worktree()
             && let Some(project) = self.project()
         {
             let mut workspace = json!({"projectCwd":project.workspace_root});
@@ -1234,6 +1261,7 @@ impl State {
                     self.default_access = mode;
                 }
             }
+            Event::DraftDefaults(defaults) => self.draft_defaults = Some(defaults),
             Event::Thread {
                 thread_id,
                 status,
@@ -1674,7 +1702,7 @@ mod tests {
             let sent: Vec<_> = std::iter::from_fn(&receive)
                 .map(|w| w["command"].clone())
                 .collect();
-            assert!(sent.contains(&json!({"action":"select","threadId":null})));
+            assert!(sent.contains(&json!({"action":"select","threadId":null,"projectId":"app"})));
             assert_eq!(s.target.project, "app", "the project that was open is gone");
             assert!(!s.carry_over_offered());
             assert_eq!(
@@ -2755,6 +2783,27 @@ mod tests {
             assert_eq!(s.draft.input.text,"follow me");
             s.new_thread("project".into(),tx);
             assert_eq!(s.draft.input.text,"start here");
+
+            let defaults=|project:&str,mode:&str,worktree:bool|serde_json::from_value::<Event>(json!({
+                "type":"draftDefaults","projectId":project,"runtimeMode":mode,"worktree":worktree,
+                "modelSelection":{"instanceId":"test","model":project}})).unwrap();
+            let chosen=|s:&State|(s.access().to_owned(),s.worktree(),s.model().map(|m|m.model));
+            s.receive(defaults("project","full-access",true),tx);
+            assert_eq!(chosen(s),("full-access".into(),true,Some("project".into())));
+            s.draft.access="auto".into();
+            s.draft.worktree=Some(false);
+            s.receive(defaults("project","approval-required",true),tx);
+            s.receive(serde_json::from_value(json!({"type":"providers","providers":[],
+                "defaultRuntimeMode":"full-access","defaultModelSelection":null})).unwrap(),tx);
+            assert_eq!(chosen(s),("auto".into(),false,Some("project".into())),"a hand choice outlives a resend");
+            s.new_thread("second".into(),tx);
+            assert_eq!(chosen(s),("full-access".into(),false,None),"another project's defaults never apply");
+            s.receive(defaults("second","auto-accept-edits",true),tx);
+            assert_eq!(chosen(s),("auto-accept-edits".into(),true,Some("second".into())));
+            s.select_thread("one".into(),tx);
+            assert_eq!(chosen(s),("approval-required".into(),false,Some("test".into())),"saved threads keep their own");
+            s.new_thread("project".into(),tx);
+            assert_eq!((s.access(),s.draft.worktree),("auto",Some(false)));
         });
     }
 

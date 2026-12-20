@@ -32,6 +32,9 @@ struct SavedDraft {
     access: String,
     interaction: String,
     worktree: bool,
+    /// The user chose the checkout by hand; older profiles leave it out, so their drafts follow the project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    local: bool,
     base: String,
     branch: String,
 }
@@ -43,7 +46,7 @@ impl SavedDraft {
                 && draft.attachments.is_empty()
                 && draft.model.is_none()
                 && draft.access.is_empty()
-                && !draft.worktree
+                && draft.worktree.is_none()
                 && (target.thread.is_some() || draft.interaction == "default"))
         {
             return None;
@@ -64,7 +67,8 @@ impl SavedDraft {
             model: draft.model.clone(),
             access: draft.access.clone(),
             interaction: draft.interaction.clone(),
-            worktree: draft.worktree,
+            worktree: draft.worktree == Some(true),
+            local: draft.worktree == Some(false),
             base: draft.base.text.clone(),
             branch: draft.branch.text.clone(),
         })
@@ -82,7 +86,7 @@ impl SavedDraft {
             model: self.model,
             access: self.access,
             interaction: self.interaction,
-            worktree: self.worktree,
+            worktree: (self.worktree || self.local).then_some(self.worktree),
             base: TextEdit::new(self.base),
             branch: TextEdit::new(self.branch),
             ..Default::default()

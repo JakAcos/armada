@@ -1,7 +1,6 @@
 use crate::protocol::Event;
 use crate::state::{State, Tool};
 use rune::{Tx, WakeKey};
-use serde_json::json;
 
 const RESTART: WakeKey = WakeKey::new(10);
 // Seconds on the app clock. An orphaned server needs about 7 s to notice its bridge is gone and
@@ -117,7 +116,7 @@ impl State {
         self.switch_relations();
         if !self.popped() {
             self.details.loading = self.target.thread.is_some();
-            self.command(json!({"action":"select","threadId":self.target.thread}));
+            self.command(self.select_command());
         }
     }
 }

@@ -41,6 +41,7 @@ import { DEFAULT_MODEL_BY_PROVIDER, isListedThreadLineage } from "@t3tools/contr
 import * as Deferred from "effect/Deferred";
 import type {
   EnvironmentId,
+  ProjectId,
   ThreadId,
   OrchestrationV2ShellSnapshot,
   ServerConfig,
@@ -60,6 +61,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as McpServers from "./mcpServers.ts";
 import * as StorageSettings from "./storageSettings.ts";
 import * as Diagnostics from "./diagnostics.ts";
+import * as DraftDefaults from "./draftDefaults.ts";
 import * as Themes from "./themes.ts";
 import * as Usage from "./usage.ts";
 import * as Review from "./review.ts";
@@ -193,6 +195,8 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const themes = Themes.make(clients, primary);
   const usage = Usage.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
+  const draftProject = yield* SubscriptionRef.make<ProjectId | null>(null);
+  const draftDefaults = DraftDefaults.make(clients, library.projectHasThreads);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const catalog = Catalog.make(clients);
@@ -413,6 +417,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     if (command.action === "select") {
       library.select(command.threadId);
       yield* SubscriptionRef.set(selected, command.threadId);
+      yield* SubscriptionRef.set(
+        draftProject,
+        command.threadId === null ? (command.projectId ?? null) : null,
+      );
       return;
     }
     if (command.action === "release") {
@@ -615,6 +623,12 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       Stream.runForEach(library.events, send),
       popout ? Effect.void : Stream.runForEach(notifications.events, send),
       serverEvents,
+      SubscriptionRef.changes(draftProject).pipe(
+        Stream.switchMap((projectId) =>
+          projectId === null ? Stream.empty : draftDefaults(projectId),
+        ),
+        Stream.runForEach(send),
+      ),
       Stream.runForEach(serverUpdate.observe, send),
       Stream.runForEach(projectScripts.observe, send),
       Stream.runForEach(keybindings.observe, send),
