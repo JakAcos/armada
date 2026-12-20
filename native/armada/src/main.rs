@@ -15,6 +15,7 @@ mod completion;
 mod connections;
 mod context;
 mod devices;
+mod diagnostics;
 mod editors;
 mod file_links;
 mod files;

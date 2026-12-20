@@ -40,6 +40,7 @@ import * as ProjectScripts from "./projectScripts.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as McpServers from "./mcpServers.ts";
 import * as StorageSettings from "./storageSettings.ts";
+import * as Diagnostics from "./diagnostics.ts";
 import * as Usage from "./usage.ts";
 import * as Media from "./media.ts";
 import * as Files from "./files.ts";
@@ -162,6 +163,7 @@ const Command = Schema.Union([
   Keybindings.Command,
   McpServers.Command,
   StorageSettings.Command,
+  Diagnostics.Command,
   Usage.Command,
   Catalog.Command,
   Queued.Command,

@@ -5,9 +5,17 @@
   "exports": {
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./diagnosticsFormat": {
+      "types": "./src/diagnosticsFormat.ts",
+      "import": "./src/diagnosticsFormat.ts"
+    },
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"
+    },
+    "./localeNumber": {
+      "types": "./src/localeNumber.ts",
+      "import": "./src/localeNumber.ts"
     },
     "./messageTimestamp": {
       "types": "./src/messageTimestamp.ts",

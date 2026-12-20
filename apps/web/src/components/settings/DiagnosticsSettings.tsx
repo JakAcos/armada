@@ -22,7 +22,6 @@ import {
 import { useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import type { MessageResolver } from "../../i18n/messages";
 import type {
   ServerProcessDiagnosticsEntry,
   ServerProcessResourceHistorySummary,
@@ -43,18 +42,19 @@ import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
-import {
-  formatDiagnosticsDuration,
-  formatProcessName,
-  formatShortProcessName,
-} from "./DiagnosticsSettings.logic";
+import { formatDiagnosticsDuration } from "./DiagnosticsSettings.logic";
 import { ExpandableText } from "./ExpandableText";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
+import { formatCpuPercent, formatCpuTime } from "./ResourceTelemetryDiagnostics.logic";
 import {
-  formatCpuPercent,
-  formatCpuTime,
   formatHistoryWindowLabel,
-} from "./ResourceTelemetryDiagnostics.logic";
+  formatProcessName,
+  formatProcessType,
+  formatShortProcessName,
+  isStaleProcessSignalMessage,
+  RESOURCE_HISTORY_WINDOWS,
+  resourceHistoryVisualDepths,
+} from "@t3tools/shared/diagnosticsFormat";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -70,10 +70,6 @@ function RelativeTimeNoWrap(props: { value: DateTime.Utc }) {
 function shortenTraceId(traceId: string): string {
   if (traceId.length <= 32) return traceId;
   return `${traceId.slice(0, 18)}...${traceId.slice(-10)}`;
-}
-
-function isStaleProcessSignalMessage(message: string | undefined): boolean {
-  return message?.includes("not a live descendant") ?? false;
 }
 
 export function StatBlock({
@@ -235,16 +231,6 @@ function TraceIdCell({ traceId }: { traceId: string }) {
       />
     </div>
   );
-}
-
-function formatProcessType(
-  process: ServerProcessDiagnosticsEntry,
-  resolve: MessageResolver,
-): string {
-  if (process.depth > 0) return resolve(msg("Subprocess"));
-  if (/\b(codex|claude|opencode|cursor)\b/i.test(process.command))
-    return resolve(msg({ context: "process type" })`Agent`);
-  return resolve(msg({ context: "process type" })`Process`);
 }
 
 function ProcessNameCell({
@@ -438,13 +424,6 @@ function ProcessDiagnosticsTable({
   );
 }
 
-const RESOURCE_HISTORY_WINDOWS = [
-  { windowMs: 5 * 60_000, bucketMs: 30_000 },
-  { windowMs: 15 * 60_000, bucketMs: 60_000 },
-  { windowMs: 30 * 60_000, bucketMs: 2 * 60_000 },
-  { windowMs: 60 * 60_000, bucketMs: 5 * 60_000 },
-] as const;
-
 function ResourceHistoryProcessNameCell({
   process,
   visualDepth,
@@ -564,10 +543,7 @@ function ProcessResourceHistoryTable({
   emptyLabel: string;
 }) {
   const m = useMessages();
-  const shallowestChildDepth = processes.reduce<number | null>((minDepth, process) => {
-    if (process.isServerRoot) return minDepth;
-    return minDepth === null ? process.depth : Math.min(minDepth, process.depth);
-  }, null);
+  const visualDepths = resourceHistoryVisualDepths(processes);
 
   return (
     <div className="border-t border-border/60">
@@ -624,16 +600,12 @@ function ProcessResourceHistoryTable({
                 </td>
               </tr>
             ) : null}
-            {processes.map((process) => (
+            {processes.map((process, index) => (
               <tr key={process.processKey} className="hover:bg-muted/20">
                 <td className="px-4 py-2 align-middle sm:pl-5">
                   <ResourceHistoryProcessNameCell
                     process={process}
-                    visualDepth={
-                      process.isServerRoot || shallowestChildDepth === null
-                        ? 0
-                        : Math.max(1, process.depth - shallowestChildDepth + 1)
-                    }
+                    visualDepth={visualDepths[index] ?? 0}
                   />
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
