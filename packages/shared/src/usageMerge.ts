@@ -43,6 +43,18 @@ export function isModelCostUnknown(model: ModelTotals): boolean {
   return model.records > 0 && model.unpricedRecords >= model.records;
 }
 
+export function sortModelsByTokens(models: readonly ModelTotals[]) {
+  return [...models].sort(
+    (left, right) => right.totalTokens - left.totalTokens || right.costUsd - left.costUsd,
+  );
+}
+
+/** Unknown cost yields null cost share; unpriced models still have token shares. */
+export function modelShare(model: ModelTotals, metric: "cost" | "tokens"): number | null {
+  if (metric === "tokens") return model.tokenShare;
+  return isModelCostUnknown(model) ? null : model.costShare;
+}
+
 export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
   const thinking = Math.min(outputTokens, reasoningTokens);
   return { thinking, otherOutput: outputTokens - thinking };

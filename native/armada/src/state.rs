@@ -26,6 +26,7 @@ pub enum Panel {
     Editors,
     ProjectScripts,
     Keybindings,
+    Usage,
     OpenLink,
     Incoming,
     Connections,
@@ -270,6 +271,7 @@ pub struct State {
     pub server_updates: crate::server_update::ServerUpdates,
     pub project_scripts: crate::project_scripts::ProjectScripts,
     pub keybindings: crate::keybindings::Keybindings,
+    pub usage: crate::usage::Usage,
     pub live: bool,
     pub error: Option<String>,
     pub workspace: Workspace,
@@ -334,6 +336,7 @@ impl Default for State {
             server_updates: Default::default(),
             project_scripts: Default::default(),
             keybindings: Default::default(),
+            usage: Default::default(),
             carry_over: Default::default(),
             preferences: Default::default(),
             report: Default::default(),
@@ -542,6 +545,7 @@ impl State {
                     | Panel::Editors
                     | Panel::ProjectScripts
                     | Panel::Keybindings
+                    | Panel::Usage
                     | Panel::SavePlan
                     | Panel::Providers
                     | Panel::Private
@@ -613,6 +617,9 @@ impl State {
         }
         if self.panel == Panel::Keybindings {
             self.cancel_keybinding();
+        }
+        if self.panel == Panel::Usage {
+            self.hide_usage();
         }
         if self.panel == Panel::Editors {
             let picker = std::mem::take(&mut self.editors);
@@ -1062,6 +1069,7 @@ impl State {
             Event::ProjectScript(reply) => self.project_script_reply(reply, tx),
             Event::Keybindings(observed) => self.keybindings_observed(observed),
             Event::Keybinding(reply) => self.keybinding_reply(reply),
+            Event::Usage(reply) => self.usage_reply(*reply),
             Event::Devices(reply) => self.device_reply(*reply, tx),
             Event::PrivateInput(reply) => self.private_reply(reply, tx),
             Event::Network(reply) => self.network_reply(reply, tx),
@@ -1347,6 +1355,7 @@ impl State {
         self.preferences = Default::default();
         self.server_updates.server_gone();
         self.project_scripts = Default::default();
+        self.usage.reset();
         let keys = &mut self.keybindings;
         (keys.writable, keys.saving, keys.edit) = (false, None, None);
         self.tasks = Default::default();
@@ -1363,6 +1372,7 @@ impl State {
         if matches!(
             self.panel,
             Panel::Devices
+                | Panel::Usage
                 | Panel::Peers
                 | Panel::Report
                 | Panel::Imports
@@ -1900,6 +1910,58 @@ mod tests {
             assert_eq!(receive().unwrap()["command"]["watchId"], watch);
             s.receive(update(watch, true), tx);
             assert!(s.preferences.rows.is_none());
+        });
+    }
+
+    #[test]
+    fn usage_follows_the_chosen_period_and_reads_the_bridge_report() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        rt.update(|s, _| s.show_usage());
+        let first = receive().unwrap();
+        assert_eq!(first["command"]["request"]["days"], 30);
+        let breakdown = json!({
+            "total": "$0.92", "caption": "11 sessions", "unpriced": null,
+            "providers": [{"provider": "claude", "label": "Claude Code", "sessions": "10 sessions",
+                "value": "$0.79", "detail": "86.1% of cost"}],
+            "models": [{"provider": "claude", "model": "claude-opus-4-1", "cost": "$0.54",
+                "share": "58.4%", "tokens": "68K", "bar": 1}]
+        });
+        let report = |id: &Value| {
+            serde_json::from_value(json!({
+                "type": "usage", "id": id, "environment": "home", "window": "Nov 21 to Dec 20",
+                "usage": {"status": "ready", "updating": null, "notes": [],
+                    "totals": [{"label": "Processed tokens", "value": "261K"}],
+                    "cost": breakdown, "tokens": breakdown,
+                    "chart": {"hourly": false, "providers": ["codex", "claude"], "columns": [
+                        {"label": "Dec 19", "cost": [0.1275, 0], "tokens": [96000, 0],
+                            "costLabel": "$0.13", "tokensLabel": "96K"}]}},
+                "limits": {"pools": [{"driver": "claudeAgent", "label": "Claude", "windows": [
+                    {"label": "Session", "remaining": 0.42, "elapsed": 0.5, "value": "42% left",
+                        "pace": "Ahead of pace", "resets": "resets in 2h 5m"}]}],
+                    "notices": []}
+            }))
+            .unwrap()
+        };
+        rt.update(|s, tx| {
+            s.receive(report(&first["id"]), tx);
+            assert!(!s.usage.stale());
+            assert!(matches!(
+                s.usage.view.as_ref().map(|v| &v.usage),
+                Some(crate::usage::Report::Ready(_))
+            ));
+            s.usage_period(crate::usage::Period::Day);
+            assert_eq!(receive().unwrap()["command"]["watchId"], first["id"]);
+            let second = receive().unwrap();
+            assert_eq!(second["command"]["request"]["days"], 1);
+            s.receive(report(&first["id"]), tx);
+            assert!(s.usage.stale());
+            s.receive(report(&second["id"]), tx);
+            assert!(!s.usage.stale());
+            s.close_panel();
+            assert_eq!(receive().unwrap()["command"]["watchId"], second["id"]);
+            assert!(s.usage.view.is_none());
         });
     }
 

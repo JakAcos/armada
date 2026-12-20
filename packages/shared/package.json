@@ -534,6 +534,10 @@
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
     },
+    "./usageProviders": {
+      "types": "./src/usageProviders.ts",
+      "import": "./src/usageProviders.ts"
+    },
     "./desktopAppControl": {
       "types": "./src/desktopAppControl.ts",
       "import": "./src/desktopAppControl.ts"

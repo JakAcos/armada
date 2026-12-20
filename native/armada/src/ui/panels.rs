@@ -601,6 +601,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Editors => ("Open in", None),
         Panel::ProjectScripts => super::project_scripts::title(s),
         Panel::Keybindings => ("Keyboard shortcuts", None),
+        Panel::Usage => ("Usage", None),
         Panel::OpenLink => ("Open link", None),
         Panel::Incoming => ("Review link", None),
         Panel::Capture => ("Window capture", None),
@@ -652,7 +653,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             632f32
         } else if panel == Panel::Capture && s.capture.preview.is_some() {
             680f32
-        } else if matches!(panel, Panel::Attachment | Panel::Comment) {
+        } else if matches!(panel, Panel::Attachment | Panel::Comment | Panel::Usage) {
             760f32
         } else {
             480f32
@@ -694,6 +695,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Editors
             | Panel::ProjectScripts
             | Panel::Keybindings
+            | Panel::Usage
             | Panel::OpenLink
             | Panel::SavePlan
             | Panel::Incoming
@@ -746,6 +748,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Editors => super::editors::view(s, t, list),
         Panel::ProjectScripts => super::project_scripts::view(s, t, list),
         Panel::Keybindings => super::keybindings::view(s, t, list),
+        Panel::Usage => super::usage::view(s, t, list),
         Panel::OpenLink => super::links::enter(s, t, list),
         Panel::Incoming => super::links::view(s, t, list),
         Panel::SavePlan => super::plans::save(s, t, list),

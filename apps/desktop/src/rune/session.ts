@@ -57,6 +57,7 @@ import * as Forge from "./forge.ts";
 import * as ServerUpdate from "./serverUpdate.ts";
 import * as ProjectScripts from "./projectScripts.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as Usage from "./usage.ts";
 import * as Review from "./review.ts";
 import * as Attachments from "./attachments.ts";
 import * as Media from "./media.ts";
@@ -182,6 +183,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const serverUpdate = ServerUpdate.make(clients);
   const projectScripts = ProjectScripts.make(clients, terminal);
   const keybindings = Keybindings.make(clients, primary);
+  const usage = Usage.make(clients);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
@@ -274,6 +276,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }
     if (command.action === "keybindings") {
       yield* clients.watch(id, keybindings.handle(id, command.request));
+      return;
+    }
+    if (command.action === "usage") {
+      yield* clients.watch(id, usage(id, command.request.days));
       return;
     }
     if (command.action === "editors") {

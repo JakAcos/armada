@@ -43,6 +43,7 @@ mod server_update;
 mod sidebar;
 mod tasks;
 mod terminal;
+mod usage;
 mod workflows;
 
 use crate::files::Mode;
