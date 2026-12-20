@@ -17,7 +17,12 @@ import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } fro
 import React, { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
-import { commandForProjectScript, primaryProjectScript } from "~/projectScripts";
+import { commandForProjectScript } from "~/projectScripts";
+import {
+  importableFileScripts,
+  primaryProjectScript,
+  projectScriptInputFromFile,
+} from "@t3tools/shared/projectScripts";
 import { textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { serverEnvironment } from "~/state/server";
@@ -130,14 +135,7 @@ export default function ProjectScriptsControl({
   const primaryScriptLabel = primaryScript && (
     <bdi dir={textDirection(primaryScript.name)}>{primaryScript.name}</bdi>
   );
-  const importableScripts = fileScripts.filter(
-    (fileScript) =>
-      !scripts.some(
-        (script) =>
-          script.command === fileScript.command ||
-          script.name.toLowerCase() === fileScript.name.toLowerCase(),
-      ),
-  );
+  const importableScripts = importableFileScripts(scripts, fileScripts);
 
   const openAddDialog = () => {
     editorRequestIdRef.current += 1;
@@ -159,16 +157,8 @@ export default function ProjectScriptsControl({
   const importFileScript = async (fileScript: T3ProjectFileScript) => {
     const requestId = ++editorRequestIdRef.current;
     const payload: NewProjectScriptInput = {
-      name: fileScript.name,
-      command: fileScript.command,
-      icon: fileScript.icon ?? "play",
-      runOnWorktreeCreate: fileScript.runOnWorktreeCreate ?? false,
-      waitForSetup: fileScript.runOnWorktreeCreate === true && fileScript.async === false,
-      runOnSettle: fileScript.runOnSettle ?? false,
-      stopOnSettle: fileScript.stopOnSettle ?? false,
+      ...projectScriptInputFromFile(fileScript),
       ...(readEnvironmentScope(environmentId, AuthSettingsWriteScope) ? { keybinding: null } : {}),
-      previewUrl: fileScript.previewUrl ?? null,
-      autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
     };
     const result = await onAddScript(payload);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;

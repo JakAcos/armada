@@ -30,6 +30,7 @@ mod picker;
 mod plans;
 mod preferences;
 mod private_input;
+mod project_scripts;
 mod projects;
 mod providers;
 mod queue;
@@ -328,6 +329,9 @@ fn header(s: &State, t: Theme, width: f32) -> El {
                     })
                     .on_press(State::toggle_files),
             );
+    }
+    if let Some(actions) = project_scripts::header(s, t, width) {
+        bar = bar.child(actions);
     }
     if s.project().is_some() && !s.thread().is_some_and(|t| t.archived) {
         bar = bar.child(

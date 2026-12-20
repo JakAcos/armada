@@ -262,6 +262,10 @@
       "types": "./src/projectScripts.ts",
       "import": "./src/projectScripts.ts"
     },
+    "./projectScriptTerminal": {
+      "types": "./src/projectScriptTerminal.ts",
+      "import": "./src/projectScriptTerminal.ts"
+    },
     "./projectSettings": {
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"

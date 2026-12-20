@@ -55,6 +55,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { makeClients } from "./clients.ts";
 import * as Forge from "./forge.ts";
 import * as ServerUpdate from "./serverUpdate.ts";
+import * as ProjectScripts from "./projectScripts.ts";
 import * as Review from "./review.ts";
 import * as Attachments from "./attachments.ts";
 import * as Media from "./media.ts";
@@ -178,6 +179,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const forge = Forge.make(clients);
   const review = Review.make(clients);
   const serverUpdate = ServerUpdate.make(clients);
+  const projectScripts = ProjectScripts.make(clients, terminal);
   const selected = yield* SubscriptionRef.make<ThreadId | null>(null);
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const shells = yield* EnvironmentShells.EnvironmentShells;
@@ -262,6 +264,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
           error: "Switch to this environment to update its server.",
         });
       else yield* clients.watch(id, serverUpdate.update(id));
+      return;
+    }
+    if (command.action === "projectScripts") {
+      yield* clients.watch(id, projectScripts.handle(id, command.request));
       return;
     }
     if (command.action === "editors") {
@@ -578,6 +584,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       popout ? Effect.void : Stream.runForEach(notifications.events, send),
       serverEvents,
       Stream.runForEach(serverUpdate.observe, send),
+      Stream.runForEach(projectScripts.observe, send),
       Queue.take(input).pipe(Effect.flatMap(handle), Effect.forever),
     ],
     { concurrency: "unbounded", discard: true },

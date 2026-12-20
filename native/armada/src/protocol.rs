@@ -304,6 +304,8 @@ pub enum Event {
     Preferences(crate::preferences::Reply),
     ServerVersion(crate::server_update::Version),
     ServerUpdate(crate::server_update::Reply),
+    ProjectScripts(crate::project_scripts::Observed),
+    ProjectScript(crate::project_scripts::Reply),
     Tasks(Box<crate::tasks::Reply>),
     Workflows(Box<crate::workflows::Reply>),
     Move(Box<crate::moves::Reply>),

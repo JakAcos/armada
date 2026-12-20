@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { findReusableProjectScriptTerminal } from "./projectScriptTerminal";
+import { findReusableProjectScriptTerminal } from "./projectScriptTerminal.ts";
 
 describe("findReusableProjectScriptTerminal", () => {
   it.each([

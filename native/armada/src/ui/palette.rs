@@ -10,6 +10,7 @@ enum Action {
     Files(Mode),
     Zoom(Zoom),
     Thread(String),
+    Script(String),
 }
 impl Action {
     fn run(self, s: &mut State, tx: &mut Tx) {
@@ -31,13 +32,17 @@ impl Action {
                 s.zoom(action);
             }
             Self::Thread(id) => s.select_thread(id, tx),
+            Self::Script(id) => {
+                s.close_panel();
+                s.run_project_script(id, tx);
+            }
         }
     }
 }
 
 struct Choice<'a> {
     key: Cow<'static, str>,
-    title: &'a str,
+    title: Cow<'a, str>,
     action: Action,
     score: u8,
 }
@@ -71,7 +76,7 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         if let Some(score) = score(&query, title, aliases) {
             rows.push(Choice {
                 key: Cow::Borrowed(key),
-                title,
+                title: Cow::Borrowed(title),
                 action,
                 score,
             });
@@ -451,6 +456,14 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
             );
         }
     }
+    if s.project_scripts_here() && (s.project_scripts.writable || !s.project_scripts().is_empty()) {
+        add(
+            "palette-project-actions",
+            "Project actions",
+            "scripts run add edit t3.json",
+            Run(|s, _| s.show_project_scripts()),
+        );
+    }
     add("palette-zoom-in", "Zoom in", "", Action::Zoom(Zoom::In));
     add("palette-zoom-out", "Zoom out", "", Action::Zoom(Zoom::Out));
     add(
@@ -468,6 +481,19 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
             tx.toggle_full_screen();
         }),
     );
+    if s.can_run_project_scripts() {
+        for script in s.project_scripts() {
+            let title = format!("Run action: {}", script.name);
+            if let Some(score) = score(&query, &title, "script") {
+                rows.push(Choice {
+                    key: Cow::Owned(format!("palette-action-{}", script.id)),
+                    title: Cow::Owned(title),
+                    action: Action::Script(script.id.clone()),
+                    score,
+                });
+            }
+        }
+    }
     for thread in s.workspace.threads.iter().filter(|t| !t.hidden) {
         let title = if thread.title.is_empty() {
             "Untitled thread"
@@ -477,7 +503,7 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
         if let Some(score) = score(&query, title, "") {
             rows.push(Choice {
                 key: Cow::Owned(format!("jump-{}", thread.id)),
-                title,
+                title: Cow::Borrowed(title),
                 action: Action::Thread(thread.id.clone()),
                 score,
             });
@@ -523,7 +549,7 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
         let mut button = row()
             .key(item.key.into_owned())
             .role("button")
-            .label(item.title)
+            .label(item.title.to_string())
             .focusable(true)
             .w_full()
             .h(36.)

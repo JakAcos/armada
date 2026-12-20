@@ -17,7 +17,14 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import {
+  buildProjectScript,
+  nextProjectScriptId,
+  projectScriptIdsInEnvironment,
+  projectScriptsSettingsPatch,
+  releaseClaimedRoles,
+  resolveProjectScripts,
+} from "@t3tools/shared/projectScripts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useRef } from "react";
@@ -26,14 +33,7 @@ import {
   decodeProjectScriptKeybindingRule,
   keybindingValueForCommand,
 } from "../../lib/projectScriptKeybindings";
-import {
-  buildProjectScript,
-  commandForProjectScript,
-  nextProjectScriptId,
-  projectScriptIdFromCommand,
-  projectScriptIdsInEnvironment,
-  releaseClaimedRoles,
-} from "../../projectScripts";
+import { commandForProjectScript, projectScriptIdFromCommand } from "../../projectScripts";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
@@ -123,21 +123,12 @@ export function useProjectScriptEditing(input: {
     const settingsResult = await updateProjectScriptSettings({
       environmentId,
       input: {
-        patch:
-          serverConfig?.environment.capabilities.projectSettingsOverrides === true
-            ? {
-                projectSettingsOverrides: {
-                  [input.projectId]: {
-                    ...settings.projectSettingsOverrides[input.projectId],
-                    defaultProjectScripts: input.nextScripts,
-                  },
-                },
-              }
-            : {
-                projectScriptOverrides: {
-                  [input.projectId]: input.nextScripts,
-                },
-              },
+        patch: projectScriptsSettingsPatch(
+          settings,
+          input.projectId,
+          input.nextScripts,
+          serverConfig?.environment.capabilities.projectSettingsOverrides === true,
+        ),
       },
     });
     if (settingsResult._tag === "Success") {

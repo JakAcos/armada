@@ -392,7 +392,9 @@ impl State {
         if let Some(model) = self.model() {
             input["providerInstanceId"] = json!(model.instance_id);
         }
-        self.terminal.panes[index].watch = self.terminal_request("attach", input);
+        let request = json!({"type":"attach","input":input,"projectRoot":project.workspace_root});
+        self.terminal.panes[index].watch =
+            self.command(json!({"action":"terminal","request":request}));
     }
 
     fn remove_terminal(&mut self, index: usize, tx: &mut Tx) {
