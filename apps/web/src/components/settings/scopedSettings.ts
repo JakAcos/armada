@@ -5,9 +5,7 @@ import {
   type EnvironmentId,
   globalIdleCompaction,
   idleCompactionPatch,
-  isNullableProjectSettingsOverride,
   readsIdleCompactionModes,
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
@@ -18,15 +16,15 @@ import {
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
-  clearProjectSettingsOverrides,
-  resolveProjectSettings,
-  type ProjectSettingSource,
-} from "@t3tools/shared/projectSettings";
+  applyProjectOverridesPatch,
+  clearProjectOverrideField,
+  isProjectScopedSettingKey,
+  overrideChangesField,
+  type SettingField,
+} from "@t3tools/shared/projectSettingOverrides";
+import { resolveProjectSettings, type ProjectSettingSource } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import {
-  customWorktreeCleanup,
-  environmentWorktreeCleanupPatch,
-} from "@t3tools/shared/storageCleanup";
+import { environmentWorktreeCleanupPatch } from "@t3tools/shared/storageCleanup";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -49,11 +47,6 @@ interface ScopedSettingsEnvironment {
 
 const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
 const CLIENT_KEYS = new Set<string>(Object.keys(ClientSettingsSchema.fields));
-const PROJECT_SCOPED_KEYS = new Set<string>(PROJECT_SCOPED_SERVER_SETTING_KEYS);
-
-export function isProjectScopedSettingKey(key: string): key is ProjectScopedServerSettingKey {
-  return PROJECT_SCOPED_KEYS.has(key);
-}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -355,50 +348,9 @@ export function planScopedSettingsPatch(
       : isProjectScope
         ? unscopableKeys.length > 0
           ? []
-          : projectOverrideWrites(scope, environments, (current, settings, projectId) => {
-              // Override entries store whole objects; complete partial patches from each target's effective
-              // value.
-              const effective = resolveProjectSettings(settings, projectId).settings;
-              const next: Record<string, unknown> = { ...current };
-              for (const [key, value] of Object.entries<unknown>(serverPatch)) {
-                if (key === "worktreeCleanup" && serverPatch.worktreeCleanup != null) {
-                  next[key] =
-                    serverPatch.worktreeCleanup.mode === "custom"
-                      ? customWorktreeCleanup(
-                          settings,
-                          projectId,
-                          serverPatch.worktreeCleanup.rules,
-                        )
-                      : { mode: "off" };
-                  continue;
-                }
-                // Inherit sends null; remove overrides whose keys cannot store null.
-                if (
-                  value === null &&
-                  !isNullableProjectSettingsOverride(key as ProjectScopedServerSettingKey)
-                ) {
-                  delete next[key];
-                  continue;
-                }
-                const base: unknown = effective[key as keyof ServerSettings];
-                // A new model must not inherit the previous model's options.
-                if (
-                  isPlainObject(value) &&
-                  isPlainObject(base) &&
-                  (key === "defaultModelSelection" ||
-                    key === "sourceControlWriterModelSelection" ||
-                    key === "reviewGuideModelSelection" ||
-                    key === "textGenerationModelSelection") &&
-                  (value.instanceId !== undefined || value.model !== undefined)
-                ) {
-                  next[key] = { instanceId: base.instanceId, model: base.model, ...value };
-                  continue;
-                }
-                next[key] =
-                  isPlainObject(value) && isPlainObject(base) ? { ...base, ...value } : value;
-              }
-              return next as ProjectSettingsOverrides;
-            })
+          : projectOverrideWrites(scope, environments, (current, settings, projectId) =>
+              applyProjectOverridesPatch(current, settings, projectId, serverPatch),
+            )
         : scope.kind === "all" || scope.kind === "environment"
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
@@ -440,52 +392,6 @@ export function planScopedSettingsPatch(
   return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
 }
 
-/** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
-export type SettingField = string | readonly string[];
-
-/** A row's part of an object setting value; any other value comes back as is. */
-export function pickSettingField(value: unknown, field: SettingField | undefined): unknown {
-  if (field === undefined || typeof value !== "object" || value === null) return value;
-  const record = value as Record<string, unknown>;
-  return typeof field === "string"
-    ? record[field]
-    : Object.fromEntries(field.map((name) => [name, record[name]]));
-}
-
-/** A row that edits fields of an object setting resets only those fields, keeping the rest of the override. */
-function clearProjectOverrideField(
-  settings: ServerSettings,
-  projectId: ProjectId,
-  keys: readonly ProjectScopedServerSettingKey[],
-  field: SettingField | undefined,
-): ProjectSettingsOverrides | null {
-  const current = settings.projectSettingsOverrides[projectId];
-  if (field === undefined || current === undefined) {
-    return clearProjectSettingsOverrides(settings, projectId, keys);
-  }
-  const names = typeof field === "string" ? [field] : field;
-  const next: Record<string, unknown> = { ...current };
-  for (const key of keys) {
-    const override = next[key];
-    const inherited: unknown = settings[key];
-    if (
-      typeof override === "object" &&
-      override !== null &&
-      typeof inherited === "object" &&
-      inherited !== null &&
-      names.every((name) => Object.hasOwn(inherited, name))
-    ) {
-      const kept = { ...override, ...(pickSettingField(inherited, names) as object) };
-      if (!Equal.equals(kept, inherited)) {
-        next[key] = kept;
-        continue;
-      }
-    }
-    delete next[key];
-  }
-  return Object.keys(next).length === 0 ? null : (next as ProjectSettingsOverrides);
-}
-
 export function planScopedSettingsClear(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
@@ -517,16 +423,6 @@ export function planScopedSettingsClear(
 export interface ProjectOverrideEntry {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-}
-
-/** For a row that edits one field of an object setting, an override counts only when that field differs. */
-export function overrideChangesField(
-  override: unknown,
-  inherited: unknown,
-  field: SettingField | undefined,
-): boolean {
-  if (field === undefined) return true;
-  return !Equal.equals(pickSettingField(override, field), pickSettingField(inherited, field));
 }
 
 export function listProjectOverrides(

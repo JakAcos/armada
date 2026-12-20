@@ -3,16 +3,21 @@ use crate::preferences::{Control, Row};
 
 fn matching(s: &State) -> impl Iterator<Item = &Row> {
     let query = s.field.text.trim().to_lowercase();
-    s.preferences.rows.iter().flatten().filter(move |entry| {
-        query.is_empty()
-            || [
-                entry.group.as_str(),
-                &entry.title,
-                entry.note.as_deref().unwrap_or_default(),
-            ]
-            .iter()
-            .any(|text| text.to_lowercase().contains(&query))
-    })
+    s.preferences
+        .shown()
+        .into_iter()
+        .flatten()
+        .filter(move |entry| {
+            query.is_empty()
+                || [
+                    entry.group.as_str(),
+                    &entry.title,
+                    entry.note.as_deref().unwrap_or_default(),
+                    entry.source.as_deref().unwrap_or_default(),
+                ]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&query))
+        })
 }
 
 pub(super) fn keys(s: &State) -> Vec<String> {
@@ -226,17 +231,43 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
     if form.rows.is_none() {
         return list.child(label("Loading server settings…", 13., 480., t.muted));
     };
-    list = list.child(
-        label(
-            format!("{} · Project overrides still apply.", s.environment_name()),
-            13.,
-            470.,
-            t.muted,
+    let title = s.project().map_or("This project", |p| p.title.as_str());
+    let project = form.project_view.as_ref().filter(|_| form.project);
+    if form.project_view.is_some() {
+        list = list.child(super::storage_settings::options(
+            t,
+            "preferences-scope",
+            if form.project {
+                "project"
+            } else {
+                "environment"
+            },
+            [("environment", "All projects"), ("project", title)].into_iter(),
+            form.pending.is_some(),
+            |s, scope| s.preferences_scope(scope == "project"),
+        ));
+    }
+    let scope = if project.is_some() {
+        format!(
+            "{} · {title} · Values this project uses.",
+            s.environment_name()
         )
-        .w_full()
-        .wrap()
-        .px(8.),
-    );
+    } else {
+        format!(
+            "{} · All projects · Project overrides still apply.",
+            s.environment_name()
+        )
+    };
+    list = list.child(label(scope, 13., 470., t.muted).w_full().wrap().px(8.));
+    if let Some(notice) = project.and_then(|p| p.notice.as_deref()) {
+        return list.child(
+            label(notice, 13., 470., t.muted)
+                .key("preferences-notice")
+                .w_full()
+                .wrap()
+                .px(8.),
+        );
+    }
     if let Some(error) = &form.error {
         list = list.child(
             label(error, 13., 510., t.error)
@@ -263,6 +294,25 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
             .shrink()
             .gap(3.)
             .child(label(&entry.title, 14., 510., t.ink).wrap().w_full());
+        if let Some(source) = &entry.source {
+            let mut origin = row()
+                .w_full()
+                .center_y()
+                .gap(6.)
+                .child(label(source, 12.5, 510., t.muted));
+            if entry.overridden {
+                let key = entry.key.clone();
+                origin = origin.child(
+                    t.button(format!("reset-{key}"), "Use inherited value")
+                        .border(1., t.line)
+                        .fill(t.bg)
+                        .label(format!("{} · Use inherited value", entry.title))
+                        .disabled(disabled)
+                        .on_press(move |s: &mut State| s.clear_preference(&key)),
+                );
+            }
+            description = description.child(origin);
+        }
         let detail = entry
             .blocked
             .as_deref()

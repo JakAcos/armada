@@ -23,12 +23,13 @@ import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
 import {
   isProjectScopedSettingKey,
   overrideChangesField,
   pickSettingField,
-} from "./scopedSettings";
+  type SettingField,
+} from "@t3tools/shared/projectSettingOverrides";
+import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

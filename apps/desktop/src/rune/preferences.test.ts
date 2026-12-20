@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProjectId } from "@t3tools/contracts";
 import { initializeGT } from "gt-i18n";
-import { valuePatch } from "./preferences.ts";
+import { projectPatch, projectRows, valuePatch } from "./preferences.ts";
 
 await initializeGT({ defaultLocale: "en" });
 
@@ -56,4 +56,174 @@ it("builds the web's patch for a value and refuses what policy or limits forbid"
     ),
     { agentFeedback: { mode: "auto" } },
   );
+});
+
+// A project row writes only that project's override, and its way back clears only that override.
+it("writes and clears project overrides as the web does, refusing stale or locked rows", () => {
+  const project = ProjectId.make("project");
+  const style = {
+    ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+    mode: "custom" as const,
+    customInstructions: "Short.",
+  };
+  const scoped = {
+    ...config,
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [project]: { branchNamePrefix: "julius/", sourceControlWritingStyle: style },
+      },
+    },
+    environment: { capabilities: { repositoryIdentity: true, projectSettingsOverrides: true } },
+  };
+  const unlocked = { settings: scoped.settings, environment: scoped.environment };
+  const overrides = scoped.settings.projectSettingsOverrides[project];
+
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, null, {
+      type: "set",
+      key: "defaultRuntimeMode",
+      value: "approval-required",
+      previous: "full-access",
+    }),
+    {
+      projectSettingsOverrides: {
+        [project]: { ...overrides, defaultRuntimeMode: "approval-required" },
+      },
+    },
+  );
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, null, {
+      type: "toggle",
+      key: "enableAgentBrowserAccess",
+      previous: true,
+    }),
+    { projectSettingsOverrides: { [project]: { ...overrides, enableAgentBrowserAccess: false } } },
+  );
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, null, {
+      type: "clear",
+      key: "branchNamePrefix",
+      previous: "julius/",
+      projectId: project,
+    }),
+    {
+      projectSettingsOverrides: {
+        [project]: { sourceControlWritingStyle: style },
+      },
+    },
+  );
+  // The mode row resets the mode and keeps the project's own instructions.
+  assert.deepStrictEqual(
+    projectPatch(unlocked, project, null, {
+      type: "clear",
+      key: "sourceControlWritingStyle.mode",
+      previous: "custom",
+      projectId: project,
+    }),
+    {
+      projectSettingsOverrides: {
+        [project]: {
+          branchNamePrefix: "julius/",
+          sourceControlWritingStyle: {
+            ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+            customInstructions: "Short.",
+          },
+        },
+      },
+    },
+  );
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, null, {
+      type: "set",
+      key: "sourceControlWritingStyle.customInstructions",
+      value: "Plain.",
+      previous: "Short.",
+    }),
+    { error: "Managed by Lab." },
+  );
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, null, {
+      type: "set",
+      key: "branchNamePrefix",
+      value: "t3/",
+      previous: "",
+    }),
+    { error: "This setting changed. Review its current value." },
+  );
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, null, {
+      type: "set",
+      key: "defaultRuntimeMode",
+      value: "full-access",
+      previous: "full-access",
+    }),
+    { error: "Lab limits threads to Auto-accept edits." },
+  );
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, null, {
+      type: "toggle",
+      key: "keepAwakeWhileAgentsWork",
+      previous: false,
+    }),
+    { error: "This setting is environment-wide and cannot be overridden by a project." },
+  );
+  assert.deepStrictEqual(
+    projectPatch({ ...scoped, environment: config.environment }, project, null, {
+      type: "set",
+      key: "defaultRuntimeMode",
+      value: "auto",
+      previous: "full-access",
+    }),
+    { error: "Update this environment's server to set project overrides." },
+  );
+
+  // A t3.json value shows as inherited and stays editable; an override then wins over the file.
+  const file = { defaultThreadEnvMode: "worktree" as const };
+  const workspace = projectRows(scoped, project, file, true).rows.find(
+    (row) => row.key === "defaultThreadEnvMode",
+  );
+  assert.deepStrictEqual(workspace && [workspace.source, workspace.overridden, workspace.control], [
+    "Inherited from the repository's t3.json",
+    false,
+    {
+      kind: "choice",
+      value: "worktree",
+      options: [
+        { value: "local", label: "Current checkout", disabled: false },
+        { value: "worktree", label: "New worktree", disabled: false },
+      ],
+    },
+  ]);
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, file, {
+      type: "set",
+      key: "defaultThreadEnvMode",
+      value: "local",
+      previous: "worktree",
+    }),
+    { projectSettingsOverrides: { [project]: { ...overrides, defaultThreadEnvMode: "local" } } },
+  );
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, file, {
+      type: "set",
+      key: "defaultThreadEnvMode",
+      value: "",
+      previous: "worktree",
+    }),
+    { error: "Choose one of the listed options." },
+  );
+  assert.deepStrictEqual(
+    projectPatch(scoped, project, file, {
+      type: "clear",
+      key: "defaultThreadEnvMode",
+      previous: "worktree",
+      projectId: project,
+    }),
+    { error: "This setting changed. Review its current value." },
+  );
+  // Dependent rows follow the project's value: its custom style shows its instructions row.
+  const keys = projectRows(unlocked, project, null, true).rows.map((row) => row.key);
+  assert.include(keys, "sourceControlWritingStyle.customInstructions");
+  assert.notInclude(keys, "keepAwakeWhileAgentsWork");
 });
