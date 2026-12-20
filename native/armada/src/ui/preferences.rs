@@ -14,6 +14,10 @@ fn matching(s: &State) -> impl Iterator<Item = &Row> {
                     &entry.title,
                     entry.note.as_deref().unwrap_or_default(),
                     entry.source.as_deref().unwrap_or_default(),
+                    match &entry.control {
+                        Control::Model { label, .. } => label,
+                        _ => "",
+                    },
                 ]
                 .iter()
                 .any(|text| text.to_lowercase().contains(&query))
@@ -42,6 +46,7 @@ pub(super) fn submit(s: &mut State, tx: &mut Tx) {
         Control::Choice { value, .. } => format!("choice-{key}-{value}"),
         Control::Number { value: None, .. } => format!("toggle-{key}"),
         Control::Number { .. } | Control::Text { .. } => format!("edit-{key}"),
+        Control::Model { .. } => format!("change-{key}"),
     };
     tx.focus(target, false);
 }
@@ -183,6 +188,56 @@ fn control(s: &State, t: Theme, entry: &Row, disabled: bool, line: El) -> El {
                     }),
             )
         }
+        Control::Model {
+            label: shown,
+            unset,
+            ..
+        } => {
+            let mut line = line;
+            if let Some(unset) = unset {
+                let clear = key.clone();
+                line = line.child(
+                    t.button(format!("unset-{key}"), unset)
+                        .border(1., t.line)
+                        .fill(t.bg)
+                        .label(format!("{} · {unset}", entry.title))
+                        .disabled(disabled)
+                        .opacity(opacity)
+                        .on_press(move |s: &mut State| s.unset_model_preference(&clear)),
+                );
+            }
+            let open = s.preferences.choosing.as_ref().filter(|(k, _)| k == &key);
+            let change = key.clone();
+            line = line.child(
+                t.button(
+                    format!("change-{key}"),
+                    if open.is_some() { "Close" } else { "Change" },
+                )
+                .border(1., t.line)
+                .fill(t.bg)
+                .label(if open.is_some() {
+                    format!("Close the models for {}", entry.title)
+                } else {
+                    format!("Change {}", entry.title)
+                })
+                .disabled(disabled)
+                .opacity(opacity)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_model_preference(&change, tx)),
+            );
+            let current = label(shown, 12.5, 450., t.ink)
+                .wrap()
+                .w_full()
+                .px(8.)
+                .pb(6.);
+            let Some((_, query)) = open else {
+                return col().w_full().child(line).child(current);
+            };
+            col()
+                .w_full()
+                .child(line)
+                .child(current)
+                .child(model_list(s, t, entry, query))
+        }
         Control::Text {
             value,
             placeholder,
@@ -224,6 +279,61 @@ fn control(s: &State, t: Theme, entry: &Row, disabled: bool, line: El) -> El {
             )
         }
     }
+}
+
+/// The open model list of one row: a fixed height with its own scroll, so the panel stays put.
+fn model_list(s: &State, t: Theme, entry: &Row, query: &rune::TextEdit) -> El {
+    let key = entry.key.clone();
+    let Control::Model { selection, .. } = &entry.control else {
+        return el();
+    };
+    let matches = || {
+        models::search(
+            entry.control.offered(&s.providers),
+            query.text.trim().to_lowercase(),
+            selection.clone(),
+        )
+    };
+    let first = matches()
+        .flat_map(|(_, rows)| rows)
+        .next()
+        .map(|row| row.model);
+    let submit = key.clone();
+    let search = text_input(query, TextStyle::new(13.5, 450.))
+        .key(format!("model-search-{key}"))
+        .label(format!("Search models for {}", entry.title))
+        .placeholder("Search models", t.muted)
+        .color(t.ink)
+        .fill(t.bg)
+        .border(1., t.line)
+        .px(8.)
+        .py(7.)
+        .radius(7.)
+        .single_line()
+        .h(32.)
+        .w_full()
+        .on_edit_opt(|s: &mut State| s.preferences.choosing.as_mut().map(|(_, q)| q))
+        .on_submit(move |s: &mut State, _: &mut Tx| {
+            if let Some(model) = &first {
+                s.pick_model_preference(&submit, model)
+            }
+        });
+    let pick = move |model: crate::protocol::Model, _: bool, s: &mut State, _: &mut Tx| {
+        s.pick_model_preference(&key, &model)
+    };
+    let rows = models::draw(s, t, col().w_full(), matches(), false, false, pick);
+    col().w_full().gap(6.).px(8.).pb(8.).child(search).child(
+        col()
+            .key(format!("model-list-{}", entry.key))
+            .w_full()
+            .h(220.)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .fill(t.bg)
+            .radius(7.)
+            .child(rows),
+    )
 }
 
 pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {

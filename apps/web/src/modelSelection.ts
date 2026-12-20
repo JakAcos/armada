@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { type ClientSettings, UnifiedSettings } from "@t3tools/contracts/settings";
+import { offersModel } from "@t3tools/shared/modelSettings";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
@@ -382,7 +383,7 @@ function getTextGenerationModelOptionsForInstance(
 ): AppModelOption[] {
   const unsupported = new Set(
     entry.models
-      .filter((model) => model.supportsTextGeneration === false)
+      .filter((model) => !offersModel("textGenerationModelSelection", model))
       .map((model) => model.slug),
   );
   // Filter after custom entries are rebuilt so a display-name override cannot restore a model.

@@ -1,3 +1,4 @@
+use crate::protocol::{Model, ModelInfo, Provider};
 use crate::state::{Panel, State};
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
@@ -32,6 +33,44 @@ pub enum Control {
         placeholder: String,
         multiline: bool,
     },
+    /// A model chosen from the providers this app already lists, filtered by the bridge.
+    Model {
+        value: String,
+        selection: Option<Model>,
+        label: String,
+        /// The way back to nothing chosen, while something is.
+        unset: Option<String>,
+        accepts: Vec<Accept>,
+    },
+}
+
+/// A provider a model setting accepts, and the models of it the setting refuses.
+#[derive(Deserialize)]
+pub struct Accept {
+    pub id: String,
+    pub skip: Vec<String>,
+}
+
+impl Control {
+    /// The listed providers and models this setting accepts.
+    pub fn offered<'a>(
+        &'a self,
+        providers: &'a [Provider],
+    ) -> impl Iterator<Item = (&'a Provider, Vec<&'a ModelInfo>)> {
+        let accepts = match self {
+            Control::Model { accepts, .. } => accepts.as_slice(),
+            _ => &[],
+        };
+        providers.iter().filter_map(move |provider| {
+            let accept = accepts.iter().find(|a| a.id == provider.id)?;
+            let models = provider
+                .models
+                .iter()
+                .filter(|m| !accept.skip.contains(&m.slug))
+                .collect();
+            Some((provider, models))
+        })
+    }
 }
 
 impl Control {
@@ -39,7 +78,9 @@ impl Control {
     fn current(&self) -> String {
         match self {
             Control::Switch { on } => on.to_string(),
-            Control::Choice { value, .. } | Control::Text { value, .. } => value.clone(),
+            Control::Choice { value, .. }
+            | Control::Text { value, .. }
+            | Control::Model { value, .. } => value.clone(),
             Control::Number { value, .. } => value.map(|n| n.to_string()).unwrap_or_default(),
         }
     }
@@ -101,6 +142,8 @@ pub struct Preferences {
     pub project: bool,
     pub warning: Option<(String, bool)>,
     pub drafts: HashMap<String, Draft>,
+    /// The model row whose list is open, and its search.
+    pub choosing: Option<(String, TextEdit)>,
     pub error: Option<String>,
 }
 
@@ -162,6 +205,7 @@ impl State {
         }
         form.project = project;
         form.drafts.clear();
+        form.choosing = None;
         form.warning = None;
         form.error = None;
         self.picker_key = None;
@@ -294,6 +338,72 @@ impl State {
         }
     }
 
+    /// Opens or closes the model list of one row.
+    pub fn choose_model_preference(&mut self, key: &str, tx: &mut Tx) {
+        let Some(row) = self.writable_preference(key) else {
+            return;
+        };
+        if !matches!(row.control, Control::Model { .. }) {
+            return;
+        }
+        let form = &mut self.preferences;
+        form.error = None;
+        if form.choosing.take_if(|(open, _)| open == key).is_some() {
+            return;
+        }
+        form.choosing = Some((key.into(), TextEdit::new("")));
+        tx.focus(format!("model-search-{key}"), false);
+        tx.scroll_into_view_in("preferences-scroll", format!("setting-{key}"));
+    }
+
+    /// Sends the listed model; the bridge checks it against what the setting accepts.
+    pub fn pick_model_preference(&mut self, key: &str, model: &Model) {
+        let Some(row) = self.writable_preference(key) else {
+            return;
+        };
+        let Control::Model {
+            value, selection, ..
+        } = &row.control
+        else {
+            return;
+        };
+        let listed = row.control.offered(&self.providers).any(|(p, models)| {
+            p.id == model.instance_id && models.iter().any(|m| m.slug == model.model)
+        });
+        let same = selection
+            .as_ref()
+            .is_some_and(|s| s.instance_id == model.instance_id && s.model == model.model);
+        if !listed || same {
+            self.preferences.choosing = None;
+            return;
+        }
+        let previous = value.clone();
+        self.preferences.choosing = None;
+        self.send_preference(
+            key,
+            json!({"type":"model","key":key,"previous":previous,
+                "selection":{"instanceId":model.instance_id,"model":model.model}}),
+        );
+    }
+
+    /// Goes back to nothing chosen, for a setting that can be unset.
+    pub fn unset_model_preference(&mut self, key: &str) {
+        let Some(row) = self.writable_preference(key) else {
+            return;
+        };
+        let Control::Model {
+            value,
+            unset: Some(_),
+            ..
+        } = &row.control
+        else {
+            return;
+        };
+        let previous = value.clone();
+        self.preferences.choosing = None;
+        self.send_preference(key, json!({"type":"model","key":key,"previous":previous}));
+    }
+
     /// Drops this project's override of one row, so it follows the environment again.
     pub fn clear_preference(&mut self, key: &str) {
         let Some(row) = self.writable_preference(key) else {
@@ -304,6 +414,7 @@ impl State {
         }
         let previous = row.control.current();
         self.preferences.drafts.remove(key);
+        self.preferences.choosing = None;
         self.send_preference(key, json!({"type":"clear","key":key,"previous":previous}));
     }
 
@@ -331,6 +442,7 @@ impl State {
                 .map(|row| row.key.clone())
                 .collect();
             form.drafts.retain(|key, _| rows.contains(key));
+            form.choosing.take_if(|(key, _)| !rows.contains(key));
         } else if let Some((_, key)) = form.pending.take_if(|(id, _)| *id == reply.id) {
             if reply.ok {
                 form.drafts.remove(&key);

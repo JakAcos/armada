@@ -8,12 +8,16 @@ import {
   DEFAULT_SERVER_SETTINGS,
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
+  isProviderAvailable,
+  type ModelSelection,
   ProjectId,
   type ProjectScopedServerSettingKey,
   type ServerConfig,
   type ServerSettings,
   type ServerSettingsPatch,
   type T3ProjectFile,
+  resolveReportedProviderEnabled,
+  textGeneratorForSelection,
 } from "@t3tools/contracts";
 import {
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -30,6 +34,13 @@ import {
   isProjectScopedSettingKey,
   overrideChangesField,
 } from "@t3tools/shared/projectSettingOverrides";
+import { pickModelSelection } from "@t3tools/shared/model";
+import {
+  isModelHidden,
+  type ModelSettingKey,
+  modelSettingProviders,
+  offersModel,
+} from "@t3tools/shared/modelSettings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { parseSidebarAutoSettleAfterDays } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
@@ -59,7 +70,7 @@ type SwitchEntry = {
 };
 
 /** What a value row reads from the selected environment's config. */
-type Config = Pick<ServerConfig, "settings" | "managedPolicy"> & {
+type Config = Pick<ServerConfig, "settings" | "managedPolicy" | "providers"> & {
   readonly environment: Pick<ServerConfig["environment"], "capabilities">;
 };
 type Refusal = { readonly error: string };
@@ -95,6 +106,19 @@ type Control =
       readonly value: string;
       readonly placeholder: string;
       readonly multiline: boolean;
+    }
+  | {
+      readonly kind: "model";
+      readonly value: string;
+      readonly selection: { readonly instanceId: string; readonly model: string } | null;
+      readonly label: string;
+      /** The way back to nothing chosen, for a setting that can be unset. */
+      readonly unset: string | null;
+      /** Providers the app may list from its catalog, minus the models this setting refuses. */
+      readonly accepts: ReadonlyArray<{
+        readonly id: string;
+        readonly skip: ReadonlyArray<string>;
+      }>;
     };
 
 /** A setting whose value is a choice, a number or text. Bridge and app compare values as text. */
@@ -109,6 +133,19 @@ type ValueEntry = {
   readonly control: (config: Config) => Control;
   readonly sample: ServerSettingsPatch;
   readonly patch: (config: Config, value: string) => ServerSettingsPatch | Refusal;
+};
+
+/** A setting whose value is a model, chosen from the providers the app already lists. */
+type ModelEntry = {
+  readonly kind: "model";
+  readonly key: ModelSettingKey;
+  readonly group: string;
+  readonly title: string;
+  readonly note: string;
+  readonly projectNote: string;
+  /** What the row shows when nothing is chosen, and the button that goes back to it. */
+  readonly none: { readonly label: string; readonly action: string } | null;
+  readonly shown: (config: Config) => boolean;
 };
 
 type Base = {
@@ -218,6 +255,12 @@ function days(
   };
 }
 
+function model(
+  spec: Omit<ModelEntry, "kind" | "none" | "shown"> & Partial<Pick<ModelEntry, "none" | "shown">>,
+): ModelEntry {
+  return { kind: "model", none: null, shown: () => true, ...spec };
+}
+
 const PROFILE_LABELS: Record<BackgroundActivityProfile, string> = {
   balanced: "Balanced",
   performance: "Performance",
@@ -303,6 +346,14 @@ const entries = [
     read: (settings) => settings.agentFeedback.mode,
     write: (mode) => ({ agentFeedback: { mode } }),
   }),
+  model({
+    key: "defaultModelSelection",
+    group: "Threads",
+    title: "Default model",
+    note: "Default model for new threads. Projects can override it.",
+    projectNote: "Model for new threads in this project.",
+    none: { label: "Automatic", action: "Choose automatically" },
+  }),
   choice({
     key: "defaultRuntimeMode",
     group: "Threads",
@@ -375,6 +426,13 @@ const entries = [
     ],
     read: (settings) => settings.responseStreamingMode,
     write: (responseStreamingMode) => ({ responseStreamingMode }),
+  }),
+  model({
+    key: "textGenerationModelSelection",
+    group: "Threads",
+    title: "Text generation model",
+    note: "For thread titles and other generated text. Source control has its own setting.",
+    projectNote: "For this project's thread titles and other generated text.",
   }),
   text({
     key: "threadTitleInstructions",
@@ -532,6 +590,15 @@ const entries = [
     read: (settings) => settings.sourceControlWritingStyle.customInstructions,
     write: (customInstructions) => ({ sourceControlWritingStyle: { customInstructions } }),
   }),
+  model({
+    key: "sourceControlWriterModelSelection",
+    group: "Source control",
+    title: "Source control writer model",
+    note: "Model for commit messages, pull request text, and branch names. When not set, the text generation model writes them.",
+    projectNote:
+      "Model for this project's commit messages, pull request text, and branch names. When not set, the text generation model writes them.",
+    none: { label: "Text generation model", action: "Use text generation model" },
+  }),
   {
     kind: "switch",
     key: "removeAgentCreditsOnMerge",
@@ -544,6 +611,16 @@ const entries = [
     group: "Source control",
     title: "Enable review guides",
   },
+  model({
+    key: "reviewGuideModelSelection",
+    group: "Source control",
+    title: "Review guide model",
+    note: "Must be a coding agent: it reads the pull request over many steps. When not set, review guides use the writer model, or Codex or Claude if that model is a text generator.",
+    projectNote:
+      "Must be a coding agent: it reads the pull request over many steps. When not set, review guides use the writer model, or Codex or Claude if that model is a text generator.",
+    shown: (config) => config.settings.reviewGuidesEnabled,
+    none: { label: "Source control writer model", action: "Use writer model" },
+  }),
   text({
     key: "reviewGuideInstructions",
     group: "Source control",
@@ -637,7 +714,7 @@ const entries = [
     group: "Source control",
     title: "Organize clones by host and owner",
   },
-] as const satisfies ReadonlyArray<SwitchEntry | ValueEntry>;
+] as const satisfies ReadonlyArray<SwitchEntry | ValueEntry | ModelEntry>;
 
 type Entry = (typeof entries)[number];
 const switches = entries.filter(
@@ -646,11 +723,14 @@ const switches = entries.filter(
 const values = entries.filter(
   (entry): entry is Extract<Entry, ValueEntry> => entry.kind === "value",
 );
+const models = entries.filter(
+  (entry): entry is Extract<Entry, ModelEntry> => entry.kind === "model",
+);
 
 const topKey = (key: string) => key.split(".", 1)[0] ?? key;
 const fieldOf = (key: string) => (key.includes(".") ? key.slice(key.indexOf(".") + 1) : undefined);
 /** Rows a project can override: for a dotted key, its top-level setting decides. */
-const projectEntries = entries.filter((entry: SwitchEntry | ValueEntry) =>
+const projectEntries = entries.filter((entry: SwitchEntry | ValueEntry | ModelEntry) =>
   isProjectScopedSettingKey(topKey(entry.key)),
 );
 
@@ -667,6 +747,16 @@ const Request = Schema.Union([
     type: Schema.Literal("set"),
     key: Schema.Literals(values.map((entry) => entry.key)),
     value: Schema.String,
+    previous: Schema.String,
+    ...ProjectScope,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("model"),
+    key: Schema.Literals(models.map((entry) => entry.key)),
+    /** Omitted to go back to nothing chosen. */
+    selection: Schema.optionalKey(
+      Schema.Struct({ instanceId: Schema.String, model: Schema.String }),
+    ),
     previous: Schema.String,
     ...ProjectScope,
   }),
@@ -713,6 +803,103 @@ export function valuePatch(config: Config, key: string, value: string) {
     return { error: "This setting is not available on this environment." };
   const managed = locked(config, entry.key);
   return managed ? { error: managed } : entry.patch(config, value);
+}
+
+const CHOOSE_MODEL = "Choose one of the listed models.";
+const modelValue = (selection: ModelSelection | null) =>
+  selection === null ? "" : JSON.stringify([selection.instanceId, selection.model]);
+
+/** The providers and models a model setting accepts, as the web's settings pickers offer them. */
+function modelOffers(config: Config, projectId: ProjectId | null, key: ModelSettingKey) {
+  return modelSettingProviders(key, config.providers, config.settings).flatMap((provider) =>
+    isProviderAvailable(provider) &&
+    resolveReportedProviderEnabled(config.settings, projectId, provider)
+      ? [
+          {
+            provider,
+            models: provider.models.filter(
+              (candidate) =>
+                offersModel(key, candidate) &&
+                !isModelHidden(config.settings, provider.instanceId, candidate.slug),
+            ),
+          },
+        ]
+      : [],
+  );
+}
+
+function modelLabel(config: Config, { instanceId, model }: ModelSelection) {
+  const generator = textGeneratorForSelection(config.settings, instanceId);
+  if (generator) return `${generator.label ?? instanceId} · ${model}`;
+  const provider = config.providers.find((candidate) => candidate.instanceId === instanceId);
+  if (!provider) return `${instanceId} · ${model}`;
+  const name = provider.models.find((candidate) => candidate.slug === model)?.name ?? model;
+  return `${provider.displayName ?? provider.driver} · ${name}`;
+}
+
+/** `settings` holds the values the row shows; `config` and `projectId` decide what it accepts. */
+function modelControl(
+  entry: ModelEntry,
+  config: Config,
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+): Control {
+  const selection = settings[entry.key];
+  return {
+    kind: "model",
+    value: modelValue(selection),
+    selection: selection && { instanceId: selection.instanceId, model: selection.model },
+    label: selection ? modelLabel(config, selection) : (entry.none?.label ?? ""),
+    unset: selection && entry.none ? entry.none.action : null,
+    accepts: modelOffers(config, projectId, entry.key).map(({ provider, models }) => ({
+      id: provider.instanceId,
+      skip: provider.models
+        .filter((candidate) => !models.includes(candidate))
+        .map((candidate) => candidate.slug),
+    })),
+  };
+}
+
+function writeModel(key: ModelSettingKey, value: ModelSelection | null): ServerSettingsPatch {
+  if (key === "textGenerationModelSelection")
+    return value === null ? {} : { textGenerationModelSelection: value };
+  return { [key]: value };
+}
+
+/**
+ * The patch that chooses a listed model, or goes back to nothing chosen. Ids come from the
+ * environment's own snapshot; the app's only pick one. A model the user keeps keeps its options.
+ */
+function modelPatch(
+  config: Config,
+  projectId: ProjectId | null,
+  entry: ModelEntry,
+  current: ModelSelection | null,
+  choice: { readonly instanceId: string; readonly model: string } | undefined,
+): ServerSettingsPatch | Refusal {
+  if (choice === undefined)
+    return entry.none ? writeModel(entry.key, null) : { error: CHOOSE_MODEL };
+  const offer = modelOffers(config, projectId, entry.key).find(
+    ({ provider }) => provider.instanceId === choice.instanceId,
+  );
+  const chosen = offer?.models.find((candidate) => candidate.slug === choice.model);
+  if (!offer || !chosen) return { error: CHOOSE_MODEL };
+  return writeModel(entry.key, pickModelSelection(current, offer.provider.instanceId, chosen.slug));
+}
+
+/** An environment-wide model change, or why the bridge refuses it. */
+export function environmentModelPatch(
+  config: Config,
+  change: Extract<Request, { type: "model" }>,
+): ServerSettingsPatch | Refusal {
+  const entry = models.find((candidate) => candidate.key === change.key);
+  if (!entry || !entry.shown(config))
+    return { error: "This setting is not available on this environment." };
+  const managed = locked(config, entry.key);
+  if (managed) return { error: managed };
+  const current = config.settings[entry.key];
+  if (modelValue(current) !== change.previous) return { error: STALE };
+  return modelPatch(config, null, entry, current, change.selection);
 }
 
 /** The settings a project resolves to, as the web resolves a project scope's target. */
@@ -762,39 +949,49 @@ export function projectRows(
   if (config.environment.capabilities.projectSettingsOverrides !== true)
     return { notice: UPDATE_SERVER_PROJECT, rows: [] };
   const scope = projectScope(config, projectId, file);
-  const rows = projectEntries.flatMap((entry: SwitchEntry | ValueEntry): ReadonlyArray<Row> => {
-    const { key, group, title } = entry;
-    const blocked = locked(config, topKey(key));
-    const source = scope.source(key);
-    const base = {
-      key,
-      group,
-      title,
-      blocked,
-      writable: !blocked && writable,
-      source: SOURCES[source],
-      overridden: source === "project",
-    };
-    if (entry.kind === "switch") {
-      const on = scope.config.settings[entry.key];
+  const rows = projectEntries.flatMap(
+    (entry: SwitchEntry | ValueEntry | ModelEntry): ReadonlyArray<Row> => {
+      const { key, group, title } = entry;
+      const blocked = locked(config, topKey(key));
+      const source = scope.source(key);
+      const base = {
+        key,
+        group,
+        title,
+        blocked,
+        writable: !blocked && writable,
+        source: SOURCES[source],
+        overridden: source === "project",
+      };
+      if (entry.kind === "switch") {
+        const on = scope.config.settings[entry.key];
+        return [
+          {
+            ...base,
+            note: entry.projectNote ?? entry.note,
+            confirm: on ? entry.confirmOff : (entry.projectConfirm ?? entry.confirm),
+            control: { kind: "switch", on },
+          },
+        ];
+      }
+      if (!entry.shown(scope.config)) return [];
+      if (entry.kind === "model")
+        return [
+          {
+            ...base,
+            note: entry.projectNote,
+            control: modelControl(entry, config, scope.config.settings, projectId),
+          },
+        ];
       return [
         {
           ...base,
-          note: entry.projectNote ?? entry.note,
-          confirm: on ? entry.confirmOff : (entry.projectConfirm ?? entry.confirm),
-          control: { kind: "switch", on },
+          note: entry.note(scope.config, true),
+          control: projectControl(entry, scope.config),
         },
       ];
-    }
-    if (!entry.shown(scope.config)) return [];
-    return [
-      {
-        ...base,
-        note: entry.note(scope.config, true),
-        control: projectControl(entry, scope.config),
-      },
-    ];
-  });
+    },
+  );
   return { notice: null, rows };
 }
 
@@ -819,9 +1016,11 @@ export function projectPatch(
   const shown =
     entry.kind === "switch"
       ? String(scope.config.settings[entry.key])
-      : entry.shown(scope.config)
-        ? entry.current(scope.config.settings)
-        : undefined;
+      : !entry.shown(scope.config)
+        ? undefined
+        : entry.kind === "model"
+          ? modelValue(scope.config.settings[entry.key])
+          : entry.current(scope.config.settings);
   if (shown === undefined || shown !== String(change.previous)) return { error: STALE };
   const managed = locked(config, top);
   if (managed) return { error: managed };
@@ -836,6 +1035,15 @@ export function projectPatch(
   let patch: ServerSettingsPatch | Refusal;
   if (entry.kind === "switch") {
     patch = { [entry.key]: !change.previous };
+  } else if (entry.kind === "model") {
+    if (change.type !== "model") return { error: CHOOSE_MODEL };
+    patch = modelPatch(
+      config,
+      projectId,
+      entry,
+      scope.config.settings[entry.key],
+      change.selection,
+    );
   } else {
     const control = projectControl(entry, scope.config);
     if (
@@ -862,10 +1070,15 @@ export function projectPatch(
 export function make({ environmentId, server, registry, shells }: Clients) {
   const config = server.configValueAtom(environmentId);
   const shellState = shells.stateValueAtom(environmentId);
-  const rows = entries.map((entry: SwitchEntry | ValueEntry) => ({
+  const rows = entries.map((entry: SwitchEntry | ValueEntry | ModelEntry) => ({
     entry,
     permission: server.updateSettings.permissionAtom(environmentId, {
-      patch: entry.kind === "switch" ? { [entry.key]: true } : entry.sample,
+      patch:
+        entry.kind === "switch"
+          ? { [entry.key]: true }
+          : entry.kind === "model"
+            ? writeModel(entry.key, DEFAULT_SERVER_SETTINGS.textGenerationModelSelection)
+            : entry.sample,
     }),
   }));
   const projectPermission = server.updateSettings.permissionAtom(environmentId, {
@@ -915,10 +1128,13 @@ export function make({ environmentId, server, registry, shells }: Clients) {
             key,
             group,
             title,
-            note: entry.note(current, false),
+            note: entry.kind === "model" ? entry.note : entry.note(current, false),
             blocked,
             writable: !blocked && get(permission),
-            control: entry.control(current),
+            control:
+              entry.kind === "model"
+                ? modelControl(entry, current, current.settings, null)
+                : entry.control(current),
           },
         ];
       });
@@ -962,6 +1178,10 @@ export function make({ environmentId, server, registry, shells }: Clients) {
       if (row.entry.kind !== "value" || row.entry.current(current.settings) !== request.previous)
         return { error: STALE };
       const result = valuePatch(current, request.key, request.value);
+      if ("error" in result) return { error: result.error };
+      patch = result;
+    } else if (request.type === "model") {
+      const result = environmentModelPatch(current, request);
       if ("error" in result) return { error: result.error };
       patch = result;
     } else return { error: STALE };

@@ -2293,6 +2293,70 @@ mod tests {
     }
 
     #[test]
+    fn a_model_setting_sends_only_a_listed_model_it_accepts_or_its_way_back() {
+        let mut rt = runtime();
+        let (transport, receive) = Transport::recorded();
+        rt.state.transport = Some(transport);
+        rt.state.providers = serde_json::from_value(json!([
+            {"id":"codex","name":"Codex","enabled":true,"installed":true,"status":"ready",
+            "models":[{"slug":"gpt-5","name":"GPT-5"},{"slug":"gpt-mini","name":"Mini"},
+                {"slug":"gpt-image","name":"Image"}]},
+            {"id":"claudeAgent","name":"Claude","enabled":true,"installed":true,
+            "status":"ready","models":[{"slug":"opus","name":"Opus"}]}]))
+        .unwrap();
+        rt.update(State::show_preferences);
+        let watch = receive().unwrap()["id"].as_u64().unwrap();
+        let chosen = json!(["codex", "gpt-5"]).to_string();
+        let model = |instance: &str, slug: &str| crate::protocol::Model {
+            instance_id: instance.into(),
+            model: slug.into(),
+            options: Vec::new(),
+        };
+        let key = "sourceControlWriterModelSelection";
+        rt.update(|s, tx| {
+            s.receive(
+                serde_json::from_value(json!({"type":"preferences","id":watch,"rows":[
+                    {"key":key,"group":"Source control","title":"Writer model","writable":true,
+                    "control":{"kind":"model","value":chosen,
+                        "selection":{"instanceId":"codex","model":"gpt-5"},
+                        "label":"Codex · GPT-5","unset":"Use text generation model",
+                        "accepts":[{"id":"codex","skip":["gpt-image"]}]}}]}))
+                .unwrap(),
+                tx,
+            );
+            s.choose_model_preference(key, tx);
+            assert!(s.preferences.choosing.is_some());
+            for (instance, slug) in [
+                ("claudeAgent", "opus"),
+                ("codex", "gpt-image"),
+                ("codex", "gpt-5"),
+            ] {
+                s.pick_model_preference(key, &model(instance, slug));
+                assert!(receive().is_none());
+            }
+            s.choose_model_preference(key, tx);
+            s.pick_model_preference(key, &model("codex", "gpt-mini"));
+            let pick = receive().unwrap();
+            assert_eq!(
+                pick["command"],
+                json!({"action":"preferences","request":{"type":"model","key":key,
+                    "previous":chosen,"selection":{"instanceId":"codex","model":"gpt-mini"}}})
+            );
+            assert!(s.preferences.choosing.is_none());
+            s.receive(
+                serde_json::from_value(json!({"type":"preferences","id":pick["id"],"ok":true}))
+                    .unwrap(),
+                tx,
+            );
+            s.unset_model_preference(key);
+            assert_eq!(
+                receive().unwrap()["command"]["request"],
+                json!({"type":"model","key":key,"previous":chosen})
+            );
+        });
+    }
+
+    #[test]
     fn project_scoped_server_settings_name_the_project_and_clear_its_override() {
         let mut rt = runtime();
         let (transport, receive) = Transport::recorded();

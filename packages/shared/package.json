@@ -290,6 +290,10 @@
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"
     },
+    "./modelSettings": {
+      "types": "./src/modelSettings.ts",
+      "import": "./src/modelSettings.ts"
+    },
     "./projectSettingOverrides": {
       "types": "./src/projectSettingOverrides.ts",
       "import": "./src/projectSettingOverrides.ts"
