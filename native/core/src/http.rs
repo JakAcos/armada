@@ -339,6 +339,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hosted.http_base_url.as_str(), "https://100.1.2.3:3773/");
+        assert_eq!(
+            crate::pairing_link_host("https://app.t3.codes/pair?host=box.example#token=Q1".into()),
+            Some("box.example".into())
+        );
 
         let typed = parse_pairing("", "http://127.0.0.1:3791", " CODE ").unwrap();
         assert_eq!(typed.http_base_url.as_str(), "http://127.0.0.1:3791/");

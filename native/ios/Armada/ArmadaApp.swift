@@ -45,12 +45,27 @@ struct RootView: View {
                 Button("Switch", role: .destructive) { model.pair(link: link, host: "", code: "") }
                 Button("Cancel", role: .cancel) {}
             } message: { link in
-                Text("A link wants to connect this phone to \(URL(string: link)?.host() ?? "another server"). You will need a new pairing code to return to \(model.home.serverLabel).")
+                Text("A link wants to connect this phone to \(pairingLinkHost(link: link) ?? "another server"). You will need a new pairing code to return to \(model.home.serverLabel).")
+            }
+            .alert(
+                "Could not switch servers",
+                isPresented: Binding(get: { switchError != nil }, set: { if !$0 { model.dismissPairingError() } }),
+                presenting: switchError
+            ) { _ in
+                Button("OK") {}
+            } message: { reason in
+                Text("\(reason) This phone is still connected to \(model.home.serverLabel).")
             }
             .task { applyLaunchArguments() }
             .onChange(of: model.home.paired) { _, paired in
                 if paired { path = LaunchArguments.route.map { [$0] } ?? [] }
             }
+    }
+
+    /// The pairing screen shows its own error; once paired there is no such screen.
+    private var switchError: String? {
+        guard model.home.paired, case .failed(let message) = model.home.pairing else { return nil }
+        return message
     }
 
     private func applyLaunchArguments() {

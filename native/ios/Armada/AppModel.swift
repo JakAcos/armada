@@ -45,6 +45,10 @@ final class AppModel {
         core.pair(link: link, host: host, code: code)
     }
 
+    func dismissPairingError() {
+        core.dismissPairingError()
+    }
+
     func forget() {
         core.forget()
         threads.removeAll()

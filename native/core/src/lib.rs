@@ -182,6 +182,13 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
     Arc::new(config)
 }
 
+/// The server a pairing link connects to, which for a hosted link is not the link's own host.
+#[uniffi::export]
+pub fn pairing_link_host(link: String) -> Option<String> {
+    let target = http::parse_pairing(&link, "", "").ok()?;
+    target.http_base_url.host_str().map(str::to_owned)
+}
+
 #[uniffi::export]
 impl Core {
     #[uniffi::constructor]
@@ -276,7 +283,11 @@ impl Core {
                 .and_then(|t| state.shell.projects.get(&t.project_id))
                 .map(|p| p.title.clone())
                 .unwrap_or_default(),
-            status: shell_row.map(|t| t.row_status()).unwrap_or(RowStatus::Idle),
+            // Nothing is unread on the screen that shows it.
+            status: match shell_row.map(|t| t.row_status()) {
+                None | Some(RowStatus::Unread) => RowStatus::Idle,
+                Some(status) => status,
+            },
             working: shell_row.is_some_and(|t| t.is_working()),
             loaded: open.is_some_and(|t| t.state.loaded),
             listed: shell_row.is_some_and(|t| t.is_listed()),
@@ -318,6 +329,17 @@ impl Core {
             }
             inner.mark_home();
         });
+    }
+
+    /// The user has read why pairing failed.
+    pub fn dismiss_pairing_error(&self) {
+        {
+            let mut state = lock(&self.inner.state);
+            if matches!(state.pairing, PairingStatus::Failed { .. }) {
+                state.pairing = PairingStatus::Idle;
+            }
+        }
+        self.inner.mark_home();
     }
 
     /// Signs out locally: drops the token and every cached row.

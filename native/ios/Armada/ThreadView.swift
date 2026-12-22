@@ -169,6 +169,8 @@ struct Composer: View {
                 .padding(.vertical, 9)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .disabled(!enabled)
+                // The placeholder stops naming the field once there is text in it.
+                .accessibilityLabel(placeholder)
             if working && empty {
                 Button(action: stop) {
                     Image(systemName: "stop.circle.fill")
