@@ -35,6 +35,28 @@ def render(value, indent=2) -> str:
     return quote(str(value))
 
 
+def scheme(app: str, tests: str) -> str:
+    def reference(target: str, name: str, product: str) -> str:
+        return (
+            f'<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" '
+            f'BuildableName="{product}" BlueprintName="{name}" ReferencedContainer="container:Armada.xcodeproj"/>'
+        )
+
+    run = reference(app, "Armada", "Armada.app")
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<Scheme version="1.7">
+  <BuildAction><BuildActionEntries>
+    <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForArchiving="YES">{run}</BuildActionEntry>
+  </BuildActionEntries></BuildAction>
+  <TestAction buildConfiguration="Debug"><Testables>
+    <TestableReference skipped="NO">{reference(tests, "ArmadaUITests", "ArmadaUITests.xctest")}</TestableReference>
+  </Testables></TestAction>
+  <LaunchAction buildConfiguration="Debug"><BuildableProductRunnable>{run}</BuildableProductRunnable></LaunchAction>
+  <ArchiveAction buildConfiguration="Release"/>
+</Scheme>
+"""
+
+
 def main() -> None:
     sources = sorted(p.name for p in (ROOT / "Armada").glob("*.swift"))
     generated = ["armada_core.swift"]
@@ -151,6 +173,48 @@ def main() -> None:
         "productName": "Armada", "productReference": product_ref,
         "productType": "com.apple.product-type.application",
     })
+    test_refs, test_builds = [], []
+    for name in sorted(p.name for p in (ROOT / "ArmadaUITests").glob("*.swift")):
+        ref = add(oid("ref", "ArmadaUITests", name), {
+            "isa": "PBXFileReference", "lastKnownFileType": "sourcecode.swift",
+            "path": name, "sourceTree": "<group>",
+        })
+        test_refs.append(ref)
+        test_builds.append(add(oid("build", "ArmadaUITests", name), {"isa": "PBXBuildFile", "fileRef": ref}))
+    objects[main_group]["children"].insert(1, add(oid("group", "ArmadaUITests"), {
+        "isa": "PBXGroup", "children": test_refs, "path": "ArmadaUITests", "sourceTree": "<group>",
+    }))
+    test_product = add(oid("ref", "test product"), {
+        "isa": "PBXFileReference", "explicitFileType": "wrapper.cfbundle",
+        "includeInIndex": "0", "path": "ArmadaUITests.xctest", "sourceTree": "BUILT_PRODUCTS_DIR",
+    })
+    objects[products_group]["children"].append(test_product)
+    tests = add(oid("target", "ArmadaUITests"), {
+        "isa": "PBXNativeTarget",
+        "buildConfigurationList": configs("tests", {
+            "CODE_SIGN_STYLE": "Automatic",
+            "GENERATE_INFOPLIST_FILE": "YES",
+            "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID + ".uitests",
+            "PRODUCT_NAME": "ArmadaUITests",
+            "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator",
+            "TARGETED_DEVICE_FAMILY": "1",
+            "TEST_TARGET_NAME": "Armada",
+        }),
+        "buildPhases": [add(oid("phase", "test sources"), {
+            "isa": "PBXSourcesBuildPhase", "buildActionMask": "2147483647",
+            "files": test_builds, "runOnlyForDeploymentPostprocessing": "0",
+        })],
+        "buildRules": [],
+        "dependencies": [add(oid("dependency", "Armada"), {
+            "isa": "PBXTargetDependency", "target": target,
+            "targetProxy": add(oid("proxy", "Armada"), {
+                "isa": "PBXContainerItemProxy", "containerPortal": oid("project"), "proxyType": "1",
+                "remoteGlobalIDString": target, "remoteInfo": "Armada",
+            }),
+        })],
+        "name": "ArmadaUITests", "productName": "ArmadaUITests", "productReference": test_product,
+        "productType": "com.apple.product-type.bundle.ui-testing",
+    })
     project = add(oid("project"), {
         "isa": "PBXProject",
         "attributes": {"BuildIndependentTargetsInParallel": "1", "LastUpgradeCheck": "2600"},
@@ -158,7 +222,7 @@ def main() -> None:
         "compatibilityVersion": "Xcode 14.0", "developmentRegion": "en",
         "hasScannedForEncodings": "0", "knownRegions": ["en", "Base"],
         "mainGroup": main_group, "productRefGroup": products_group,
-        "projectDirPath": "", "projectRoot": "", "targets": [target],
+        "projectDirPath": "", "projectRoot": "", "targets": [target, tests],
     })
 
     body = "".join(f"\t\t{key} = {render(value)};\n" for key, value in sorted(objects.items()))
@@ -169,6 +233,9 @@ def main() -> None:
     out = ROOT / "Armada.xcodeproj"
     out.mkdir(exist_ok=True)
     (out / "project.pbxproj").write_text(text)
+    schemes = out / "xcshareddata" / "xcschemes"
+    schemes.mkdir(parents=True, exist_ok=True)
+    (schemes / "Armada.xcscheme").write_text(scheme(target, tests))
     print(f"wrote {out / 'project.pbxproj'} with {len(sources)} sources")
 
 
