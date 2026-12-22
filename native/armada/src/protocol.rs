@@ -314,6 +314,8 @@ pub enum Event {
     Preferences(crate::preferences::Reply),
     ServerVersion(crate::server_update::Version),
     ServerUpdate(crate::server_update::Reply),
+    Bots(crate::bots::Observed),
+    Bot(Box<crate::bots::Reply>),
     ProjectScripts(crate::project_scripts::Observed),
     ProjectScript(crate::project_scripts::Reply),
     Keybindings(crate::keybindings::Observed),

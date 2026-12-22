@@ -25,6 +25,7 @@ pub enum Panel {
     Cli,
     Editors,
     ProjectScripts,
+    Bot,
     Keybindings,
     McpServers,
     Storage,
@@ -275,6 +276,7 @@ pub struct State {
     pub recovery: crate::recovery::Recovery,
     pub server_updates: crate::server_update::ServerUpdates,
     pub project_scripts: crate::project_scripts::ProjectScripts,
+    pub bots: crate::bots::Bots,
     pub keybindings: crate::keybindings::Keybindings,
     pub mcp_servers: crate::mcp_servers::McpServers,
     pub storage: crate::storage_settings::StorageSettings,
@@ -345,6 +347,7 @@ impl Default for State {
             imports: Default::default(),
             server_updates: Default::default(),
             project_scripts: Default::default(),
+            bots: Default::default(),
             keybindings: Default::default(),
             mcp_servers: Default::default(),
             storage: Default::default(),
@@ -583,6 +586,7 @@ impl State {
                     | Panel::Cli
                     | Panel::Editors
                     | Panel::ProjectScripts
+                    | Panel::Bot
                     | Panel::Keybindings
                     | Panel::McpServers
                     | Panel::Storage
@@ -656,6 +660,9 @@ impl State {
             scripts.error = None;
             scripts.imports.clear();
             scripts.file = None;
+        }
+        if self.panel == Panel::Bot {
+            self.close_bot_form();
         }
         if self.panel == Panel::Keybindings {
             self.cancel_keybinding();
@@ -766,6 +773,7 @@ impl State {
     }
 
     pub fn switch(&mut self, target: Target, tx: &mut Tx) {
+        self.left_landing();
         self.close_panel();
         self.error = None;
         if self.tools.overlay_sidebar {
@@ -1005,6 +1013,7 @@ impl State {
             });
             self.provider_settings.failed(id, &message);
             self.peers.failed(id, &message);
+            self.bots.failed(id, &message);
             self.tasks.failed(id, &message);
             self.workflows.failed(id, &message);
             self.move_failed(id, &message);
@@ -1116,6 +1125,8 @@ impl State {
             Event::Preferences(reply) => self.preferences_reply(reply),
             Event::ServerVersion(version) => self.server_version(version),
             Event::ServerUpdate(reply) => self.server_update_reply(reply),
+            Event::Bots(observed) => self.bots_observed(observed, tx),
+            Event::Bot(reply) => self.bot_reply(*reply, tx),
             Event::ProjectScripts(observed) => self.project_scripts_observed(observed),
             Event::ProjectScript(reply) => self.project_script_reply(reply, tx),
             Event::Keybindings(observed) => self.keybindings_observed(observed),
@@ -1235,10 +1246,14 @@ impl State {
                             self.resync(tx);
                         }
                     }
-                    if self.target.project.is_empty()
+                    let fallback = self.target.project.is_empty();
+                    if fallback
                         && let Some(p) = self.workspace.projects.iter().find(|p| !p.archived)
                     {
                         self.new_thread(p.id.clone(), tx);
+                    }
+                    if self.live {
+                        self.land(fallback, tx);
                     }
                     if !self.target.project.is_empty() {
                         self.switch_files();
@@ -1421,6 +1436,7 @@ impl State {
         self.preferences = Default::default();
         self.server_updates.server_gone();
         self.project_scripts = Default::default();
+        self.bots.server_gone(message);
         self.mcp_servers = Default::default();
         self.storage = Default::default();
         self.diagnostics = Default::default();

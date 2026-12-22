@@ -5,6 +5,7 @@ mod activity;
 mod alerts;
 mod annotations;
 mod attachments;
+mod bots;
 mod browser;
 mod capture;
 mod carry_over;

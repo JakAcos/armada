@@ -1,5 +1,6 @@
 mod activity;
 mod annotations;
+mod bots;
 mod browser;
 mod capture;
 mod catalog;
@@ -267,7 +268,9 @@ fn header(s: &State, t: Theme, width: f32) -> El {
                 .help(s.hint("Toggle sidebar", Command::Sidebar))
                 .on_press(State::toggle_sidebar)
         });
-    if width > 596. {
+    if let Some(crumb) = bots::crumb(s, t, width) {
+        bar = bar.child(crumb);
+    } else if width > 596. {
         bar = bar
             .child(
                 label(
@@ -294,6 +297,9 @@ fn header(s: &State, t: Theme, width: f32) -> El {
                 .help(s.hint("New thread", Command::NewThread))
                 .on_press(|s: &mut State, tx: &mut Tx| s.new_thread(s.target.project.clone(), tx)),
         );
+    }
+    if let Some(settings) = bots::header(s, t, width) {
+        bar = bar.child(settings);
     }
     if s.project().is_some() && width > 660. && (!s.local() || s.workspace.operate) {
         bar = bar.child(

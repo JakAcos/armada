@@ -43,6 +43,7 @@ pub(super) fn close(s: &mut State, tx: &mut Tx) {
         || s.moves.pending.is_some()
         || s.projects_form.pending.is_some()
         || s.project_scripts.saving()
+        || s.bots.form.as_ref().is_some_and(|f| f.pending.is_some())
         || (s.panel == Panel::McpServers && s.mcp_servers.pending.is_some())
         || (s.panel == Panel::Storage && s.storage.pending.is_some())
         || (s.panel == Panel::Incoming && (s.inbox.busy() || s.connections.switching()))
@@ -627,6 +628,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Cli => ("Command line", None),
         Panel::Editors => ("Open in", None),
         Panel::ProjectScripts => super::project_scripts::title(s),
+        Panel::Bot => (super::bots::title(s), None),
         Panel::Keybindings => ("Keyboard shortcuts", None),
         Panel::McpServers => (super::mcp_servers::title(s), None),
         Panel::Storage => ("Storage", None),
@@ -670,31 +672,33 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         .role("dialog")
         .a11y_modal()
         .label(title)
-        .w(if matches!(panel, Panel::Peers | Panel::Move) {
-            538f32
-        } else if matches!(
-            panel,
-            Panel::Providers
-                | Panel::Tasks
-                | Panel::Preferences
-                | Panel::Imports
-                | Panel::Report
-                | Panel::Keybindings
-                | Panel::McpServers
-                | Panel::Storage
-        ) {
-            632f32
-        } else if panel == Panel::Capture && s.capture.preview.is_some() {
-            680f32
-        } else if matches!(
-            panel,
-            Panel::Attachment | Panel::Comment | Panel::Usage | Panel::Diagnostics
-        ) {
-            760f32
-        } else {
-            480f32
-        }
-        .min(width - 36.))
+        .w(
+            if matches!(panel, Panel::Peers | Panel::Move | Panel::Bot) {
+                538f32
+            } else if matches!(
+                panel,
+                Panel::Providers
+                    | Panel::Tasks
+                    | Panel::Preferences
+                    | Panel::Imports
+                    | Panel::Report
+                    | Panel::Keybindings
+                    | Panel::McpServers
+                    | Panel::Storage
+            ) {
+                632f32
+            } else if panel == Panel::Capture && s.capture.preview.is_some() {
+                680f32
+            } else if matches!(
+                panel,
+                Panel::Attachment | Panel::Comment | Panel::Usage | Panel::Diagnostics
+            ) {
+                760f32
+            } else {
+                480f32
+            }
+            .min(width - 36.),
+        )
         .max_h(height * 0.78)
         .padding(14.)
         .radius(15.)
@@ -730,6 +734,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             | Panel::Cli
             | Panel::Editors
             | Panel::ProjectScripts
+            | Panel::Bot
             | Panel::Keybindings
             | Panel::McpServers
             | Panel::Storage
@@ -786,6 +791,7 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
         Panel::Cli => super::cli::view(s, t, list),
         Panel::Editors => super::editors::view(s, t, list),
         Panel::ProjectScripts => super::project_scripts::view(s, t, list),
+        Panel::Bot => super::bots::view(s, t, list),
         Panel::Keybindings => super::keybindings::view(s, t, list),
         Panel::McpServers => super::mcp_servers::view(s, t, list),
         Panel::Storage => super::storage_settings::view(s, t, list),
@@ -931,6 +937,8 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
                 s.tasks.page.title()
             } else if panel == Panel::Peers {
                 super::peers::title(s)
+            } else if panel == Panel::Bot {
+                "bot-scroll"
             } else if panel == Panel::Devices {
                 super::devices::scroll_key(&s.devices.page)
             } else if panel == Panel::Network && s.network.change.is_some() {
@@ -940,7 +948,15 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
             })
             .w_full()
             .shrink()
-            .max_h((height * 0.78 - if panel == Panel::Imports { 212. } else { 131. }).max(120.))
+            .max_h(
+                (height * 0.78
+                    - match panel {
+                        Panel::Imports => 212.,
+                        Panel::Bot => 190.,
+                        _ => 131.,
+                    })
+                .max(120.),
+            )
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
@@ -948,6 +964,9 @@ pub(super) fn view(s: &State, t: Theme, width: f32, height: f32) -> El {
     );
     if panel == Panel::Imports {
         content = content.child(super::imports::footer(s, t));
+    }
+    if panel == Panel::Bot {
+        content = content.child(super::bots::footer(s, t));
     }
     if panel == Panel::Tasks
         && (s.tasks.page != crate::tasks::Page::List
