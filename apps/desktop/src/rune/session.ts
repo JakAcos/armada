@@ -57,6 +57,7 @@ import { makeClients } from "./clients.ts";
 import * as Forge from "./forge.ts";
 import * as ServerUpdate from "./serverUpdate.ts";
 import * as ProjectScripts from "./projectScripts.ts";
+import * as Bots from "./bots.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as McpServers from "./mcpServers.ts";
 import * as StorageSettings from "./storageSettings.ts";
@@ -188,6 +189,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
   const review = Review.make(clients);
   const serverUpdate = ServerUpdate.make(clients);
   const projectScripts = ProjectScripts.make(clients, terminal);
+  const bots = Bots.make(clients);
   const keybindings = Keybindings.make(clients, primary);
   const mcpServers = McpServers.make(clients);
   const storageSettings = StorageSettings.make(clients);
@@ -284,6 +286,10 @@ const workspace = Effect.fn("Armada.workspace")(function* (
     }
     if (command.action === "projectScripts") {
       yield* clients.watch(id, projectScripts.handle(id, command.request));
+      return;
+    }
+    if (command.action === "bots") {
+      yield* clients.watch(id, bots.handle(id, command.request));
       return;
     }
     if (command.action === "keybindings") {
@@ -631,6 +637,7 @@ const workspace = Effect.fn("Armada.workspace")(function* (
       ),
       Stream.runForEach(serverUpdate.observe, send),
       Stream.runForEach(projectScripts.observe, send),
+      Stream.runForEach(bots.observe, send),
       Stream.runForEach(keybindings.observe, send),
       Stream.runForEach(themes, send),
       Queue.take(input).pipe(Effect.flatMap(handle), Effect.forever),
