@@ -37,6 +37,7 @@ import * as Forge from "./forge.ts";
 import * as Review from "./review.ts";
 import * as ServerUpdate from "./serverUpdate.ts";
 import * as ProjectScripts from "./projectScripts.ts";
+import * as Bots from "./bots.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as McpServers from "./mcpServers.ts";
 import * as StorageSettings from "./storageSettings.ts";
@@ -160,6 +161,7 @@ const Command = Schema.Union([
   Review.Command,
   ServerUpdate.Command,
   ProjectScripts.Command,
+  Bots.Command,
   Keybindings.Command,
   McpServers.Command,
   StorageSettings.Command,

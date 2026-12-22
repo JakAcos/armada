@@ -168,6 +168,7 @@ fn empty(s: &State, t: Theme) -> El {
                 t.primary("open-project", "Choose folder")
                     .on_press(State::pick_project),
             )
+            .children(super::bots::welcome(s, t))
             .child(setup(t))
             .children(carry_over(s, t));
     };
@@ -175,6 +176,9 @@ fn empty(s: &State, t: Theme) -> El {
         return page
             .key("loading")
             .child(label("Loading conversation", 14., 500., t.muted));
+    }
+    if let Some(chat) = super::bots::empty_chat(s, t) {
+        return page.key("welcome-bot-chat").child(chat);
     }
     page = page
         .child(icon(&LOGO, 39.).color(t.accent))
@@ -211,7 +215,10 @@ fn empty(s: &State, t: Theme) -> El {
             },
         ));
     }
-    page = page.key("welcome").child(quick);
+    page = page
+        .key("welcome")
+        .child(quick)
+        .children(super::bots::welcome(s, t));
     if s.workspace.older == 0 && s.workspace.threads.len() <= 1 && !s.windows.detached() {
         page = page.child(setup(t));
     }

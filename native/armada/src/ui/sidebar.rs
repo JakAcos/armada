@@ -274,10 +274,13 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
     sidebar = sidebar.child(filters(s, t));
     let mut projects = s
         .projects()
-        .filter(|p| !p.archived || s.archived)
+        .filter(|p| (!p.archived || s.archived) && s.bot_folder(&p.id).is_none())
         .collect::<Vec<_>>();
     projects.sort_by_key(|p| !p.pinned);
     let mut list = col().w_full().px(10.).gap(9.);
+    let bots = super::bots::section(s, t, &query);
+    let mut found = bots.is_some();
+    list = list.children(bots);
     let archived = &s.library.archives;
     let mut by_project: HashMap<&str, Vec<&Thread>> = HashMap::new();
     let mut listed = HashSet::new();
@@ -299,7 +302,6 @@ pub(super) fn view(s: &State, t: Theme, width: f32) -> El {
             .or_default()
             .push(thread);
     }
-    let mut found = false;
     for p in projects {
         let id = p.id.clone();
         let collapsed = s.collapsed.contains(&id) && query.is_empty();

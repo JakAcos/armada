@@ -224,7 +224,7 @@ impl State {
         true
     }
 
-    fn reveal_target(&mut self, target: Target, tx: &mut Tx) {
+    pub(crate) fn reveal_target(&mut self, target: Target, tx: &mut Tx) {
         if self.windows.focus(&target) {
             return;
         }

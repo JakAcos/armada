@@ -2,7 +2,7 @@ use super::*;
 use crate::peers::{Destination, Link, Page, Peers, Snapshot};
 use crate::protocol::Item;
 
-const ACCESS: [(&str, &str, &str); 5] = [
+pub(super) const ACCESS: [(&str, &str, &str); 5] = [
     (
         "read-only",
         "Read only",

@@ -10,6 +10,7 @@ enum Action {
     Files(Mode),
     Zoom(Zoom),
     Thread(String),
+    Bot(String),
     Script(String),
 }
 impl Action {
@@ -32,6 +33,10 @@ impl Action {
                 s.zoom(action);
             }
             Self::Thread(id) => s.select_thread(id, tx),
+            Self::Bot(id) => {
+                s.close_panel();
+                s.open_bot(&id, tx);
+            }
             Self::Script(id) => {
                 s.close_panel();
                 s.run_project_script(id, tx);
@@ -158,6 +163,25 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
             s.toggle_sidebar(tx);
         }),
     );
+    if !s.windows.detached() {
+        add(
+            "palette-new-bot",
+            "New bot",
+            "create agent assistant",
+            Run(|s, tx| s.new_bot(tx)),
+        );
+        if s.current_bot().is_some() {
+            add(
+                "palette-bot-settings",
+                "Bot settings",
+                "agent assistant machines projects instructions remove",
+                Run(|s, tx| {
+                    let id = s.current_bot().map(|(bot, _)| bot.id.clone());
+                    s.show_bot(id, tx);
+                }),
+            );
+        }
+    }
     if s.project_destination(&crate::projects::Page::Create) {
         add(
             "palette-create-project",
@@ -549,7 +573,22 @@ fn choices<'a>(s: &'a State) -> Vec<Choice<'a>> {
             }
         }
     }
-    for thread in s.workspace.threads.iter().filter(|t| !t.hidden) {
+    for bot in s.bots.list.iter().filter(|_| !s.windows.detached()) {
+        if let Some(score) = score(&query, &bot.name, "bot") {
+            rows.push(Choice {
+                key: Cow::Owned(format!("jump-bot-{}", bot.id)),
+                title: Cow::Borrowed(&bot.name),
+                action: Action::Bot(bot.id.clone()),
+                score,
+            });
+        }
+    }
+    for thread in s
+        .workspace
+        .threads
+        .iter()
+        .filter(|t| !t.hidden && s.bot_folder(&t.project_id).is_none())
+    {
         let title = if thread.title.is_empty() {
             "Untitled thread"
         } else {
@@ -596,7 +635,12 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
     let mut separated = false;
     for (index, item) in choices.into_iter().enumerate() {
         let selected = picker::highlighted(s, index, &item.key);
-        let is_thread = matches!(item.action, Action::Thread(_));
+        let kind = match item.action {
+            Action::Thread(_) => Some("Thread"),
+            Action::Bot(_) => Some("Bot"),
+            _ => None,
+        };
+        let is_thread = kind.is_some();
         let shortcut = bound(&item.key).and_then(|command| s.keybindings.label(command));
         if is_thread && s.field.text.trim().is_empty() && !separated {
             list = list.child(t.separator().key("palette-threads"));
@@ -626,8 +670,8 @@ pub(super) fn view(s: &State, t: Theme, mut list: El) -> El {
                 .shrink()
                 .truncate(),
             );
-        if is_thread {
-            button = button.child(label("Thread", 11.5, 470., t.muted).key("kind"));
+        if let Some(kind) = kind {
+            button = button.child(label(kind, 11.5, 470., t.muted).key("kind"));
         }
         if let Some(shortcut) = shortcut {
             button = button.child(label(shortcut, 11.5, 470., t.muted).key("shortcut"));
