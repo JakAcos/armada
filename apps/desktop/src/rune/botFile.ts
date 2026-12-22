@@ -45,10 +45,11 @@ function places(bot: Bot, project: Bot["projects"][number]) {
   return [`### ${oneLine(project.title)}${repository}`, "", ...lines].join("\n");
 }
 
-function instructions(bot: Bot) {
+function instructions(bot: Bot, home: EnvironmentId) {
   const machines = bot.machines.map(
     (machine, index) =>
-      `${index + 1}. ${oneLine(machine.name)}: environmentId \`${machine.environmentId}\``,
+      `${index + 1}. ${oneLine(machine.name)}: environmentId \`${machine.environmentId}\`` +
+      (machine.environmentId === home ? " (this chat runs here)" : ""),
   );
   const own = bot.instructions.trim();
   return `<!-- Armada writes this file from ${BOT_FILE}. Change it in the bot's settings. -->
@@ -69,27 +70,38 @@ holds only your own files. It is not one of the projects.
 - Start work with \`t3_thread_launch\`. Give it the \`environmentId\` and \`projectId\` of the machine
   you picked, a short \`title\`, and \`notifyOnCompletion: true\`. The thread cannot see this chat, so
   put all that it needs in \`message\`.
+- Work threads use this chat's model and permissions. On the machine this chat runs on that happens
+  by itself, so leave out \`modelSelection\` and \`runtimeMode\`. For another machine, pass both, with
+  the \`inheritedProviderInstanceId\`, \`inheritedModel\`, \`inheritedOptions\` and \`runtimeMode\` that
+  \`orchestrator_capabilities\` gives you, unless the user asks for others. If that machine refuses
+  them, tell the user. Do not pick another model yourself.
 - Work that changes files gets \`workspaceStrategy\` \`worktree\`. Work that only reads uses the default.
 - Use one thread for each independent job. Do not use subagents or \`delegate_task\` for project work.
   The user cannot find those next to your other threads.
 - After a launch, say in a line or two what you started and on which machine, with its \`link\`. Then
   end your turn. Do not wait or poll.
-- You are woken when a thread ends. Read it with \`t3_thread_read\` and tell the user the result.
+- You are woken when the first turn of a thread you launched ends. Read it with \`t3_thread_read\`
+  and tell the user the result.
+- A message you send to a thread later does not wake you. If the thread is on the machine this chat
+  runs on, end that message with: "When you are done, send a short result to thread
+  \`${bot.threadId}\` with \`t3_thread_send\`." If it is on another machine, call \`t3_thread_wait\`
+  with \`timeoutMs: 45000\`, five times at most. If it still runs then, say so and end your turn.
+  Do not promise to report back; read the thread when the user next writes.
 
 ## Picking the machine
 
-Machines you may use, in the order the user prefers:
+These are the machines you may use, in the order the user prefers:
 
 ${machines.join("\n") || "None yet. Ask the user to add one in the bot's settings."}
 
-1. Consider only the machines that have the project. If the user names a machine, use that one.
-2. Go down the list. Call \`t3_environment_read\` with the machine's \`environmentId\` and take the
-   first one that answers and is not busy. Stop there; do not read the rest.
-3. A machine is busy when \`cpuUsedPercent\` is 70 or more, when \`memoryAvailableGb\` is less than
-   15% of \`memoryTotalGb\`, or when any \`pressure\` is \`severe\`.
-4. If all of them are busy, take the one with the most free CPU: \`cpuCount\` × (100 −
-   \`cpuUsedPercent\`).
-5. If none answers, tell the user. Never use a machine that is not on this list.
+- Consider only the machines that have the project. If the user names a machine, use that one.
+- Go down the list. Call \`t3_environment_read\` with the machine's \`environmentId\` and take the
+  first one that answers and is not busy. Stop there; do not read the rest.
+- A machine is busy when \`cpuUsedPercent\` is 70 or more, when \`memoryAvailableGb\` is less than
+  15% of \`memoryTotalGb\`, or when any \`pressure\` is \`severe\`.
+- If all of them are busy, take the one with the most free CPU: \`cpuCount\` × (100 −
+  \`cpuUsedPercent\`).
+- If none answers, tell the user. Never use a machine that is not on this list.
 
 ## Projects
 
@@ -106,9 +118,9 @@ ${own ? `\n## From the user\n\n${own}\n` : ""}`;
 }
 
 /** The files a save writes. `NOTES.md` belongs to the bot, so an existing one is kept. */
-export function botFiles(bot: Bot) {
+export function botFiles(bot: Bot, home: EnvironmentId) {
   return [
-    { relativePath: "AGENTS.md", contents: instructions(bot) },
+    { relativePath: "AGENTS.md", contents: instructions(bot, home) },
     { relativePath: "CLAUDE.md", contents: "@AGENTS.md\n" },
     { relativePath: "NOTES.md", contents: "# Notes\n", createOnly: true },
     // Last, because the folder is a bot once this file exists.
