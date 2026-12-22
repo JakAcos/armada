@@ -300,6 +300,57 @@ pub(super) fn welcome(s: &State, t: Theme) -> Option<El> {
     )
 }
 
+/// A bot's chat before its first message, in place of the suggestions for a project.
+pub(super) fn empty_chat(s: &State, t: Theme) -> Option<El> {
+    let (bot, true) = s.current_bot()? else {
+        return None;
+    };
+    let names = |items: Vec<&str>| items.join(", ");
+    let mut about = col().center().gap(4.);
+    if !bot.projects.is_empty() {
+        let projects = names(bot.projects.iter().map(|p| p.title.as_str()).collect());
+        about = about.child(label(format!("Works on {projects}"), 13., 480., t.muted).wrap());
+    }
+    if !bot.machines.is_empty() {
+        let machines = names(bot.machines.iter().map(|m| m.name.as_str()).collect());
+        about = about.child(label(format!("Runs on {machines}"), 13., 480., t.muted).wrap());
+    }
+    let mut quick = row().center().pt(8.).gap(7.);
+    for (key, name, prompt) in [
+        (
+            "bot-tour",
+            "Tour the projects",
+            "Give me a short tour of each project.",
+        ),
+        (
+            "bot-open-work",
+            "Find open work",
+            "Which branches and pull requests are unfinished in these projects?",
+        ),
+        (
+            "bot-tests",
+            "Run the tests",
+            "Run the tests in every project and tell me what fails.",
+        ),
+    ] {
+        quick = quick.child(t.button(key, name).border(1., t.line).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                s.draft.input.insert(prompt);
+                tx.focus("composer", false);
+            },
+        ));
+    }
+    Some(
+        col()
+            .center()
+            .gap(12.)
+            .child(icon(&BOT, 39.).color(t.accent))
+            .child(label(&bot.name, 26., 610., t.ink))
+            .child(about)
+            .child(quick),
+    )
+}
+
 /// Shows a bot's chat as the bot, and leads from its work back to it.
 pub(super) fn crumb(s: &State, t: Theme, width: f32) -> Option<El> {
     let (bot, chat) = s.current_bot()?;
@@ -673,6 +724,9 @@ fn home(s: &State, t: Theme, form: &Form, mut list: El) -> El {
     let Some(options) = &form.options else {
         return list.child(hint(t, "Looking at your machines…").padding(8.));
     };
+    if options.home.is_empty() {
+        return list;
+    }
     let name = machine_name(s, form, &options.home).to_owned();
     let mut line = row()
         .w_full()
@@ -917,7 +971,7 @@ pub(super) fn footer(s: &State, t: Theme) -> El {
             .on_press(State::remove_bot),
         );
     }
-    let blank = form.name.text.trim().is_empty() || form.options.is_none() || locked;
+    let blank = form.name.text.trim().is_empty() || form.home().is_none_or(str::is_empty) || locked;
     footer.child(
         buttons
             .child(spacer())

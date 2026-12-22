@@ -35,6 +35,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { Bot, BOT_FILE, botFiles, botGroupId, decodeBot } from "./botFile.ts";
 import type { Clients } from "./clients.ts";
+import { addressOf } from "./connections.ts";
 
 const Created = Schema.Struct({ projectId: ProjectId, workspaceRoot: TrimmedNonEmptyString });
 const Request = Schema.Union([
@@ -139,7 +140,6 @@ function status(environmentId: EnvironmentId, thread: ThreadShell) {
     attention: thread.pendingRuntimeRequest !== null,
     unread: hasUnseenCompletion(shell),
     failed: thread.status === "failed",
-    updatedAt: DateTime.toEpochMillis(thread.updatedAt),
   };
 }
 
@@ -203,11 +203,17 @@ export function make(clients: Clients) {
 
   const machines = Atom.make((get) => {
     const rows: Machine[] = [];
-    for (const [environmentId, presentation] of get(presentationsAtom)) {
-      if (!presentation.entry.enabled) continue;
+    const shown = [...get(presentationsAtom)].filter(([, { entry }]) => entry.enabled);
+    for (const [environmentId, presentation] of shown) {
+      const { entry } = presentation;
+      const { label } = entry.target;
+      // One computer can run two servers, such as T3 Code's and this app's, under the same name.
+      const shared = shown.some(
+        ([id, other]) => id !== environmentId && other.entry.target.label === label,
+      );
       rows.push({
         environmentId,
-        name: presentation.entry.target.label,
+        name: shared ? `${label} (${addressOf(entry) ?? "this app"})` : label,
         alwaysOn: presentation.serverConfig?.environment.alwaysOn !== false,
         connected: presentation.connection.phase === "connected",
         pending: presentation.connection.phase === "connecting",
@@ -333,7 +339,7 @@ export function make(clients: Clients) {
         const chat = home?.byId.get(bot.threadId);
         const live = chat !== undefined && chat.archivedAt === null && chat.deletedAt === null;
         const group = botGroupId(bot);
-        const work = all.flatMap((other) => {
+        const threads = all.flatMap((other) => {
           if (!other.snapshot) return [];
           const titles = new Map(other.snapshot.projects.map((p) => [p.id, p.title]));
           return (index(other.snapshot.threads).byGroup.get(group) ?? [])
@@ -342,17 +348,21 @@ export function make(clients: Clients) {
                 !(other.environmentId === machine.environmentId && thread.id === bot.threadId),
             )
             .map((thread) => ({
-              environmentId: other.environmentId,
-              environment: other.name,
-              projectId: thread.projectId,
-              project: titles.get(thread.projectId) ?? null,
-              threadId: thread.id,
-              title: thread.title,
-              ...status(other.environmentId, thread),
-              settled: thread.settledAt !== null,
+              createdAt: DateTime.toEpochMillis(thread.createdAt),
+              row: {
+                environmentId: other.environmentId,
+                environment: other.name,
+                projectId: thread.projectId,
+                project: titles.get(thread.projectId) ?? "Removed project",
+                threadId: thread.id,
+                title: thread.title,
+                ...status(other.environmentId, thread),
+                settled: thread.settledAt !== null,
+              },
             }));
         });
-        work.sort((a, b) => b.updatedAt - a.updatedAt);
+        // By start, not by update: a running thread updates on every token.
+        threads.sort((a, b) => b.createdAt - a.createdAt);
         return {
           id: bot.id,
           name: bot.name,
@@ -366,10 +376,10 @@ export function make(clients: Clients) {
           writable: writable(get, machine.environmentId),
           ...(live
             ? status(machine.environmentId, chat)
-            : { working: false, attention: false, unread: false, failed: false, updatedAt: null }),
+            : { working: false, attention: false, unread: false, failed: false }),
           projects: bot.projects,
           machines: bot.machines,
-          work,
+          work: threads.map(({ row }) => row),
         };
       }),
     };
@@ -429,8 +439,6 @@ export function make(clients: Clients) {
       if (links && AsyncResult.isInitial(links)) return null;
       if (links && AsyncResult.isFailure(links))
         notes.push("Could not read the home machine's links, so only it can run work.");
-      if (home !== null && !get(server.threadGroupsEnabledAtom(home)))
-        notes.push("Saving turns on thread groups on the home machine.");
 
       const merged = new Map<
         string,
@@ -454,7 +462,7 @@ export function make(clients: Clients) {
         }
       }
       return {
-        home,
+        home: home ?? "",
         homes: homes.map(({ environmentId, name }) => ({ environmentId, name })),
         machines: measured.map(({ environmentId, name, cpus, memoryGb }) => ({
           environmentId,
@@ -562,8 +570,8 @@ export function make(clients: Clients) {
     if (!config) return null;
     if (config.settings.defaultModelSelection) return config.settings.defaultModelSelection;
     const provider =
-      config.providers.find((entry) => entry.enabled && entry.installed) ??
-      config.providers.find((entry) => entry.enabled);
+      config.providers.find((entry) => entry.enabled && entry.status === "ready") ??
+      config.providers.find((entry) => entry.enabled && entry.installed);
     if (!provider) return null;
     const model =
       provider.models.find((entry) => entry.isDefault)?.slug ??
@@ -601,6 +609,15 @@ export function make(clients: Clients) {
         });
         yield* Operations.pinThread({ threadId: bot.threadId });
       }),
+    );
+    // The window opens the chat on this reply, and a thread its list lacks opens as a blank draft.
+    yield* AtomRegistry.toStream(registry, shells.stateValueAtom(environmentId)).pipe(
+      Stream.filter(({ snapshot }) =>
+        Option.exists(snapshot, ({ threads }) => threads.some(({ id }) => id === bot.threadId)),
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.timeoutOption("5 seconds"),
     );
   });
 

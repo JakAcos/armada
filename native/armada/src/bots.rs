@@ -102,6 +102,7 @@ pub struct Candidate {
 
 #[derive(Deserialize)]
 pub struct Options {
+    /// Empty when no connected machine may keep a bot.
     pub home: String,
     pub homes: Vec<Machine>,
     pub machines: Vec<Candidate>,
@@ -535,7 +536,7 @@ impl State {
             return;
         }
         let name = form.name.text.trim();
-        let Some(options) = &form.options else {
+        let Some(options) = form.options.as_ref().filter(|o| !o.home.is_empty()) else {
             return;
         };
         if name.is_empty() {

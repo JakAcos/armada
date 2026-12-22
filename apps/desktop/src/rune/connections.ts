@@ -49,8 +49,16 @@ export const Command = Schema.Struct({
   ]),
 });
 
-function describe(entry: ConnectionCatalogEntry) {
+export function addressOf(entry: ConnectionCatalogEntry) {
   const profile = Option.getOrNull(entry.profile);
+  return profile?._tag === "BearerConnectionProfile"
+    ? new URL(profile.httpBaseUrl).host
+    : profile?._tag === "SshConnectionProfile"
+      ? "SSH · " + profile.target.alias
+      : undefined;
+}
+
+function describe(entry: ConnectionCatalogEntry) {
   return {
     id: entry.target.environmentId,
     label: entry.target.label,
@@ -58,12 +66,7 @@ function describe(entry: ConnectionCatalogEntry) {
     pinned: entry.pinned ?? false,
     outdated: entry.serverUpdateRequired === true,
     primary: entry.target._tag === "PrimaryConnectionTarget",
-    address:
-      profile?._tag === "BearerConnectionProfile"
-        ? new URL(profile.httpBaseUrl).host
-        : profile?._tag === "SshConnectionProfile"
-          ? "SSH · " + profile.target.alias
-          : undefined,
+    address: addressOf(entry),
   };
 }
 

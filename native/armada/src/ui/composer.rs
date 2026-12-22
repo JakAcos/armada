@@ -90,16 +90,19 @@ pub(super) fn view(s: &State, t: Theme, pad: f32, available: f32) -> El {
     let saving = s.editing().is_some_and(crate::queue::Edit::saving);
     let busy = s.busy();
     let enabled = s.can_send();
+    let bot = s.current_bot().filter(|(_, chat)| *chat);
     let input = text_input(&s.draft.input, TextStyle::new(14.5, 420.).lh(22.))
         .key("composer")
         .label("Message")
         .placeholder(
             if editing {
-                "Edit message"
+                "Edit message".into()
+            } else if let Some((bot, _)) = bot {
+                format!("Message {}", bot.name)
             } else if busy {
-                "Send a follow-up"
+                "Send a follow-up".into()
             } else {
-                "Ask anything, or describe a change"
+                "Ask anything, or describe a change".into()
             },
             t.muted,
         )

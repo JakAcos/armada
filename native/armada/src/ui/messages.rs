@@ -177,6 +177,9 @@ fn empty(s: &State, t: Theme) -> El {
             .key("loading")
             .child(label("Loading conversation", 14., 500., t.muted));
     }
+    if let Some(chat) = super::bots::empty_chat(s, t) {
+        return page.key("welcome-bot-chat").child(chat);
+    }
     page = page
         .child(icon(&LOGO, 39.).color(t.accent))
         .child(label("What would you like to build?", 26., 610., t.ink))

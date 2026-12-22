@@ -761,6 +761,12 @@ impl State {
         if let Some(id) = &self.target.thread {
             self.command(json!({"action":action,"threadId":id}));
         }
+        // The lists leave out archived projects, so the thread alone would come back to nowhere.
+        if action == "unarchive"
+            && let Some(id) = self.project().filter(|p| p.archived).map(|p| p.id.clone())
+        {
+            self.command(json!({"action":"project","projectId":id,"archived":false}));
+        }
         self.close_panel();
     }
     pub(crate) fn draft_mut(&mut self, target: &Target) -> Option<&mut Draft> {
